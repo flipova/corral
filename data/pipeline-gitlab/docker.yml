@@ -1,0 +1,29 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: docker build .)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: build and push $CI_REGISTRY_IMAGE:<version> and :<channel>)
+##@ image
+docker:27
+##@ deliver_image
+docker:27
+##@ verify_extra
+  services: [docker:27-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+##@ verify
+    - |
+      if [ -f scripts/ci-verify.sh ]; then bash scripts/ci-verify.sh; else docker build .; fi
+##@ deliver_extra
+  services: [docker:27-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+##@ deliver
+    - |
+      if [ -f scripts/ci-deliver.sh ]; then
+        bash scripts/ci-deliver.sh
+      else
+        image="$CI_REGISTRY_IMAGE"
+        docker build -t "$image:$RELEASE_VERSION" -t "$image:$RELEASE_CHANNEL" --build-arg VERSION="$RELEASE_VERSION" .
+        echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+        docker push --all-tags "$image"
+      fi

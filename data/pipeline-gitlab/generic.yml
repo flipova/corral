@@ -1,0 +1,22 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: none: nothing proves the code, and the pipeline says so)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: none: the tag and the release are the delivery)
+##@ image
+ubuntu:24.04
+##@ deliver_image
+ubuntu:24.04
+##@ verify
+    - |
+      if [ -f scripts/ci-verify.sh ]; then
+        bash scripts/ci-verify.sh
+      else
+        echo "WARNING: no scripts/ci-verify.sh: nothing proves this code fit to ship"
+      fi
+##@ deliver
+    - |
+      if [ -f scripts/ci-deliver.sh ]; then
+        bash scripts/ci-deliver.sh
+      else
+        echo "no scripts/ci-deliver.sh: the tag and the release are the delivery"
+      fi

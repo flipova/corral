@@ -1,0 +1,51 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: pip install -e . pytest, then pytest)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: build, then publish to PyPI with trusted publishing)
+##@ image
+python:3.12
+##@ deliver_image
+python:3.12
+##@ verify
+    - python -m pip install --upgrade pip
+    - |
+      if [ -f scripts/ci-verify.sh ]; then
+        bash scripts/ci-verify.sh
+      else
+        python -m pip install -e . pytest
+        python -m pytest || [ $? -eq 5 ]
+      fi
+##@ deliver_extra
+  id_tokens:
+    PYPI_ID_TOKEN:
+      aud: pypi
+##@ stamp
+    - |
+      python - <<'PY'
+      import os, re, sys
+      v = os.environ["RELEASE_VERSION"]
+      v = re.sub(r"-alpha\.?(\d+)", r"a\1", v)
+      v = re.sub(r"-beta\.?(\d+)", r"b\1", v)
+      v = re.sub(r"-rc\.?(\d+)", r"rc\1", v)
+      p = "pyproject.toml"
+      if not os.path.exists(p):
+          sys.exit("no pyproject.toml: add one, or provide scripts/ci-deliver.sh")
+      s = open(p).read()
+      if re.search(r'^\s*dynamic\s*=.*"version"', s, re.M):
+          print("dynamic version: the tag drives it (setuptools-scm, hatch-vcs…)")
+          sys.exit(0)
+      n, c = re.subn(r'(^\s*version\s*=\s*)["\'][^"\']*["\']', r'\g<1>"%s"' % v, s, count=1, flags=re.M)
+      if not c:
+          sys.exit("no static version in pyproject.toml")
+      open(p, "w").write(n)
+      print("version ->", v)
+      PY
+##@ deliver
+    - |
+      if [ -f scripts/ci-deliver.sh ]; then
+        bash scripts/ci-deliver.sh
+      else
+        python -m pip install build twine id
+        python -m build
+        python -m twine upload --non-interactive --username __token__ --password "$(python -m id pypi 2>/dev/null || echo "$PYPI_ID_TOKEN")" dist/*
+      fi

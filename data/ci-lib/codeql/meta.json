@@ -1,0 +1,38 @@
+{
+  "id": "codeql",
+  "title": "Deep static analysis (CodeQL)",
+  "description": "Data-flow analysis that complements Semgrep. Runs the CodeQL queries, keeps the SARIF report as an artifact and fails the step on findings of the chosen level. Nothing is uploaded to GitHub code scanning (no security-events permission, no Advanced Security licence for the upload).",
+  "step": "codeql",
+  "version": 1,
+  "needs": "a supported language (JavaScript/TypeScript, Python, Go, Java, C#, Ruby, Rust, Swift…); the analysis takes a few minutes. On a PRIVATE repository GitHub licenses CodeQL as part of GitHub Code Security: check your plan before turning it on (not verified here)",
+  "thirdParty": [
+    {
+      "uses": "github/codeql-action/init",
+      "ref": "v4.39.3",
+      "sha": "33d7b85da1a04171e211befe2c739303b9a4c066"
+    },
+    {
+      "uses": "github/codeql-action/analyze",
+      "ref": "v4.39.3",
+      "sha": "33d7b85da1a04171e211befe2c739303b9a4c066"
+    },
+    {
+      "uses": "actions/upload-artifact",
+      "ref": "v7.0.2",
+      "sha": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    }
+  ],
+  "inputs": {
+    "languages": "comma-separated (default javascript-typescript)",
+    "queries": "default, security-extended (default) or security-and-quality",
+    "fail-on": "error (default), warning or none"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "example": {
+    "languages": "javascript-typescript",
+    "fail-on": "warning"
+  }
+}

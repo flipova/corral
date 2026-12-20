@@ -1,0 +1,28 @@
+{
+  "id": "sbom",
+  "title": "Software bill of materials (Syft)",
+  "description": "Writes an SPDX inventory of everything the project contains and keeps it as an artifact of the run. Never fails the pipeline.",
+  "step": "sbom",
+  "version": 1,
+  "needs": "nothing beyond the runner",
+  "thirdParty": [
+    {
+      "uses": "anchore/sbom-action",
+      "ref": "v0.24.3",
+      "sha": "fffec3d851af758d56fee099cf3fbf8aa8779843"
+    }
+  ],
+  "inputs": {
+    "format": "spdx-json (default) or cyclonedx-json"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [
+    "anchore/syft:v1.57.0"
+  ],
+  "example": {
+    "format": "cyclonedx-json"
+  }
+}

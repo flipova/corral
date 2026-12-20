@@ -1,0 +1,107 @@
+name: supabase-deploy
+description: 'Deploys to a hosted Supabase project: applies the pending migrations (supabase db push) and deploys the Edge Functions. The project is chosen by the GitHub environment of the delivery job, so a prerelease tag reaches staging and a stable tag production, each with its own secrets (SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD) and variable (SUPABASE_PROJECT_REF).'
+inputs:
+  project-ref:
+    description: 'Reference of the Supabase project (20 letters). Pass it as a variable of the environment'
+    default: ''
+  access-token:
+    description: 'Supabase access token. Pass it as a secret of the environment'
+    default: ''
+  db-password:
+    description: 'Database password of the project. Pass it as a secret of the environment'
+    default: ''
+  version:
+    description: 'Supabase CLI version (npm package supabase)'
+    default: '3.0.0'
+  migrations:
+    description: 'Apply the pending migrations (true or false)'
+    default: 'true'
+  include-all:
+    description: 'Also apply migrations older than the last one applied remotely (true or false)'
+    default: 'false'
+  functions:
+    description: 'Edge Functions to deploy - all, none, or names separated by spaces'
+    default: 'all'
+  use-api:
+    description: 'Bundle the functions on Supabase side instead of with Docker (true or false)'
+    default: 'true'
+  prune:
+    description: 'Delete the remote functions that no longer exist in the repository (true or false)'
+    default: 'false'
+  dry-run:
+    description: 'Only list the migrations that would be applied and deploy nothing (true or false)'
+    default: 'false'
+  working-directory:
+    description: 'Directory that holds the supabase folder'
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Check the target
+      shell: bash
+      env:
+        SB_REF: ${{ inputs.project-ref }}
+        SB_TOKEN: ${{ inputs.access-token }}
+        SB_PASSWORD: ${{ inputs.db-password }}
+        SB_MIGRATIONS: ${{ inputs.migrations }}
+        SB_DIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        [ -n "$SB_TOKEN" ] && echo "::add-mask::$SB_TOKEN"
+        [ -n "$SB_PASSWORD" ] && echo "::add-mask::$SB_PASSWORD"
+        if ! printf '%s' "$SB_REF" | grep -Eq '^[a-z]{20}$'; then
+          echo "::error::project-ref is empty or is not a Supabase project reference (20 lowercase letters): create the variable SUPABASE_PROJECT_REF in the GitHub environment of this delivery (corral vault publish github --env <env>) and pass it as with.project-ref"
+          exit 1
+        fi
+        [ -n "$SB_TOKEN" ] || { echo "::error::access-token is empty: create the secret SUPABASE_ACCESS_TOKEN in the GitHub environment of this delivery and pass it as with.access-token"; exit 1; }
+        if [ "$SB_MIGRATIONS" = "true" ] && [ -z "$SB_PASSWORD" ]; then
+          echo "::error::db-password is empty: create the secret SUPABASE_DB_PASSWORD in the GitHub environment of this delivery and pass it as with.db-password"
+          exit 1
+        fi
+        [ -f "$SB_DIR/supabase/config.toml" ] || { echo "::error::$SB_DIR/supabase/config.toml not found"; exit 1; }
+        echo "Deploying to Supabase project $SB_REF (release channel ${RELEASE_CHANNEL:-unknown})"
+    - name: Apply the migrations
+      if: inputs.migrations == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SB_VERSION: ${{ inputs.version }}
+        SB_REF: ${{ inputs.project-ref }}
+        SB_INCLUDE_ALL: ${{ inputs.include-all }}
+        SB_DRY_RUN: ${{ inputs.dry-run }}
+        SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
+        SUPABASE_DB_PASSWORD: ${{ inputs.db-password }}
+      run: |
+        set -euo pipefail
+        args=(db push "--remote=$SB_REF" --yes)
+        [ "$SB_INCLUDE_ALL" = "true" ] && args+=(--include-all)
+        [ "$SB_DRY_RUN" = "true" ] && args+=(--dry-run)
+        npx --yes "supabase@$SB_VERSION" "${args[@]}"
+    - name: Deploy the Edge Functions
+      if: inputs.functions != 'none'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SB_VERSION: ${{ inputs.version }}
+        SB_REF: ${{ inputs.project-ref }}
+        SB_FUNCTIONS: ${{ inputs.functions }}
+        SB_USE_API: ${{ inputs.use-api }}
+        SB_PRUNE: ${{ inputs.prune }}
+        SB_DRY_RUN: ${{ inputs.dry-run }}
+        SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
+      run: |
+        set -euo pipefail
+        if [ "$SB_DRY_RUN" = "true" ]; then echo "::notice::dry-run: no function is deployed"; exit 0; fi
+        if [ -z "$(find supabase/functions -mindepth 1 -maxdepth 1 -type d ! -name '_*' 2>/dev/null | head -n 1)" ]; then
+          echo "::notice::no Edge Function in supabase/functions: nothing to deploy"
+          exit 0
+        fi
+        args=(functions deploy "--remote=$SB_REF" --yes)
+        [ "$SB_USE_API" = "true" ] && args+=(--use-api)
+        [ "$SB_PRUNE" = "true" ] && args+=(--prune)
+        if [ "$SB_FUNCTIONS" != "all" ]; then
+          # shellcheck disable=SC2206
+          names=($SB_FUNCTIONS)
+          args+=("${names[@]}")
+        fi
+        npx --yes "supabase@$SB_VERSION" "${args[@]}"

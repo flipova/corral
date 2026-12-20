@@ -1,0 +1,15 @@
+.lib-drizzle-drift:
+  image: node:22-bookworm
+  script:
+    - |
+      set -e
+      config="${INPUT_CONFIG:-drizzle.config.ts}"
+      npx drizzle-kit check --config "$config"
+      before=$(git status --porcelain)
+      npx drizzle-kit generate --config "$config" || true
+      after=$(git status --porcelain)
+      if [ "$before" != "$after" ]; then
+        echo "ERROR: the schema changed without a migration: run drizzle-kit generate and commit the result"
+        git status --short
+        exit 1
+      fi

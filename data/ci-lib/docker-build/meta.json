@@ -1,0 +1,23 @@
+{
+  "id": "docker-build",
+  "title": "Docker image builds (nothing published)",
+  "description": "Builds the image from your Dockerfile and throws it away: a broken Dockerfile fails the pull request, not the release.",
+  "step": "build",
+  "version": 2,
+  "needs": "Docker on the runner (ubuntu-latest has it)",
+  "thirdParty": [],
+  "inputs": {
+    "file": "Dockerfile (default Dockerfile)",
+    "context": "build context (default .)",
+    "target": "build stage (default: the last)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {
+    "file": "Dockerfile",
+    "target": "runtime"
+  }
+}

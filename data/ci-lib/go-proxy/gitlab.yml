@@ -1,0 +1,7 @@
+.lib-go-proxy:
+  script:
+    - |
+      set -euo pipefail
+      module=$(go list -m)
+      echo "warming the proxy for $module@$RELEASE_TAG"
+      GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module@$RELEASE_TAG"

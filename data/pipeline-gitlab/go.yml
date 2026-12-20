@@ -1,0 +1,20 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: go vet, go test)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: nothing to publish: the tag IS the release; the Go proxy is warmed)
+##@ image
+golang:1.23
+##@ deliver_image
+golang:1.23
+##@ verify
+    - |
+      if [ -f scripts/ci-verify.sh ]; then bash scripts/ci-verify.sh; else go vet ./... && go test ./...; fi
+##@ deliver
+    - |
+      if [ -f scripts/ci-deliver.sh ]; then
+        bash scripts/ci-deliver.sh
+      else
+        module=$(go list -m)
+        echo "a Go module is published by its tag: warming the proxy for $module@$RELEASE_TAG"
+        GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module@$RELEASE_TAG"
+      fi

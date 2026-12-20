@@ -1,0 +1,8 @@
+    - |
+      declared=$(head -n 1 .gitlab-ci.yml | sed -n 's/.* ci:\([0-9a-f]*\) .*/\1/p')
+      actual=$(tr -d '\r' < ci/ci.yml | sha256sum | cut -c1-16)
+      echo "declared=$declared actual=$actual"
+      if [ "$declared" != "$actual" ]; then
+        echo "ERROR: ci/ci.yml changed since .gitlab-ci.yml was generated from it. Run 'corral ci sync' and commit both files."
+        exit 1
+      fi

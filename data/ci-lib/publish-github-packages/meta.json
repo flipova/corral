@@ -1,0 +1,25 @@
+{
+  "id": "publish-github-packages",
+  "title": "Private npm publication (GitHub Packages)",
+  "description": "Publishes the package to the GitHub Packages npm registry (npm.pkg.github.com) with the workflow token: no secret to create, access follows the repository. The package scope must be the owner of the repository. Same safeguards as npm-publish-private. Consumers need a token with read:packages and a `@owner:registry=https://npm.pkg.github.com` line in their .npmrc. With workspaces: true, publishes each workspace package of a monorepo.",
+  "step": "deliver",
+  "version": 4,
+  "needs": "nothing to store: the delivery job is given `packages: write` because of this sub-workflow",
+  "thirdParty": [],
+  "inputs": {
+    "access": "restricted (default) or public",
+    "registry": "registry URL",
+    "token": "token with packages: write (default: the workflow token)",
+    "tag": "dist-tag (default: the channel of the tag)",
+    "forbid": "regular expression of paths that must never be published (default: .env files, keys, supabase/.temp, .git, node_modules)",
+    "workspaces": "true = a monorepo: every non-private workspace package is published, dependencies first (default: false, the root package)"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "permissions": [
+    "packages: write"
+  ],
+  "example": {}
+}

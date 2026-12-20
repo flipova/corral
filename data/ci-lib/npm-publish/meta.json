@@ -1,0 +1,23 @@
+{
+  "id": "npm-publish",
+  "title": "npm, public package with provenance",
+  "description": "Publishes the package to npmjs as a public package with provenance, through trusted publishing (no token), on the dist-tag of the release channel. Refuses a private package; does nothing when the version is already published.",
+  "step": "deliver",
+  "version": 1,
+  "registry": "npm",
+  "needs": "a trusted publisher declared on npmjs for this repository and release.yml (npm trust github <package> --repo <org>/<repo> --file release.yml)",
+  "thirdParty": [],
+  "permissions": [
+    "id-token: write"
+  ],
+  "inputs": {
+    "tag": "dist-tag (default the release channel)",
+    "working-directory": "directory of the package (default .)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {}
+}

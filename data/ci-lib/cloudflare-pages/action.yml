@@ -1,0 +1,75 @@
+name: cloudflare-pages
+description: 'Deploys a directory of static files to Cloudflare Pages (wrangler pages deploy). A stable tag is deployed to the production branch of the Pages project, a prerelease tag (alpha, beta, rc) to a preview deployment named after its channel.'
+inputs:
+  api-token:
+    description: 'Cloudflare API token allowed to edit Pages. Pass it as a secret of the environment'
+    default: ''
+  account-id:
+    description: 'Cloudflare account identifier. Pass it as a variable of the environment'
+    default: ''
+  project-name:
+    description: 'Name of the Pages project'
+    default: ''
+  create-project:
+    description: 'Create a missing Pages project before deployment. Requires account-id'
+    default: 'false'
+  directory:
+    description: 'Directory to upload (the build output)'
+    default: 'dist'
+  production-branch:
+    description: 'Production branch of the Pages project'
+    default: 'main'
+  working-directory:
+    description: 'Directory the paths are relative to'
+    default: '.'
+  version:
+    description: 'wrangler version (npm package wrangler)'
+    default: '4.158.0'
+runs:
+  using: composite
+  steps:
+    - name: Deploy to Cloudflare Pages
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CP_VERSION: ${{ inputs.version }}
+        CP_CREATE: ${{ inputs.create-project }}
+        CP_PROJECT: ${{ inputs.project-name }}
+        CP_DIR: ${{ inputs.directory }}
+        CP_PRODUCTION_BRANCH: ${{ inputs.production-branch }}
+        CLOUDFLARE_API_TOKEN: ${{ inputs.api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account-id }}
+      run: |
+        set -euo pipefail
+        [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::api-token is empty: create the secret CLOUDFLARE_API_TOKEN in the GitHub environment of this delivery and pass it as with.api-token"; exit 1; }
+        echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+        [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
+        [ -n "$CP_PROJECT" ] || { echo "::error::project-name is empty"; exit 1; }
+        [ -d "$CP_DIR" ] || { echo "::error::directory $CP_DIR does not exist: build the site before the delivery"; exit 1; }
+        create_project="$CP_CREATE"
+        project="$CP_PROJECT"
+        production_branch="$CP_PRODUCTION_BRANCH"
+        wrangler_version="$CP_VERSION"
+        if [ "$create_project" = true ]; then
+          [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || { echo "ERROR: create-project requires the Cloudflare account-id."; exit 1; }
+          pages_project_exists() {
+            npx --yes "wrangler@$wrangler_version" pages project list --json | node -e '
+              const projects = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              if (!Array.isArray(projects) || projects.some(row => typeof row?.["Project Name"] !== "string")) {
+                throw Error("Unexpected output from Wrangler pages project list.");
+              }
+              console.log(projects.some(row => row["Project Name"] === process.argv[1]));
+            ' -- "$project"
+          }
+          exists=$(pages_project_exists)
+          if [ "$exists" = false ]; then
+            if ! npx --yes "wrangler@$wrangler_version" pages project create "$project" --production-branch "$production_branch"; then
+              # Another delivery can create the project between our lookup and creation.
+              [ "$(pages_project_exists)" = true ] || exit 1
+            fi
+          fi
+        fi
+        channel="${RELEASE_CHANNEL:-latest}"
+        if [ "$channel" = "latest" ]; then branch="$CP_PRODUCTION_BRANCH"; else branch="$channel"; fi
+        echo "Deploying $CP_DIR to $CP_PROJECT on branch $branch"
+        npx --yes "wrangler@$CP_VERSION" pages deploy "$CP_DIR" --project-name "$CP_PROJECT" --branch "$branch" --commit-hash "$GITHUB_SHA" --commit-message "release ${RELEASE_TAG:-manual}" --commit-dirty=true

@@ -1,0 +1,6 @@
+test/**
+.vscode/**
+*.vsix
+.github/**
+scripts/**
+data/ci-lib/strix/**

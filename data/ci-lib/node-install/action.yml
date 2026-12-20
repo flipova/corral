@@ -1,0 +1,30 @@
+name: node-install
+description: Installs the dependencies of a Node.js project, with package-lock.json brought in step with package.json first (npm install, then npm ci).
+inputs:
+  sync-lock:
+    description: "true: npm install, then npm ci; false: npm ci only"
+    default: "true"
+  working-directory:
+    description: Folder holding package.json
+    default: "."
+runs:
+  using: composite
+  steps:
+    - name: Install the dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SYNC_LOCK: ${{ inputs.sync-lock }}
+      run: |
+        set -euo pipefail
+        if [ "$SYNC_LOCK" = "true" ]; then
+          before=""
+          if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
+          npm install --no-audit --no-fund
+          after=$(sha256sum package-lock.json | cut -d' ' -f1)
+          if [ "$before" != "$after" ]; then
+            echo "::warning file=package-lock.json::package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
+            git diff --stat -- package-lock.json 2>/dev/null || true
+          fi
+        fi
+        npm ci

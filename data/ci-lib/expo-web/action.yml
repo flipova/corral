@@ -1,0 +1,52 @@
+name: expo-web
+description: 'Exports the web build of an Expo app (expo export --platform web) and deploys it to EAS Hosting (eas deploy). A stable tag creates the production deployment, a prerelease tag a preview deployment. With deploy set to false it only exports, so another step can publish the folder.'
+inputs:
+  token:
+    description: 'Expo access token. Pass it as a secret of the environment'
+    default: ''
+  deploy:
+    description: 'Deploy the export to EAS Hosting (true or false)'
+    default: 'true'
+  export-dir:
+    description: 'Directory of the export'
+    default: 'dist'
+  environment:
+    description: 'EAS environment of the variables (empty - production for a stable tag, preview for a prerelease, none to omit the option)'
+    default: ''
+  working-directory:
+    description: 'Directory of the Expo app'
+    default: '.'
+  version:
+    description: 'eas-cli version (npm package eas-cli)'
+    default: '27.5.0'
+runs:
+  using: composite
+  steps:
+    - name: Export the web build
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        EW_DIR: ${{ inputs.export-dir }}
+      run: |
+        set -euo pipefail
+        npx expo export --platform web --output-dir "$EW_DIR"
+    - name: Deploy to EAS Hosting
+      if: inputs.deploy == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        EW_VERSION: ${{ inputs.version }}
+        EW_DIR: ${{ inputs.export-dir }}
+        EW_ENVIRONMENT: ${{ inputs.environment }}
+        EXPO_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$EXPO_TOKEN" ] || { echo "::error::token is empty: create the secret EXPO_TOKEN in the GitHub environment of this delivery and pass it as with.token"; exit 1; }
+        echo "::add-mask::$EXPO_TOKEN"
+        channel="${RELEASE_CHANNEL:-latest}"
+        envname="$EW_ENVIRONMENT"
+        if [ -z "$envname" ]; then if [ "$channel" = "latest" ]; then envname=production; else envname=preview; fi; fi
+        args=(deploy --export-dir "$EW_DIR" --non-interactive)
+        [ "$channel" = "latest" ] && args+=(--prod)
+        [ "$envname" != "none" ] && args+=(--environment "$envname")
+        npx --yes "eas-cli@$EW_VERSION" "${args[@]}"

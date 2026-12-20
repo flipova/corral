@@ -1,0 +1,26 @@
+{
+  "id": "trivy",
+  "title": "Vulnerabilities, secrets and misconfigurations (Trivy)",
+  "description": "Scans the repository files (lockfiles, Dockerfiles, Terraform, Kubernetes manifests, committed secrets) with Trivy, run from its container image, no third-party action. Fails on the chosen severities.",
+  "step": "vulns",
+  "version": 1,
+  "needs": "Docker on the runner (ubuntu-latest has it); the vulnerability database is downloaded at each run",
+  "thirdParty": [],
+  "inputs": {
+    "severity": "comma-separated (default HIGH,CRITICAL)",
+    "scanners": "vuln, secret, misconfig, license (default vuln,secret,misconfig)",
+    "ignore-unfixed": "true (default) or false",
+    "skip-dirs": "comma-separated directories"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [
+    "aquasec/trivy:0.76.2"
+  ],
+  "example": {
+    "severity": "CRITICAL",
+    "scanners": "vuln,secret"
+  }
+}

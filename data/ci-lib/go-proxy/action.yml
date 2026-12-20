@@ -1,0 +1,12 @@
+name: go-proxy
+description: 'A Go module is published by its tag: this asks the Go proxy for the tagged version, so it is available (and listed) at once.'
+runs:
+  using: composite
+  steps:
+    - name: Warm the Go proxy
+      shell: bash
+      run: |
+        set -euo pipefail
+        module=$(go list -m)
+        echo "warming the proxy for $module@$RELEASE_TAG"
+        GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module@$RELEASE_TAG"

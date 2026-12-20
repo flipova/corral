@@ -1,0 +1,18 @@
+.lib-npm-publish-private:
+  script:
+    - |
+      set -euo pipefail
+      access="${INPUT_ACCESS:-restricted}"
+      case "$access" in restricted|public) ;; *) echo "ERROR: access must be restricted or public"; exit 1 ;; esac
+      registry="${INPUT_REGISTRY:-https://registry.npmjs.org/}"; registry="${registry%/}/"
+      host="${registry#*://}"
+      tag="${INPUT_TAG:-${RELEASE_CHANNEL:-latest}}"
+      token="${INPUT_TOKEN:-${NPM_TOKEN:-}}"
+      rc="$(mktemp)"
+      [ -n "$token" ] && echo "//${host}:_authToken=$token" > "$rc"
+      forbid="${INPUT_FORBID:-(^|/)\.env($|\.)|\.(pem|key|p12|pfx)$|(^|/)\.git/|(^|/)node_modules/}"
+      bad=$(npm pack --dry-run --json --ignore-scripts 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let p=JSON.parse(s.slice(Math.max(0,s.search(/[\[{]/))));p=Array.isArray(p)?p[0]:(p.files?p:Object.values(p)[0]);const re=new RegExp(process.argv[1]);console.log((p.files||[]).map(f=>f.path).filter(x=>re.test(x)).join(" "))})' "$forbid")
+      if [ -n "$bad" ]; then echo "ERROR: these files would be published: $bad (add a files list to package.json or an .npmignore)"; exit 1; fi
+      name=$(node -p "require('./package.json').name"); version=$(node -p "require('./package.json').version")
+      if npm view "$name@$version" version --registry "$registry" --userconfig "$rc" >/dev/null 2>&1; then echo "$name@$version is already on $registry"; exit 0; fi
+      npm publish --access "$access" --tag "$tag" --registry "$registry" --userconfig "$rc"

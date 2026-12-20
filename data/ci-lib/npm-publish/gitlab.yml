@@ -1,0 +1,14 @@
+.lib-npm-publish:
+  script:
+    - |
+      set -euo pipefail
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      tag="${INPUT_TAG:-${RELEASE_CHANNEL:-latest}}"
+      name=$(node -p "require('./package.json').name")
+      version=$(node -p "require('./package.json').version")
+      if node -e "process.exit(require('./package.json').private ? 0 : 1)"; then echo "ERROR: package.json is private: npm refuses to publish it. Declare deliver: { skip: \"private package\" } or another delivery in ci/ci.yml"; exit 1; fi
+      if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version is already on npmjs: nothing to publish"; exit 0; fi
+      # GitLab: a token (CI/CD variable NPM_TOKEN), and provenance when the job has a Sigstore id token (id_tokens: SIGSTORE_ID_TOKEN)
+      if [ -n "${NPM_TOKEN:-}" ]; then echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"; fi
+      prov=(); [ -n "${SIGSTORE_ID_TOKEN:-}" ] && prov=(--provenance)
+      npm publish "${prov[@]}" --access public --tag "$tag"

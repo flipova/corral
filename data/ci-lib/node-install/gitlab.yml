@@ -1,0 +1,19 @@
+.lib-node-install:
+  image: node:22-bookworm
+  script:
+    - |
+      set -e
+      (
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      if [ "${INPUT_SYNC_LOCK:-true}" = "true" ]; then
+        before=""
+        if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
+        npm install --no-audit --no-fund
+        after=$(sha256sum package-lock.json | cut -d' ' -f1)
+        if [ "$before" != "$after" ]; then
+          echo "WARNING: package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
+          git diff --stat -- package-lock.json 2>/dev/null || true
+        fi
+      fi
+      npm ci
+      )

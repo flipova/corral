@@ -1,0 +1,44 @@
+name: docker-push-ghcr
+description: 'Builds the image from the Dockerfile and publishes it to the GitHub Container Registry (ghcr.io) with the workflow token, tagged with the release version and the channel (latest, alpha, beta or rc). Nothing to create: access follows the repository.'
+inputs:
+  file:
+    description: 'Dockerfile'
+    default: 'Dockerfile'
+  context:
+    description: 'Build context'
+    default: '.'
+  image:
+    description: 'Image name (empty - ghcr.io/ followed by the repository, in lowercase)'
+    default: ''
+  target:
+    description: 'Build stage (empty - the last)'
+    default: ''
+  token:
+    description: 'Token with packages write access (default the workflow token, which the delivery job is granted)'
+    default: '${{ github.token }}'
+runs:
+  using: composite
+  steps:
+    - name: Build and push the image
+      shell: bash
+      env:
+        DP_FILE: ${{ inputs.file }}
+        DP_CONTEXT: ${{ inputs.context }}
+        DP_IMAGE: ${{ inputs.image }}
+        DP_TARGET: ${{ inputs.target }}
+        DP_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        image="$DP_IMAGE"
+        [ -n "$image" ] || image="ghcr.io/${GITHUB_REPOSITORY,,}"
+        version="${RELEASE_VERSION:-}"
+        channel="${RELEASE_CHANNEL:-latest}"
+        [ -n "$version" ] || { echo "::error::RELEASE_VERSION is not set: this sub-workflow belongs to the deliver step"; exit 1; }
+        echo "::add-mask::$DP_TOKEN"
+        printf '%s' "$DP_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        args=(build --file "$DP_FILE" --tag "$image:$version" --tag "$image:$channel" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$version")
+        [ -n "$DP_TARGET" ] && args+=(--target "$DP_TARGET")
+        docker "${args[@]}" "$DP_CONTEXT"
+        docker push "$image:$version"
+        docker push "$image:$channel"
+        echo "published $image:$version and $image:$channel"

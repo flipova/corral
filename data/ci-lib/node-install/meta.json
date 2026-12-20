@@ -1,0 +1,23 @@
+{
+  "id": "node-install",
+  "title": "Node.js install (lock kept in step)",
+  "description": "Installs the dependencies of a Node.js project. By default it first runs `npm install` so that package-lock.json matches package.json, then `npm ci` for a clean install from that lock. When the lock had to change, a warning names the difference: the fix exists in the runner only, so run `npm install` locally and commit the lock. With `sync-lock: false` it is a plain `npm ci`, which fails on a lock out of step.",
+  "step": "install",
+  "version": 1,
+  "needs": "Node.js and npm on the runner (the pipeline sets them up before the install)",
+  "thirdParty": [],
+  "inputs": {
+    "sync-lock": "true (default): npm install, then npm ci; false: npm ci only",
+    "working-directory": "folder holding package.json (default .)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [
+    "node:22-bookworm"
+  ],
+  "example": {
+    "sync-lock": true
+  }
+}

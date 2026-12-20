@@ -1,0 +1,13 @@
+.lib-docker-push-ghcr:
+  script:
+    - |
+      # on GitLab: the project's own container registry ($CI_REGISTRY_IMAGE), with the job token
+      set -euo pipefail
+      image="${INPUT_IMAGE:-$CI_REGISTRY_IMAGE}"
+      version="${RELEASE_VERSION:-}"; channel="${RELEASE_CHANNEL:-latest}"
+      [ -n "$version" ] || { echo "ERROR: RELEASE_VERSION is not set: this sub-workflow belongs to the deliver step"; exit 1; }
+      printf '%s' "$CI_JOB_TOKEN" | docker login "$CI_REGISTRY" -u gitlab-ci-token --password-stdin
+      args=(build --file "${INPUT_FILE:-Dockerfile}" --tag "$image:$version" --tag "$image:$channel" --label "org.opencontainers.image.revision=$CI_COMMIT_SHA" --label "org.opencontainers.image.version=$version")
+      [ -n "${INPUT_TARGET:-}" ] && args+=(--target "$INPUT_TARGET")
+      docker "${args[@]}" "${INPUT_CONTEXT:-.}"
+      docker push "$image:$version"; docker push "$image:$channel"

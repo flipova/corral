@@ -1,0 +1,14 @@
+name: sbom
+description: SPDX inventory of the project, kept as an artifact of the run.
+inputs:
+  format:
+    description: spdx-json or cyclonedx-json
+    default: spdx-json
+runs:
+  using: composite
+  steps:
+    - name: Software bill of materials
+      uses: anchore/sbom-action@fffec3d851af758d56fee099cf3fbf8aa8779843 # v0.24.3
+      with:
+        format: ${{ inputs.format }}
+        artifact-name: sbom

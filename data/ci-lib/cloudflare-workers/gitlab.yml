@@ -1,0 +1,35 @@
+.lib-cloudflare-workers:
+  script:
+    - |
+      set -euo pipefail
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      export CLOUDFLARE_API_TOKEN="${INPUT_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}"
+      export CLOUDFLARE_ACCOUNT_ID="${INPUT_ACCOUNT_ID:-${CLOUDFLARE_ACCOUNT_ID:-}}"
+      [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "ERROR: no Cloudflare token: the CI/CD variable CLOUDFLARE_API_TOKEN"; exit 1; }
+      [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
+      args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+      [ -n "${INPUT_CONFIG:-}" ] && args+=(--config "$INPUT_CONFIG")
+      [ -n "${INPUT_ENV:-}" ] && args+=(--env "$INPUT_ENV")
+      [ "${INPUT_KEEP_VARS:-false}" = true ] && args+=(--keep-vars)
+      [ "${INPUT_DRY_RUN:-false}" = true ] && args+=(--dry-run)
+      W="wrangler@${INPUT_VERSION:-4.158.0}"
+      common=()
+      [ -n "${INPUT_CONFIG:-}" ] && common+=(--config "$INPUT_CONFIG")
+      [ -n "${INPUT_ENV:-}" ] && common+=(--env "$INPUT_ENV")
+      later=()
+      if [ -n "${INPUT_D1_MIGRATIONS:-}" ] && [ "${INPUT_DRY_RUN:-false}" != true ]; then
+        for db in $INPUT_D1_MIGRATIONS; do
+          log="$(mktemp)"
+          if npx --yes "$W" d1 migrations apply "$db" --remote "${common[@]}" 2>&1 | tee "$log"; then :
+          elif grep -qiE "not found|couldn.t find|database_id|no such database|does not exist" "$log"; then
+            echo "NOTE: D1 $db does not exist yet: it is created by the deployment, its migrations are applied right after"
+            later+=("$db")
+          else
+            echo "ERROR: the migrations of D1 $db failed: nothing was deployed"; exit 1
+          fi
+        done
+      fi
+      npx --yes "$W" "${args[@]}"
+      for db in "${later[@]}"; do
+        npx --yes "$W" d1 migrations apply "$db" --remote "${common[@]}"
+      done

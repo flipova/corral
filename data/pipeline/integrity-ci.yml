@@ -1,0 +1,10 @@
+      - name: ci/ci.yml is the one this file was generated from
+        run: |
+          f=.github/workflows/release.yml
+          declared=$(head -n 1 "$f" | sed -n 's/.* ci:\([0-9a-f]*\) .*/\1/p')
+          actual=$(tr -d '\r' < ci/ci.yml | sha256sum | cut -c1-16)
+          echo "declared=$declared actual=$actual"
+          if [ "$declared" != "$actual" ]; then
+            echo "::error::ci/ci.yml changed since $f was generated from it. Run 'corral ci sync' and commit both files."
+            exit 1
+          fi

@@ -1,0 +1,17 @@
+{
+  "id": "go-proxy",
+  "title": "Go module proxy",
+  "description": "A Go module is published by its tag: asks proxy.golang.org for the tagged version so it is available at once.",
+  "step": "deliver",
+  "version": 1,
+  "registry": "goproxy",
+  "needs": "kind: go (the toolchain) and a public module",
+  "thirdParty": [],
+  "inputs": {},
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {}
+}

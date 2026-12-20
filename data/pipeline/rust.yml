@@ -1,0 +1,33 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: cargo test)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: cargo publish with the secret CARGO_REGISTRY_TOKEN)
+##@ verify
+      - name: verify
+        run: |
+          if [ -f scripts/ci-verify.sh ]; then bash scripts/ci-verify.sh; else cargo test; fi
+##@ deliver_permissions
+      contents: write
+##@ stamp
+      - name: stamp the tag's version into Cargo.toml (not committed)
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          v = os.environ["RELEASE_VERSION"]
+          s = open("Cargo.toml").read()
+          n, c = re.subn(r'(\[package\][^\[]*?^\s*version\s*=\s*)"[^"]*"', r'\g<1>"%s"' % v, s, count=1, flags=re.M | re.S)
+          if not c:
+              sys.exit("no [package] version in Cargo.toml (a workspace root? provide scripts/ci-deliver.sh)")
+          open("Cargo.toml", "w").write(n)
+          print("version ->", v)
+          PY
+##@ deliver
+      - name: deliver
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -f scripts/ci-deliver.sh ]; then
+            bash scripts/ci-deliver.sh
+          else
+            cargo publish --allow-dirty
+          fi

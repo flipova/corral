@@ -1,0 +1,83 @@
+# Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
+#
+# One pipeline per kind of project (@KIND@ here), identical in every repository of that kind, with no logic of its own.
+# What is specific to a repository lives in the repository, as an OVERRIDE of a default:
+#   verify   @VERIFY_HINT@
+#   deliver  @DELIVER_HINT@
+#
+# The version is the git tag. Nothing is committed: `deliver` stamps the tag's version into the build inside the runner.
+# A tag is the only thing that publishes.
+@INCLUDES@
+workflow:
+  name: "pipeline · $CI_COMMIT_REF_NAME"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
+
+stages: @STAGES@
+
+integrity:
+  stage: integrity
+  image: alpine:3.20
+  script:
+    - |
+      f=.gitlab-ci.yml
+      declared=$(head -n 1 "$f" | sed -n 's/.*sha256:\([0-9a-f]*\).*/\1/p')
+      actual=$(tail -n +2 "$f" | tr -d '\r' | sha256sum | cut -c1-16)
+      echo "declared=$declared actual=$actual"
+      if [ -z "$declared" ] || [ "$declared" != "$actual" ]; then
+        echo "ERROR: $f was edited (by hand or by a bot). Do not edit it: run 'corral release doctor --fix' to restore the model."
+        exit 1
+      fi
+@INTEGRITY_CI@
+
+verify:
+  stage: verify
+  needs: [integrity]
+  image: @IMAGE@
+@VERIFY_EXTRA@
+  script:
+@SETUP@
+@VERIFY@
+@SECURITY_JOBS@
+
+deliver:
+  stage: deliver
+  needs: @DELIVER_NEEDS@
+  image: @DELIVER_IMAGE@
+  environment: production
+  rules:
+    - if: $CI_COMMIT_TAG
+@DELIVER_EXTRA@
+  script:
+    - |
+      version="${CI_COMMIT_TAG##*@}"
+      version="${version#v}"
+      case "$version" in
+        *-alpha*) channel=alpha ;;
+        *-beta*)  channel=beta ;;
+        *-rc*)    channel=rc ;;
+        *)        channel=latest ;;
+      esac
+      export RELEASE_VERSION="$version" RELEASE_CHANNEL="$channel" RELEASE_TAG="$CI_COMMIT_TAG"
+      echo "RELEASE_VERSION=$RELEASE_VERSION RELEASE_CHANNEL=$RELEASE_CHANNEL" > release.env
+@DELIVER_SETUP@
+@STAMP@
+@DELIVER@
+  artifacts:
+    reports:
+      dotenv: release.env
+
+release:
+  stage: release
+  needs: [deliver]
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - echo "creating the release of $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    description: "Release $CI_COMMIT_TAG"

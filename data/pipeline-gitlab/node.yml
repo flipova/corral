@@ -1,0 +1,68 @@
+##@ verify_hint
+npm script `ci:verify` (default: lint, typecheck, test, build when the scripts exist)
+##@ deliver_hint
+npm script `ci:deliver -- --tag <channel>` (default: npm publish --provenance --access public --tag <channel>)
+##@ image
+node:$NODE
+##@ deliver_image
+node:22
+##@ verify_extra
+  parallel:
+    matrix:
+      - NODE: ["20", "22"]
+##@ setup
+    - npm ci
+##@ verify
+    - |
+      if node -e "process.exit(require('./package.json').scripts?.['ci:verify'] ? 0 : 1)"; then
+        npm run ci:verify
+      else
+        npm run lint --if-present && npm run typecheck --if-present && npm test --if-present && npm run build --if-present
+      fi
+##@ deliver_extra
+  id_tokens:
+    NPM_ID_TOKEN:
+      aud: npm:registry.npmjs.org
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+##@ deliver_before
+    - npm install -g npm@latest
+    - npm config set registry https://registry.npmjs.org/
+##@ deliver_install
+    - npm ci
+##@ stamp
+    - npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
+    - |
+      # a monorepo: every workspace package gets the version too, and the ranges between them follow
+      stamp=$(mktemp)
+      cat > "$stamp" <<'JS'
+      const fs = require('fs'), path = require('path');
+      const v = process.env.RELEASE_VERSION;
+      const root = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+      const globs = Array.isArray(root.workspaces) ? root.workspaces : (root.workspaces?.packages ?? []);
+      const files = [];
+      for (const g of globs) {
+        const base = g.endsWith('/*') ? g.slice(0, -2) : null;
+        const dirs = base ? (fs.existsSync(base) ? fs.readdirSync(base).map((n) => path.join(base, n)) : []) : [g];
+        for (const d of dirs) if (fs.existsSync(path.join(d, 'package.json'))) files.push(path.join(d, 'package.json'));
+      }
+      const docs = files.map((f) => ({ f, j: JSON.parse(fs.readFileSync(f, 'utf8')) }));
+      const names = new Set(docs.map((d) => d.j.name));
+      for (const { f, j } of docs) {
+        j.version = v;
+        for (const k of ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies'])
+          for (const n of Object.keys(j[k] ?? {})) if (names.has(n)) { const m = /^([~^]?)\d/.exec(j[k][n]); if (m) j[k][n] = m[1] + v; }
+        fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
+      }
+      console.log('workspace packages stamped with ' + v + ': ' + docs.map((d) => d.j.name).join(', '));
+      JS
+      if node -e "process.exit(require('./package.json').workspaces ? 0 : 1)"; then node "$stamp"; fi
+##@ stamp_build
+    - npm run build --if-present
+##@ deliver
+    - |
+      if node -e "process.exit(require('./package.json').scripts?.['ci:deliver'] ? 0 : 1)"; then
+        npm run ci:deliver -- --tag "$RELEASE_CHANNEL"
+      else
+        npm publish --provenance --access public --tag "$RELEASE_CHANNEL"
+      fi

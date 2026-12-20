@@ -1,0 +1,30 @@
+name: trivy
+description: Finds known vulnerabilities, secrets and misconfigurations in the repository files, with Trivy run from its container image.
+inputs:
+  severity:
+    description: Severities reported and failing (comma-separated)
+    default: HIGH,CRITICAL
+  scanners:
+    description: 'Scanners to run (comma-separated: vuln, secret, misconfig, license)'
+    default: vuln,secret,misconfig
+  ignore-unfixed:
+    description: Ignore vulnerabilities that have no fix yet (true or false)
+    default: 'true'
+  skip-dirs:
+    description: Directories to skip (comma-separated)
+    default: node_modules,dist,build,coverage,.git
+runs:
+  using: composite
+  steps:
+    - name: Scan the repository
+      shell: bash
+      env:
+        TRIVY_SEVERITY: ${{ inputs.severity }}
+        TRIVY_SCANNERS: ${{ inputs.scanners }}
+        TRIVY_IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+        TRIVY_SKIP_DIRS: ${{ inputs.skip-dirs }}
+      run: |
+        set -euo pipefail
+        args=(fs --exit-code 1 --severity "$TRIVY_SEVERITY" --scanners "$TRIVY_SCANNERS" --skip-dirs "$TRIVY_SKIP_DIRS")
+        if [ "$TRIVY_IGNORE_UNFIXED" = "true" ]; then args+=(--ignore-unfixed); fi
+        docker run --rm -v "$PWD:/src:ro" -w /src aquasec/trivy:0.76.2 "${args[@]}" .

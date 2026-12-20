@@ -1,0 +1,12 @@
+.lib-semgrep:
+  image: python:3.12
+  script:
+    - |
+      pip install --quiet semgrep==1.184.0
+      args=""
+      for p in ${INPUT_EXCLUDE:-node_modules dist build coverage}; do args="$args --exclude $p"; done
+      semgrep scan --config "${INPUT_CONFIG:-p/default}" --metrics=off --severity "${INPUT_SEVERITY:-ERROR}" --error $args --sarif-output=semgrep.sarif
+  artifacts:
+    when: always
+    paths: [semgrep.sarif]
+    expire_in: 2 weeks

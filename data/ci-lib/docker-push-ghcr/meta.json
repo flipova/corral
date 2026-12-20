@@ -1,0 +1,28 @@
+{
+  "id": "docker-push-ghcr",
+  "title": "Docker image published to ghcr.io",
+  "description": "Builds the image from the Dockerfile and publishes it to the GitHub Container Registry (ghcr.io) with the workflow token, tagged with the release version and the channel (latest, alpha, beta or rc). Nothing to create: access follows the repository.",
+  "step": "deliver",
+  "version": 1,
+  "needs": "Docker on the runner (ubuntu-latest has it) and a Dockerfile; the delivery job is granted packages write",
+  "thirdParty": [],
+  "inputs": {
+    "file": "Dockerfile (default Dockerfile)",
+    "context": "build context (default .)",
+    "image": "image name (default ghcr.io/<owner>/<repository>, lowercase)",
+    "target": "build stage (default: the last)",
+    "token": "default the workflow token"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "permissions": [
+    "packages: write"
+  ],
+  "example": {
+    "file": "Dockerfile",
+    "target": "runtime"
+  }
+}

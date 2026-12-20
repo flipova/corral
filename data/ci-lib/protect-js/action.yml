@@ -1,0 +1,74 @@
+name: protect-js
+description: 'Makes the built JavaScript hard to read (javascript-obfuscator), removes the source maps, can tell AI crawlers not to read a site, then runs your own check on the result so a broken build never ships. A deterrent, not a security boundary: never put a secret in code that leaves your servers.'
+inputs:
+  directory:
+    description: 'Directory of the built JavaScript to protect, in place'
+    default: 'dist'
+  level:
+    description: 'low (renamed identifiers, encoded strings: fast, safe), medium (control flow flattened as well) or high (dead code and self-defence as well: slower code, test it)'
+    default: 'low'
+  target:
+    description: 'browser or node'
+    default: 'browser'
+  exclude:
+    description: 'Extended regular expression of files to leave as they are (vendor bundles, workers)'
+    default: ''
+  verify:
+    description: 'A command that proves the protected build still works (node dist/cli.js --version, npm run test:dist…). Empty: nothing is run, and a warning says so'
+    default: ''
+  ai-crawlers:
+    description: 'block writes a robots.txt (when the directory has none) asking the known AI crawlers not to read the site; keep leaves it alone'
+    default: 'keep'
+  version:
+    description: 'javascript-obfuscator version (npm package)'
+    default: '4.1.1'
+runs:
+  using: composite
+  steps:
+    - name: Protect the built JavaScript
+      shell: bash
+      env:
+        DIR: ${{ inputs.directory }}
+        LEVEL: ${{ inputs.level }}
+        TARGET: ${{ inputs.target }}
+        EXCLUDE: ${{ inputs.exclude }}
+        AI: ${{ inputs.ai-crawlers }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        [ -d "$DIR" ] || { echo "::error::$DIR does not exist: build first (the build step of ci/ci.yml)"; exit 1; }
+        case "$LEVEL" in
+          low)    opts=(--compact true --simplify true --identifier-names-generator hexadecimal --string-array true --string-array-threshold 0.75) ;;
+          medium) opts=(--compact true --simplify true --identifier-names-generator hexadecimal --string-array true --string-array-encoding base64 --string-array-threshold 0.75 --split-strings true --control-flow-flattening true --control-flow-flattening-threshold 0.5) ;;
+          high)   opts=(--compact true --simplify true --identifier-names-generator hexadecimal --string-array true --string-array-encoding rc4 --string-array-threshold 1 --split-strings true --control-flow-flattening true --control-flow-flattening-threshold 0.75 --dead-code-injection true --dead-code-injection-threshold 0.3 --self-defending true --transform-object-keys true) ;;
+          *) echo "::error::level must be low, medium or high"; exit 1 ;;
+        esac
+        case "$TARGET" in browser|node) ;; *) echo "::error::target must be browser or node"; exit 1 ;; esac
+        # the source maps would give the original code back
+        maps=$(find "$DIR" -type f -name '*.map' | wc -l | tr -d ' ')
+        find "$DIR" -type f -name '*.map' -delete
+        n=0
+        while IFS= read -r -d '' f; do
+          if [ -n "$EXCLUDE" ] && printf '%s' "$f" | grep -qE "$EXCLUDE"; then continue; fi
+          sed -i -E '/^\/\/# sourceMappingURL=/d' "$f"
+          npx --yes "javascript-obfuscator@$VERSION" "$f" --output "$f.protected" --target "$TARGET" "${opts[@]}" >/dev/null
+          mv "$f.protected" "$f"
+          n=$((n + 1))
+        done < <(find "$DIR" -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -not -path '*/node_modules/*' -print0)
+        echo "protected $n file(s) at level $LEVEL, removed $maps source map(s)"
+        if [ "$AI" = "block" ] && [ ! -f "$DIR/robots.txt" ]; then
+          {
+            for bot in GPTBot ChatGPT-User OAI-SearchBot ClaudeBot Claude-Web anthropic-ai CCBot Google-Extended PerplexityBot Bytespider Amazonbot Applebot-Extended meta-externalagent cohere-ai Diffbot; do
+              printf 'User-agent: %s\nDisallow: /\n\n' "$bot"
+            done
+          } > "$DIR/robots.txt"
+          echo "robots.txt written: the known AI crawlers are asked not to read the site (a request they may ignore)"
+        fi
+    - name: The protected build still works
+      shell: bash
+      env:
+        VERIFY: ${{ inputs.verify }}
+      run: |
+        set -euo pipefail
+        if [ -z "$VERIFY" ]; then echo "::warning title=protect::no verify command: nothing proves the protected build still works (set the verify input)"; exit 0; fi
+        bash -c "$VERIFY"

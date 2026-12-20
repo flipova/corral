@@ -1,0 +1,28 @@
+{
+  "id": "supabase-db",
+  "title": "Supabase database (migrations, lint, pgTAP, types)",
+  "description": "Starts a throw-away local Supabase, applies every migration and the seed, lints the schema, runs the pgTAP tests (supabase/tests) and optionally checks that the committed TypeScript types match the migrations. Nothing is sent to your Supabase project.",
+  "step": "db",
+  "version": 1,
+  "needs": "Docker on the runner (ubuntu-latest has it) and a supabase/config.toml",
+  "thirdParty": [],
+  "inputs": {
+    "version": "Supabase CLI version (default 3.0.0)",
+    "exclude": "containers not to start",
+    "lint": "true (default) or false",
+    "lint-level": "warning (default) or error",
+    "lint-fail-on": "none, warning or error (default error)",
+    "test": "true (default) or false",
+    "types": "true or false (default false): types file must match the migrations",
+    "types-file": "default supabase/database.types.ts",
+    "schemas": "schemas of the generated types, comma-separated (default public)"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "example": {
+    "types": true,
+    "schemas": "public,core"
+  }
+}

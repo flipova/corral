@@ -1,0 +1,84 @@
+name: supabase-db
+description: Starts a throw-away local Supabase, applies every migration and the seed, lints the schema, runs the pgTAP tests, and optionally checks the generated TypeScript types.
+inputs:
+  version:
+    description: Supabase CLI version (npm package supabase)
+    default: 3.0.0
+  exclude:
+    description: Containers not to start (comma-separated), to keep the job short
+    default: gotrue,realtime,storage-api,imgproxy,mailpit,studio,edge-runtime,logflare,vector,supavisor
+  lint:
+    description: Run `supabase db lint` (true or false)
+    default: 'true'
+  lint-level:
+    description: Lowest level reported by the lint (warning or error)
+    default: warning
+  lint-fail-on:
+    description: Lowest level that fails the step (none, warning or error)
+    default: error
+  test:
+    description: Run `supabase test db` when supabase/tests exists (true or false)
+    default: 'true'
+  types:
+    description: Fail when the generated types differ from the committed file (true or false)
+    default: 'false'
+  types-file:
+    description: The committed types file
+    default: supabase/database.types.ts
+  schemas:
+    description: Schemas of the generated types (comma-separated)
+    default: public
+runs:
+  using: composite
+  steps:
+    - name: Start a local Supabase (migrations and seed are applied)
+      shell: bash
+      env:
+        SB_VERSION: ${{ inputs.version }}
+        SB_EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -euo pipefail
+        [ -f supabase/config.toml ] || { echo "::error::supabase/config.toml not found: run this in a repository that has a Supabase project"; exit 1; }
+        npx --yes "supabase@$SB_VERSION" start -x "$SB_EXCLUDE"
+    - name: Lint the schema
+      if: inputs.lint == 'true'
+      shell: bash
+      env:
+        SB_VERSION: ${{ inputs.version }}
+        SB_LEVEL: ${{ inputs.lint-level }}
+        SB_FAIL_ON: ${{ inputs.lint-fail-on }}
+      run: |
+        set -euo pipefail
+        npx --yes "supabase@$SB_VERSION" db lint --level "$SB_LEVEL" --fail-on "$SB_FAIL_ON"
+    - name: Database tests (pgTAP)
+      if: inputs.test == 'true'
+      shell: bash
+      env:
+        SB_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ -d supabase/tests ]; then
+          npx --yes "supabase@$SB_VERSION" test db
+        else
+          echo "::notice::no supabase/tests directory: no database test to run"
+        fi
+    - name: Generated types are up to date
+      if: inputs.types == 'true'
+      shell: bash
+      env:
+        SB_VERSION: ${{ inputs.version }}
+        SB_SCHEMAS: ${{ inputs.schemas }}
+        SB_TYPES_FILE: ${{ inputs.types-file }}
+      run: |
+        set -euo pipefail
+        npx --yes "supabase@$SB_VERSION" gen types typescript --local --schema "$SB_SCHEMAS" > "$RUNNER_TEMP/database.types.ts"
+        if ! diff -u "$SB_TYPES_FILE" "$RUNNER_TEMP/database.types.ts"; then
+          echo "::error file=$SB_TYPES_FILE::the types differ from the migrations: regenerate them (supabase gen types typescript) and commit"
+          exit 1
+        fi
+    - name: Stop the local Supabase
+      if: always()
+      shell: bash
+      env:
+        SB_VERSION: ${{ inputs.version }}
+      run: npx --yes "supabase@$SB_VERSION" stop --no-backup || true

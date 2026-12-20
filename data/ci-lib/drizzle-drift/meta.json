@@ -1,0 +1,22 @@
+{
+  "id": "drizzle-drift",
+  "title": "Drizzle: migrations in step with the schema",
+  "description": "Runs `drizzle-kit check`, then `drizzle-kit generate` and fails if that produced anything: a schema change committed without its migration. Needs the dependencies installed (the verify job does that).",
+  "step": "codegen",
+  "version": 1,
+  "needs": "the project’s dependencies installed, drizzle-kit among them",
+  "thirdParty": [],
+  "inputs": {
+    "config": "Drizzle config file (default drizzle.config.ts)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [
+    "node:22-bookworm"
+  ],
+  "example": {
+    "config": "drizzle.config.ts"
+  }
+}

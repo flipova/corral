@@ -1,0 +1,23 @@
+  security:
+    name: security (Semgrep)
+    needs: verify
+    # not for Dependabot PRs: a dependency bump gets verify; the scan runs on every other PR and on every tag
+    if: (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]') || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      # Static analysis that sends nothing to GitHub: no extra token permission, no results endpoint that can refuse it.
+      # Findings of ERROR severity stop the pipeline; the full report is kept as an artifact of the run.
+      - name: Static analysis (Semgrep)
+        run: |
+          pipx run --spec semgrep==1.184.0 semgrep scan --config p/default --metrics=off --severity ERROR --error --exclude node_modules --exclude dist --exclude build --exclude coverage --sarif-output=semgrep.sarif
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: semgrep-report
+          path: semgrep.sarif
+          if-no-files-found: ignore

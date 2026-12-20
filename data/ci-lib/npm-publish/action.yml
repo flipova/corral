@@ -1,0 +1,25 @@
+name: npm-publish
+description: 'Publishes the package to npmjs as a PUBLIC package with provenance (trusted publishing, no token), on the dist-tag of the release channel. Does nothing when the version is already published.'
+inputs:
+  tag:
+    description: 'dist-tag (default the channel of the tag being delivered, RELEASE_CHANNEL)'
+    default: ''
+  working-directory:
+    description: 'Directory of the package'
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Publish to npmjs (public, provenance)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NPM_DIST_TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        tag="${NPM_DIST_TAG:-${RELEASE_CHANNEL:-latest}}"
+        name=$(node -p "require('./package.json').name")
+        version=$(node -p "require('./package.json').version")
+        if node -e "process.exit(require('./package.json').private ? 0 : 1)"; then echo "::error::package.json is private: npm refuses to publish it. Declare deliver: { skip: \"private package\" } or another delivery in ci/ci.yml"; exit 1; fi
+        if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version is already on npmjs: nothing to publish"; exit 0; fi
+        npm publish --provenance --access public --tag "$tag"

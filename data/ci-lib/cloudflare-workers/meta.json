@@ -1,0 +1,30 @@
+{
+  "id": "cloudflare-workers",
+  "title": "Cloudflare Workers deployment (wrangler)",
+  "description": "Deploys a Cloudflare Worker with wrangler (wrangler deploy). The Worker version is tagged with the release version. Credentials come from the GitHub environment of the delivery, so staging and production can use different accounts or Wrangler environments. With `d1-migrations` it first applies the D1 migrations (wrangler d1 migrations apply --remote), so the new code never meets the old schema; a database created at the first deployment (binding without database_id) is migrated right after it.",
+  "step": "deliver",
+  "version": 2,
+  "needs": "A Cloudflare API token that can edit Workers (secret), the account identifier (variable) and a wrangler configuration file in the repository",
+  "thirdParty": [],
+  "inputs": {
+    "api-token": "pass it as ${{ secrets.CLOUDFLARE_API_TOKEN }}",
+    "account-id": "pass it as ${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
+    "working-directory": "default .",
+    "config": "wrangler configuration file (default: found by wrangler)",
+    "env": "wrangler environment, e.g. ${{ vars.WRANGLER_ENV }} (default: top level)",
+    "version": "wrangler version (default 4.158.0)",
+    "keep-vars": "true or false (default false)",
+    "dry-run": "true or false (default false)",
+    "d1-migrations": "D1 databases (binding or name, separated by spaces) migrated before the deployment, e.g. DB (default: none)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {
+    "api-token": "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+    "account-id": "${{ vars.CLOUDFLARE_ACCOUNT_ID }}",
+    "env": "${{ vars.WRANGLER_ENV }}"
+  }
+}

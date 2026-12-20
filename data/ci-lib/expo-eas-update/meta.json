@@ -1,0 +1,24 @@
+{
+  "id": "expo-eas-update",
+  "title": "Expo over-the-air update (EAS Update)",
+  "description": "Publishes an over-the-air update of the JavaScript of an Expo app (eas update) to the EAS branch of the release channel, without a store release.",
+  "step": "deliver",
+  "version": 1,
+  "needs": "An Expo access token (secret) and an app already configured for EAS Update (expo-updates, a runtime version)",
+  "thirdParty": [],
+  "inputs": {
+    "token": "pass it as ${{ secrets.EXPO_TOKEN }}",
+    "branch": "EAS Update branch (default: production for a stable tag, the channel otherwise)",
+    "platform": "android, ios or all (default all)",
+    "environment": "EAS environment (default: production or preview by channel, none to omit)",
+    "working-directory": "default .",
+    "version": "eas-cli version (default 27.5.0)"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "example": {
+    "token": "${{ secrets.EXPO_TOKEN }}"
+  }
+}

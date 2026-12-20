@@ -1,0 +1,10 @@
+.lib-sbom:
+  image:
+    name: anchore/syft:v1.57.0
+    entrypoint: [""]
+  script:
+    - syft dir:. -o "${INPUT_FORMAT:-spdx-json}=sbom.json"
+  artifacts:
+    when: always
+    paths: [sbom.json]
+    expire_in: 2 weeks

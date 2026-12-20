@@ -1,0 +1,29 @@
+{
+  "id": "pypi-publish",
+  "title": "PyPI (trusted publishing)",
+  "description": "Builds the distribution and publishes it to PyPI with trusted publishing, no token.",
+  "step": "deliver",
+  "version": 1,
+  "registry": "pypi",
+  "needs": "a trusted publisher declared on PyPI for this repository and release.yml, and kind: python (the toolchain)",
+  "thirdParty": [
+    {
+      "uses": "pypa/gh-action-pypi-publish",
+      "ref": "v1.14.3",
+      "sha": "7245906fb61fa33a13554f9d5fb856fe61758086"
+    }
+  ],
+  "permissions": [
+    "id-token: write"
+  ],
+  "inputs": {
+    "working-directory": "directory of pyproject.toml (default .)",
+    "repository-url": "empty for PyPI, the TestPyPI URL to test"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {}
+}

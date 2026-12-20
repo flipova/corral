@@ -1,0 +1,35 @@
+{
+  "id": "docs-site",
+  "title": "Documentation site (build, then GitHub Pages)",
+  "description": "Builds a documentation site (Docusaurus, MkDocs, VitePress, any static generator: you give the commands) and, on a tag, hands the result to the pages job of the pipeline, which publishes it to GitHub Pages after the delivery of the tag. On a pull request it only builds, so a broken page fails the review.",
+  "step": "docs",
+  "version": 1,
+  "needs": "Pages enabled on the repository (Settings, Pages, Source: GitHub Actions) and a site that builds from one command",
+  "thirdParty": [
+    {
+      "uses": "actions/setup-node",
+      "ref": "v7.1.0",
+      "sha": "949feb2413d6458794dcd2491c4babbbce0c15c1"
+    },
+    {
+      "uses": "actions/upload-pages-artifact",
+      "ref": "v5.0.0",
+      "sha": "fc324d3547104276b827a68afc52ff2a11cc49c9"
+    }
+  ],
+  "inputs": {
+    "directory": "site directory (default website)",
+    "install": "install command (default npm ci)",
+    "build": "build command (default npm run build)",
+    "output": "build output, relative to the directory (default build)",
+    "node-version": "Node version (default 22, empty keeps the runner’s)"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "example": {
+    "directory": "website",
+    "build": "npm run build"
+  }
+}

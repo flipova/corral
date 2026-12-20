@@ -1,0 +1,26 @@
+name: docker-build
+description: Builds the Docker image without publishing it, so a broken Dockerfile fails the pull request and not the release.
+inputs:
+  file:
+    description: Dockerfile
+    default: Dockerfile
+  context:
+    description: Build context
+    default: .
+  target:
+    description: Build target (empty = the last stage)
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Build the image
+      shell: bash
+      env:
+        DB_FILE: ${{ inputs.file }}
+        DB_CONTEXT: ${{ inputs.context }}
+        DB_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        args=(build --pull --file "$DB_FILE" --tag "ci-check:$GITHUB_SHA")
+        if [ -n "$DB_TARGET" ]; then args+=(--target "$DB_TARGET"); fi
+        docker "${args[@]}" "$DB_CONTEXT"

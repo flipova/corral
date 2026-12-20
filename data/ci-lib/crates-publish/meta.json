@@ -1,0 +1,22 @@
+{
+  "id": "crates-publish",
+  "title": "crates.io",
+  "description": "Publishes the crate to crates.io with cargo publish and a registry token.",
+  "step": "deliver",
+  "version": 1,
+  "registry": "crates",
+  "needs": "a crates.io token as a secret (CARGO_REGISTRY_TOKEN) and kind: rust",
+  "thirdParty": [],
+  "inputs": {
+    "token": "pass it as ${{ secrets.CARGO_REGISTRY_TOKEN }}",
+    "working-directory": "directory of Cargo.toml (default .)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {
+    "token": "${{ secrets.CARGO_REGISTRY_TOKEN }}"
+  }
+}

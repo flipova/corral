@@ -1,0 +1,22 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: none: nothing proves the code, and the pipeline says so)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: none: the tag and the GitHub release are the delivery)
+##@ verify
+      - name: verify
+        run: |
+          if [ -f scripts/ci-verify.sh ]; then
+            bash scripts/ci-verify.sh
+          else
+            echo "::warning::no scripts/ci-verify.sh: nothing proves this code fit to ship"
+          fi
+##@ deliver_permissions
+      contents: write
+##@ deliver
+      - name: deliver
+        run: |
+          if [ -f scripts/ci-deliver.sh ]; then
+            bash scripts/ci-deliver.sh
+          else
+            echo "::notice::no scripts/ci-deliver.sh: the tag and the GitHub release are the delivery"
+          fi

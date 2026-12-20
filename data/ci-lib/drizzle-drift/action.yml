@@ -1,0 +1,30 @@
+name: drizzle-drift
+description: Fails when the Drizzle migrations are inconsistent, or when the schema changed without a migration being generated.
+inputs:
+  config:
+    description: Drizzle config file
+    default: drizzle.config.ts
+runs:
+  using: composite
+  steps:
+    - name: Drizzle migrations are consistent
+      shell: bash
+      env:
+        DRIZZLE_CONFIG: ${{ inputs.config }}
+      run: |
+        set -euo pipefail
+        npx drizzle-kit check --config "$DRIZZLE_CONFIG"
+    - name: Every schema change has its migration
+      shell: bash
+      env:
+        DRIZZLE_CONFIG: ${{ inputs.config }}
+      run: |
+        set -euo pipefail
+        before=$(git status --porcelain)
+        npx drizzle-kit generate --config "$DRIZZLE_CONFIG" || true
+        after=$(git status --porcelain)
+        if [ "$before" != "$after" ]; then
+          echo "::error::the schema changed without a migration: run drizzle-kit generate and commit the result"
+          git status --short
+          exit 1
+        fi

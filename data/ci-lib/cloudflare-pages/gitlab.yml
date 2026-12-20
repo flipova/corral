@@ -1,0 +1,36 @@
+.lib-cloudflare-pages:
+  script:
+    - |
+      set -euo pipefail
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      export CLOUDFLARE_API_TOKEN="${INPUT_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}"
+      export CLOUDFLARE_ACCOUNT_ID="${INPUT_ACCOUNT_ID:-${CLOUDFLARE_ACCOUNT_ID:-}}"
+      [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "ERROR: no Cloudflare token: the CI/CD variable CLOUDFLARE_API_TOKEN"; exit 1; }
+      [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
+      project="${INPUT_PROJECT_NAME:-}"; dir="${INPUT_DIRECTORY:-dist}"
+      [ -n "$project" ] || { echo "ERROR: project-name is empty"; exit 1; }
+      [ -d "$dir" ] || { echo "ERROR: $dir does not exist: build the site before the delivery"; exit 1; }
+      create_project="${INPUT_CREATE_PROJECT:-false}"
+      production_branch="${INPUT_PRODUCTION_BRANCH:-main}"
+      wrangler_version="${INPUT_VERSION:-4.158.0}"
+      if [ "$create_project" = true ]; then
+        [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || { echo "ERROR: create-project requires the Cloudflare account-id."; exit 1; }
+        pages_project_exists() {
+          npx --yes "wrangler@$wrangler_version" pages project list --json | node -e '
+            const projects = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (!Array.isArray(projects) || projects.some(row => typeof row?.["Project Name"] !== "string")) {
+              throw Error("Unexpected output from Wrangler pages project list.");
+            }
+            console.log(projects.some(row => row["Project Name"] === process.argv[1]));
+          ' -- "$project"
+        }
+        exists=$(pages_project_exists)
+        if [ "$exists" = false ]; then
+          if ! npx --yes "wrangler@$wrangler_version" pages project create "$project" --production-branch "$production_branch"; then
+            # Another delivery can create the project between our lookup and creation.
+            [ "$(pages_project_exists)" = true ] || exit 1
+          fi
+        fi
+      fi
+      if [ "${RELEASE_CHANNEL:-latest}" = latest ]; then branch="$production_branch"; else branch="$RELEASE_CHANNEL"; fi
+      npx --yes "wrangler@$wrangler_version" pages deploy "$dir" --project-name "$project" --branch "$branch" --commit-hash "$CI_COMMIT_SHA" --commit-message "release ${RELEASE_TAG:-manual}" --commit-dirty=true

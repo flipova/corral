@@ -1,0 +1,77 @@
+name: cloudflare-workers
+description: 'Deploys a Cloudflare Worker with wrangler (wrangler deploy). The Worker version is tagged with the release version. Credentials come from the GitHub environment of the delivery, so staging and production can use different accounts or Wrangler environments.'
+inputs:
+  api-token:
+    description: 'Cloudflare API token allowed to edit Workers. Pass it as a secret of the environment'
+    default: ''
+  account-id:
+    description: 'Cloudflare account identifier. Pass it as a variable of the environment'
+    default: ''
+  working-directory:
+    description: 'Directory of the Worker (where wrangler.toml or wrangler.jsonc is)'
+    default: '.'
+  config:
+    description: 'Path of the Wrangler configuration file (empty - wrangler finds it)'
+    default: ''
+  env:
+    description: 'Wrangler environment (the [env.NAME] blocks of the configuration). Empty - the top-level one'
+    default: ''
+  version:
+    description: 'wrangler version (npm package wrangler)'
+    default: '4.158.0'
+  keep-vars:
+    description: 'Keep the variables set in the dashboard instead of replacing them with the configuration (true or false)'
+    default: 'false'
+  dry-run:
+    description: 'Build and check without uploading (true or false)'
+    default: 'false'
+  d1-migrations:
+    description: 'D1 databases (binding or name, separated by spaces) whose migrations are applied with wrangler d1 migrations apply --remote before the deployment. Empty - none'
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Deploy the Worker
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CW_VERSION: ${{ inputs.version }}
+        CW_CONFIG: ${{ inputs.config }}
+        CW_ENV: ${{ inputs.env }}
+        CW_KEEP_VARS: ${{ inputs.keep-vars }}
+        CW_DRY_RUN: ${{ inputs.dry-run }}
+        CW_D1: ${{ inputs.d1-migrations }}
+        CLOUDFLARE_API_TOKEN: ${{ inputs.api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account-id }}
+      run: |
+        set -euo pipefail
+        [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::api-token is empty: create the secret CLOUDFLARE_API_TOKEN in the GitHub environment of this delivery and pass it as with.api-token"; exit 1; }
+        echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+        [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
+        args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+        [ -n "$CW_CONFIG" ] && args+=(--config "$CW_CONFIG")
+        [ -n "$CW_ENV" ] && args+=(--env "$CW_ENV")
+        [ "$CW_KEEP_VARS" = "true" ] && args+=(--keep-vars)
+        [ "$CW_DRY_RUN" = "true" ] && args+=(--dry-run)
+        common=()
+        [ -n "$CW_CONFIG" ] && common+=(--config "$CW_CONFIG")
+        [ -n "$CW_ENV" ] && common+=(--env "$CW_ENV")
+        # the D1 migrations go first, so the new code never meets the old schema; a database that does not exist yet
+        # (a binding without database_id, created by wrangler's automatic provisioning at the first deployment) is migrated right after it
+        later=()
+        if [ -n "${CW_D1:-}" ] && [ "$CW_DRY_RUN" != "true" ]; then
+          for db in ${CW_D1:-}; do
+            log="$(mktemp)"
+            if npx --yes "wrangler@$CW_VERSION" d1 migrations apply "$db" --remote "${common[@]}" 2>&1 | tee "$log"; then :
+            elif grep -qiE "not found|couldn.t find|database_id|no such database|does not exist" "$log"; then
+              echo "::notice::D1 $db does not exist yet: it is created by the deployment, its migrations are applied right after"
+              later+=("$db")
+            else
+              echo "::error::the migrations of D1 $db failed: nothing was deployed"; exit 1
+            fi
+          done
+        fi
+        npx --yes "wrangler@$CW_VERSION" "${args[@]}"
+        for db in "${later[@]}"; do
+          npx --yes "wrangler@$CW_VERSION" d1 migrations apply "$db" --remote "${common[@]}"
+        done

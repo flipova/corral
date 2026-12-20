@@ -1,0 +1,140 @@
+{
+  "name": "corral",
+  "displayName": "Corral",
+  "publisher": "flipova",
+  "version": "2.0.0",
+  "description": "A focused development workspace inside VS Code",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onView:corral.home",
+    "onCommand:corral.open"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "categories": [
+    "SCM Providers"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "corral",
+          "title": "Corral",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "corral": [
+        {
+          "id": "corral.home",
+          "name": "Workspace",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "corral.open",
+        "title": "Open workspace",
+        "category": "Corral"
+      },
+      {
+        "command": "corral.refresh",
+        "title": "Refresh",
+        "category": "Corral"
+      },
+      {
+        "command": "corral.settings",
+        "title": "Settings",
+        "category": "Corral"
+      }
+    ],
+    "configuration": {
+      "title": "Corral",
+      "properties": {
+        "corral.workspaceRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Optional local folder containing repositories."
+        },
+        "corral.gitPath": {
+          "type": "string",
+          "default": "git",
+          "description": "Path to the Git executable."
+        },
+        "corral.githubCliPath": {
+          "type": "string",
+          "default": "gh",
+          "description": "Optional GitHub CLI executable."
+        },
+        "corral.forgeTypes": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "additionalProperties": {
+            "enum": [
+              "gitlab",
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "description": "Map a self-hosted forge hostname to its API family if Corral cannot identify it automatically."
+        },
+        "corral.localRunnerUnits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "User systemd services on the extension host that Corral may start, stop or restart after confirmation."
+        },
+        "corral.docsAssets": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Path to a trusted documentation branding pack."
+        },
+        "corral.docsLanguage": {
+          "type": "string",
+          "default": "fr",
+          "scope": "machine",
+          "description": "Source language for documentation sites."
+        },
+        "corral.hostedRunnerLabel": {
+          "type": "string",
+          "default": "ubuntu-latest",
+          "scope": "machine",
+          "description": "Hosted runner label for Actions routing."
+        },
+        "corral.runnerLabels": {
+          "type": "string",
+          "default": "corral",
+          "scope": "machine",
+          "description": "Comma-separated labels for self-hosted runner routing."
+        },
+        "corral.auditEndpoint": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Central HTTPS endpoint for manual audit delivery."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies --allow-missing-repository"
+  },
+  "license": "MIT"
+}

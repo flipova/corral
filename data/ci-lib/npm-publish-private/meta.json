@@ -1,0 +1,25 @@
+{
+  "id": "npm-publish-private",
+  "title": "Private npm publication (npmjs)",
+  "description": "Publishes the package as a PRIVATE (restricted) package on npmjs, without provenance (npm only attests public packages). Refuses to publish if a secret-looking file (.env, key, supabase/.temp) is in the tarball, and does nothing when the version is already published. Authentication: trusted publishing (nothing to store) once the package has a trusted publisher on npmjs, otherwise an automation token passed as `with: token: ${{ secrets.NPM_TOKEN }}`.",
+  "step": "deliver",
+  "version": 3,
+  "needs": "npm >= 11.5.1 for trusted publishing (the model installs it), the registry token as a secret when not using trusted publishing",
+  "thirdParty": [],
+  "inputs": {
+    "access": "restricted (default) or public",
+    "registry": "registry URL",
+    "token": "registry token: pass it as ${{ secrets.NAME }}; empty uses trusted publishing on npmjs",
+    "tag": "dist-tag (default: the channel of the tag)",
+    "forbid": "regular expression of paths that must never be published (default: .env files, keys, supabase/.temp, .git, node_modules)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {
+    "token": "${{ secrets.NPM_TOKEN }}"
+  },
+  "registry": "npm"
+}

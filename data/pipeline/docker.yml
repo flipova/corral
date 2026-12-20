@@ -1,0 +1,24 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: docker build .)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: build and push ghcr.io/<owner>/<repo>:<version> and :<channel>)
+##@ verify
+      - name: verify
+        run: |
+          if [ -f scripts/ci-verify.sh ]; then bash scripts/ci-verify.sh; else docker build .; fi
+##@ deliver_permissions
+      contents: write
+      packages: write
+##@ deliver
+      - name: deliver
+        env:
+          GITHUB_TOKEN_REGISTRY: ${{ github.token }}
+        run: |
+          if [ -f scripts/ci-deliver.sh ]; then
+            bash scripts/ci-deliver.sh
+          else
+            image="ghcr.io/${GITHUB_REPOSITORY,,}"
+            docker build -t "$image:$RELEASE_VERSION" -t "$image:$RELEASE_CHANNEL" --build-arg VERSION="$RELEASE_VERSION" .
+            echo "$GITHUB_TOKEN_REGISTRY" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            docker push --all-tags "$image"
+          fi

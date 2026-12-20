@@ -1,0 +1,47 @@
+name: expo-eas-update
+description: 'Publishes an over-the-air update of the JavaScript of an Expo app (eas update) to the EAS branch of the release channel, without a store release.'
+inputs:
+  token:
+    description: 'Expo access token. Pass it as a secret of the environment'
+    default: ''
+  branch:
+    description: 'EAS Update branch (empty - production for a stable tag, otherwise the channel name)'
+    default: ''
+  platform:
+    description: 'android, ios or all'
+    default: 'all'
+  environment:
+    description: 'EAS environment of the variables (empty - production for a stable tag, preview for a prerelease, none to omit the option)'
+    default: ''
+  working-directory:
+    description: 'Directory of the Expo app'
+    default: '.'
+  version:
+    description: 'eas-cli version (npm package eas-cli)'
+    default: '27.5.0'
+runs:
+  using: composite
+  steps:
+    - name: Publish the update
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        EU_VERSION: ${{ inputs.version }}
+        EU_BRANCH: ${{ inputs.branch }}
+        EU_PLATFORM: ${{ inputs.platform }}
+        EU_ENVIRONMENT: ${{ inputs.environment }}
+        EXPO_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$EXPO_TOKEN" ] || { echo "::error::token is empty: create the secret EXPO_TOKEN in the GitHub environment of this delivery and pass it as with.token"; exit 1; }
+        echo "::add-mask::$EXPO_TOKEN"
+        case "$EU_PLATFORM" in android|ios|all) ;; *) echo "::error::platform must be android, ios or all"; exit 1 ;; esac
+        channel="${RELEASE_CHANNEL:-latest}"
+        branch="$EU_BRANCH"
+        if [ -z "$branch" ]; then if [ "$channel" = "latest" ]; then branch=production; else branch="$channel"; fi; fi
+        envname="$EU_ENVIRONMENT"
+        if [ -z "$envname" ]; then if [ "$channel" = "latest" ]; then envname=production; else envname=preview; fi; fi
+        args=(update --branch "$branch" --platform "$EU_PLATFORM" --message "${RELEASE_TAG:-manual update}" --non-interactive)
+        [ "$envname" != "none" ] && args+=(--environment "$envname")
+        echo "EAS update: branch $branch, platform $EU_PLATFORM"
+        npx --yes "eas-cli@$EU_VERSION" "${args[@]}"

@@ -1,0 +1,334 @@
+'use strict';
+const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const exec = promisify(execFile);
+const { semverTag } = require('./project.cjs');
+function commandEnvironment(environment = process.env) {
+  const env = { ...environment, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+  const count = Number(env.GIT_CONFIG_COUNT || 0);
+  // Some extension hosts drop empty values from the inherited Git configuration.
+  // Git refuses to run if any entry in a numbered configuration block is absent.
+  if (Number.isSafeInteger(count) && count > 0) {
+    const keys = Object.keys(env).filter(key => /^GIT_CONFIG_KEY_\d+$/.test(key))
+      .map(key => Number(key.slice('GIT_CONFIG_KEY_'.length)))
+      .filter(index => index < count)
+      .sort((a, b) => a - b);
+    const entries = keys.map(index => [env['GIT_CONFIG_KEY_' + index], env['GIT_CONFIG_VALUE_' + index] ?? '']);
+    if (keys.length !== count || keys.some(index => !Object.hasOwn(env, 'GIT_CONFIG_VALUE_' + index))) {
+      for (const key of Object.keys(env)) {
+        if (/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(key)) delete env[key];
+      }
+      env.GIT_CONFIG_COUNT = String(entries.length);
+      entries.forEach(([key, value], index) => {
+        env['GIT_CONFIG_KEY_' + index] = key;
+        env['GIT_CONFIG_VALUE_' + index] = value;
+      });
+    }
+  }
+  return env;
+}
+
+async function command(bin, cwd, args, stdin) {
+  try {
+    const operation = exec(bin, args, { cwd, windowsHide: true, timeout: 60000, maxBuffer: 8 * 1024 * 1024, env: commandEnvironment() });
+    if (stdin !== undefined && operation.child.stdin) {
+      operation.child.stdin.on('error', () => {});
+      operation.child.stdin.end(stdin);
+    }
+    const { stdout } = await operation;
+    return stdout.endsWith('\0') ? stdout : stdout.trimEnd();
+  } catch (e) {
+    if (stdin !== undefined) throw new Error('GitHub CLI could not complete the request. Check authentication and permissions.');
+    const message = String(e.stderr || e.message).trim();
+    const status = /\bHTTP (\d{3})\b/.exec(message)?.[1];
+    throw Object.assign(new Error(message), status ? { status: Number(status) } : {});
+  }
+}
+function parseStatus(raw) {
+  const rows = raw.split('\0').filter(Boolean);
+  const state = { branch: '', upstream: '', ahead: 0, behind: 0, files: [], conflict: false };
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.startsWith('# branch.head ')) state.branch = row.slice(14);
+    else if (row.startsWith('# branch.upstream ')) state.upstream = row.slice(18);
+    else if (row.startsWith('# branch.ab ')) { const m = /\+(\d+) -(\d+)/.exec(row); if (m) { state.ahead = +m[1]; state.behind = +m[2]; } }
+    else if (row.startsWith('? ')) state.files.push({ path: row.slice(2), code: '??' });
+    else if (row.startsWith('1 ') || row.startsWith('2 ') || row.startsWith('u ')) {
+      const n = row[0] === '1' ? 8 : row[0] === '2' ? 9 : 10;
+      const parts = row.split(' '); const path = parts.slice(n).join(' ');
+      const file = { path, code: parts[1] };
+      if (row[0] === '2') file.original = rows[++i];
+      if (row[0] === 'u') state.conflict = true;
+      state.files.push(file);
+    }
+  }
+  return state;
+}
+function numeric(id) { const s = String(id); if (!/^\d+$/.test(s)) throw new Error('Invalid identifier'); return s; }
+function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
+  const g = (dir, ...args) => run(git, dir, args);
+  const githubRepository = async dir => {
+    const origin = await g(dir, 'remote', 'get-url', 'origin');
+    const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin);
+    if (!match) throw new Error('This operation requires a GitHub origin. Other forges are not yet supported.');
+    return match[1];
+  };
+  const h = async (dir, ...args) => run(gh, dir, [...args, '--repo', await githubRepository(dir)]);
+  const locks = new Set();
+  async function status(dir) {
+    const s = parseStatus(await g(dir, 'status', '--porcelain=v2', '--branch', '-z'));
+    for (const ref of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
+      if (await g(dir, 'rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)) s.conflict = true;
+    }
+    return s;
+  }
+  async function defaultBranch(dir) {
+    const ref = await g(dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').catch(() => '');
+    if (ref.startsWith('origin/')) return ref.slice(7);
+    throw new Error('Default branch unknown. Run git remote set-head origin -a before publishing.');
+  }
+  async function protect(dir, branch) {
+    if (['main', 'master'].includes(branch) || branch === await defaultBranch(dir)) throw new Error('Create a work branch first.');
+  }
+  function guard(s, clean = false) {
+    if (!s.branch || s.branch === '(detached)' || s.conflict) throw new Error('Resolve the active Git operation or switch to a branch first.');
+    if (clean && s.files.length) throw new Error('Save your local changes first.');
+  }
+  async function exclusive(dir, task) {
+    if (locks.has(dir)) throw new Error('An operation is already running on this repository.');
+    locks.add(dir);
+    try { return await task(); } finally { locks.delete(dir); }
+  }
+  return {
+    remoteProjects: async (dir, owner) => {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(owner)) throw new Error('Invalid GitHub owner.');
+      return JSON.parse(await run(gh, dir, [
+        'repo', 'list', owner, '--limit', '200', '--json', 'nameWithOwner,url,visibility,isArchived',
+      ])).map(repo => ({
+        name: repo.nameWithOwner,
+        url: repo.url,
+        detail: repo.visibility + (repo.isArchived ? ' · Archived' : ''),
+      }));
+    },
+    createRemoteProject: async (dir, repository) => {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/.test(repository)) {
+        throw new Error('Enter a GitHub repository as owner/name.');
+      }
+      return run(gh, dir, ['repo', 'create', repository, '--private']);
+    },
+    status,
+    githubIdentity: async dir => JSON.parse(await run(gh, dir, ['api', '--hostname', 'github.com', 'user'])).login,
+    githubPermission: async (dir, login) => {
+      const repository = await githubRepository(dir);
+      return JSON.parse(await run(gh, dir, [
+        'api', '--hostname', 'github.com', 'repos/' + repository + '/collaborators/' + encodeURIComponent(login) + '/permission',
+      ])).permission;
+    },
+    origin: dir => g(dir, 'remote', 'get-url', 'origin'),
+    trackedFiles: async dir => (await g(dir, 'ls-files', '-z')).split('\0').filter(Boolean),
+    githubApi: async (dir, subpath = '', options = {}) => {
+      const repository = await githubRepository(dir);
+      const args = ['api', '--hostname', 'github.com', 'repos/' + repository + subpath];
+      if (options.paginate) args.push('--paginate', '--jq', '.[] | @json');
+      if (options.method || options.body) args.push('--method', options.method || 'POST');
+      if (options.body) args.push('--input', '-');
+      const output = await run(gh, dir, args, options.body && JSON.stringify(options.body));
+      if (options.paginate) return output ? output.split('\n').map(line => JSON.parse(line)) : [];
+      return output ? JSON.parse(output) : null;
+    },
+    setGithubVariable: async (dir, name, value) => {
+      const repo = await githubRepository(dir);
+      return run(gh, dir, ['variable', 'set', name, '--repo', repo, '--body', value]);
+    },
+    setGithubTeamPermission: async (dir, team, permission) => {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(team) || !['pull', 'triage', 'push', 'maintain', 'admin'].includes(permission)) {
+        throw Error('Invalid GitHub team or permission.');
+      }
+      const repository = await githubRepository(dir);
+      const org = repository.split('/')[0];
+      await run(gh, dir, ['api', '--hostname', 'github.com',
+        'orgs/' + org + '/teams/' + team + '/repos/' + repository, '--method', 'PUT', '--input', '-'],
+      JSON.stringify({ permission }));
+    },
+    githubCollaboration: async dir => {
+      const repo = await githubRepository(dir);
+      const request = async resource => JSON.parse(await run(gh, dir, [
+        'api', '--hostname', 'github.com', 'repos/' + repo + '/' + resource + '?per_page=50',
+      ]));
+      const [rules, teams] = await Promise.allSettled([request('rulesets'), request('teams')]);
+      return [
+        ...(rules.status === 'fulfilled' && Array.isArray(rules.value)
+          ? rules.value.map(rule => ({ name: rule.name, detail: 'Ruleset · ' + rule.enforcement }))
+          : [{ name: 'Rulesets', detail: 'Unavailable with the connected GitHub account' }]),
+        ...(teams.status === 'fulfilled' && Array.isArray(teams.value)
+          ? teams.value.map(team => ({ name: team.name, detail: 'Team · ' + team.permission }))
+          : [{ name: 'Teams', detail: 'Unavailable with the connected GitHub account' }]),
+      ];
+    },
+    setGithubSecret: (dir, name, value, environment) => exclusive(dir, async () => {
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || typeof value !== 'string' || !value) {
+        throw new Error('Invalid secret.');
+      }
+      const repository = await githubRepository(dir);
+      const args = ['secret', 'set', name, '--repo', repository];
+      if (environment) args.push('--env', environment);
+      await run(gh, dir, args, value);
+    }),
+    branches: dir => g(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'),
+    switchBranch: (dir, name) => exclusive(dir, async () => {
+      guard(await status(dir), true);
+      await g(dir, 'check-ref-format', '--branch', name);
+      await g(dir, 'show-ref', '--verify', 'refs/heads/' + name);
+      await g(dir, 'switch', name); return status(dir);
+    }),
+    createBackup: (dir, destination) => exclusive(dir, async () => {
+      const parent = path.dirname(destination);
+      const temporary = await fs.mkdtemp(path.join(parent, '.corral-backup-'));
+      try {
+        const bundle = path.join(temporary, 'repository.bundle');
+        await g(dir, 'bundle', 'create', bundle, '--all');
+        await g(dir, 'bundle', 'verify', bundle);
+        await fs.link(bundle, destination);
+      } finally {
+        await fs.rm(temporary, { recursive: true, force: true });
+      }
+    }),
+    restoreBackup: (bundle, parent, name, mirror = false) => exclusive(parent, async () => {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/.test(name)) throw new Error('Invalid folder name.');
+      const source = await fs.realpath(bundle);
+      if (!(await fs.stat(source)).isFile()) throw new Error('Select a Git bundle file.');
+      await g(parent, 'bundle', 'list-heads', source);
+      const destination = await fs.mkdtemp(path.join(await fs.realpath(parent), name + '-'));
+      try {
+        await g(parent, 'clone', mirror ? '--mirror' : '--no-local', '--', source, destination);
+        await g(destination, 'config', '--local', '--remove-section', 'remote.origin');
+        return destination;
+      } catch (error) {
+        await fs.rm(destination, { recursive: true, force: true });
+        throw error;
+      }
+    }),
+    initialize: dir => exclusive(dir, async () => {
+      await g(dir, 'init', '--initial-branch=main', '--', '.');
+    }),
+    clone: (dir, url, name) => exclusive(dir, async () => {
+      if (!/^(https:\/\/[^\s]+|ssh:\/\/[^\s]+|git@[^\s:]+:[^\s]+)$/.test(url) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error('Invalid repository URL or folder name.');
+      await g(dir, 'clone', '--', url, name);
+    }),
+    diff: async (dir, file) => {
+      const s = await status(dir);
+      if (!s.files.some(f => f.path === file)) throw new Error('Select a changed file.');
+      return g(dir, '--literal-pathspecs', 'diff', 'HEAD', '--', file);
+    },
+    diagnostics: async dir => {
+      const s = await status(dir);
+      const remote = await g(dir, 'remote', 'get-url', 'origin').then(() => true, () => false);
+      const checks = [{name:'Git operation',ok:!s.conflict},{name:'Attached branch',ok:s.branch !== '(detached)'},{name:'Origin configured',ok:remote},{name:'Working tree clean',ok:!s.files.length},{name:'Upstream not diverged',ok:!(s.ahead && s.behind)}];
+      return checks;
+    },
+    sync: dir => exclusive(dir, async () => {
+      guard(await status(dir), true);
+      await g(dir, 'fetch', '--prune', 'origin');
+      const s = await status(dir); guard(s, true);
+      if (!s.upstream || !s.upstream.startsWith('origin/')) throw new Error('No origin upstream. Publish the work branch first.');
+      if (s.ahead && s.behind) throw new Error('Branches diverged. Review the differences in VS Code; no automatic merge.');
+      if (s.behind) await g(dir, 'merge', '--ff-only', s.upstream);
+      return status(dir);
+    }),
+    start: (dir, name) => exclusive(dir, async () => {
+      guard(await status(dir));
+      if (!/^(feat|fix|docs|chore|refactor|test)\/[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(name)) throw new Error('Use a work branch such as feat/my-feature.');
+      await g(dir, 'check-ref-format', '--branch', name);
+      await g(dir, 'switch', '-c', name); return status(dir);
+    }),
+    save: (dir, message, paths) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      if (!message.trim() || !Array.isArray(paths) || !paths.length) throw new Error('Select files and enter a commit message.');
+      await protect(dir, s.branch);
+      const allowed = new Set(s.files.flatMap(f => [f.path, f.original].filter(Boolean)));
+      if (paths.some(p => typeof p !== 'string' || !allowed.has(p))) throw new Error('File selection changed. Refresh first.');
+      if (s.files.some(f => f.code[0] !== '.' && f.code !== '??' && !paths.includes(f.path))) throw new Error('Other files are staged. Review the index in VS Code first.');
+      await g(dir, '--literal-pathspecs', 'add', '--', ...paths);
+      await g(dir, 'commit', '-m', message);
+      return status(dir);
+    }),
+    publish: dir => exclusive(dir, async () => {
+      const s = await status(dir); guard(s, true);
+      await protect(dir, s.branch);
+      await g(dir, 'push', '--set-upstream', 'origin', 'HEAD:refs/heads/' + s.branch);
+      return status(dir);
+    }),
+    review: (dir, forge) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s, true);
+      if (!s.upstream || s.ahead || s.behind) throw new Error('Synchronize and publish the branch first.');
+      await protect(dir, s.branch);
+      if (s.upstream !== 'origin/' + s.branch) throw new Error('Publish to the matching origin branch first.');
+      if (forge) return forge.openReview(s.branch, await g(dir, 'log', '-1', '--pretty=%s'));
+      const existing = JSON.parse(await h(dir, 'pr', 'list', '--head', s.branch, '--state', 'open', '--json', 'url'));
+      return existing[0]?.url || await h(dir, 'pr', 'create', '--head', s.branch, '--base', await defaultBranch(dir), '--fill');
+    }),
+    runners: async dir => {
+      const repository = await githubRepository(dir);
+      const output = await run(gh, dir, [
+        'api', '--paginate', 'repos/' + repository + '/actions/runners', '--jq', '.runners[] | @json',
+      ]);
+      if (!output) return [];
+      return output.split('\n').map(line => {
+        const runner = JSON.parse(line);
+        return {
+          name: runner.name,
+          id: runner.id,
+          labels: runner.labels.map(label => label.name),
+          status: runner.status,
+          detail: [runner.os, runner.busy ? 'Busy' : 'Idle', ...runner.labels.map(label => label.name)].join(' · '),
+        };
+      });
+    },
+    pullRequests: dir => h(dir, 'pr', 'list', '--limit', '30', '--json', 'number,title,url,state,isDraft'),
+    workflows: dir => h(dir, 'workflow', 'list', '--json', 'id,name,state'),
+    pipelineLog: (dir, id) => h(dir, 'run', 'view', numeric(id), '--log-failed'),
+    dispatch: (dir, id) => exclusive(dir, async () => h(dir, 'workflow', 'run', numeric(id))),
+    createIssue: (dir, title, body) => exclusive(dir, async () => h(dir, 'issue', 'create', '--title', title, '--body', body)),
+    createRelease: (dir, tag, notes) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s, true);
+      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      await g(dir, 'fetch', 'origin', '--tags');
+      if (await g(dir, 'show-ref', '--verify', 'refs/tags/' + tag).then(() => true, () => false)) throw new Error('Tag already exists. Choose a new version.');
+      const base = await defaultBranch(dir);
+      const sha = await g(dir, 'rev-parse', 'refs/remotes/origin/' + base);
+      return h(dir, 'release', 'create', tag, '--target', sha, '--title', tag, '--notes', notes, '--draft', ...(semverTag.exec(tag)[4] ? ['--prerelease'] : []));
+    }),
+    recoverRelease: (dir, tag, notes) => exclusive(dir, async () => {
+      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      const ref = 'refs/tags/' + tag;
+      const tags = await g(dir, 'ls-remote', '--tags', 'origin', ref);
+      if (!tags.split('\n').some(line => line.split('\t')[1] === ref)) {
+        throw new Error('The tag does not exist on origin.');
+      }
+      try {
+        const release = JSON.parse(await h(dir, 'release', 'view', tag, '--json', 'tagName,isDraft,url'));
+        if (release.tagName !== tag) throw new Error('GitHub returned a different release tag.');
+        return { url: release.url, created: false, draft: release.isDraft };
+      } catch (error) {
+        if (!/^release not found$/i.test(error.message.trim())) throw error;
+      }
+      const url = await h(dir, 'release', 'create', tag, '--verify-tag', '--title', tag,
+        '--notes', notes, '--draft', ...(semverTag.exec(tag)[4] ? ['--prerelease'] : []));
+      return { url, created: true, draft: true };
+    }),
+    publishRelease: (dir, tag) => exclusive(dir, async () => {
+      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      const release = JSON.parse(await h(dir, 'release', 'view', tag, '--json', 'tagName,isDraft'));
+      if (release.tagName !== tag || !release.isDraft) {
+        throw new Error('Choose an existing draft release.');
+      }
+      return h(dir, 'release', 'edit', tag, '--draft=false');
+    }),
+    pipelines: dir => h(dir, 'run', 'list', '--limit', '15', '--json', 'databaseId,displayTitle,status,conclusion,url'),
+    releases: dir => h(dir, 'release', 'list', '--limit', '15', '--json', 'name,tagName,isDraft,isPrerelease'),
+    issues: dir => h(dir, 'issue', 'list', '--limit', '30', '--json', 'number,title,url'),
+  };
+}
+module.exports = { createGit, parseStatus, command, commandEnvironment };

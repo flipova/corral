@@ -1,0 +1,10 @@
+.lib-pypi-publish:
+  script:
+    - |
+      set -euo pipefail
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      python -m pip install --upgrade build twine
+      python -m build
+      # GitLab: the CI/CD variable PYPI_TOKEN (an API token of the project on PyPI)
+      [ -n "${PYPI_TOKEN:-}" ] || { echo "ERROR: no PYPI_TOKEN: create it as a masked CI/CD variable (corral vault publish gitlab)"; exit 1; }
+      TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_TOKEN" python -m twine upload --skip-existing ${INPUT_REPOSITORY_URL:+--repository-url "$INPUT_REPOSITORY_URL"} dist/*

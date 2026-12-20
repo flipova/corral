@@ -1,0 +1,51 @@
+name: expo-eas-build
+description: 'Builds the mobile app on Expo Application Services (eas build) for Android, iOS or both, and optionally submits it to the stores. The build profile follows the release channel (a stable tag uses the production profile, a prerelease tag the preview profile) unless one is given.'
+inputs:
+  token:
+    description: 'Expo access token. Pass it as a secret of the environment'
+    default: ''
+  platform:
+    description: 'android, ios or all'
+    default: 'all'
+  profile:
+    description: 'Build profile of eas.json (empty - production for a stable tag, preview for a prerelease)'
+    default: ''
+  wait:
+    description: 'Wait for the builds to finish (true or false)'
+    default: 'true'
+  submit:
+    description: 'Submit the build to the stores when it is done (true or false)'
+    default: 'false'
+  working-directory:
+    description: 'Directory of the Expo app (where eas.json is)'
+    default: '.'
+  version:
+    description: 'eas-cli version (npm package eas-cli)'
+    default: '27.5.0'
+runs:
+  using: composite
+  steps:
+    - name: Build with EAS
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        EB_VERSION: ${{ inputs.version }}
+        EB_PLATFORM: ${{ inputs.platform }}
+        EB_PROFILE: ${{ inputs.profile }}
+        EB_WAIT: ${{ inputs.wait }}
+        EB_SUBMIT: ${{ inputs.submit }}
+        EXPO_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$EXPO_TOKEN" ] || { echo "::error::token is empty: create the secret EXPO_TOKEN in the GitHub environment of this delivery and pass it as with.token"; exit 1; }
+        echo "::add-mask::$EXPO_TOKEN"
+        case "$EB_PLATFORM" in android|ios|all) ;; *) echo "::error::platform must be android, ios or all"; exit 1 ;; esac
+        channel="${RELEASE_CHANNEL:-latest}"
+        profile="$EB_PROFILE"
+        if [ -z "$profile" ]; then if [ "$channel" = "latest" ]; then profile=production; else profile=preview; fi; fi
+        node -e "const p=process.argv[1];const j=JSON.parse(require('fs').readFileSync('eas.json','utf8'));if(!j.build||!j.build[p]){console.error('::error file=eas.json::no build profile named '+p+' in eas.json (profiles: '+Object.keys(j.build||{}).join(', ')+')');process.exit(1)}" "$profile"
+        args=(build --platform "$EB_PLATFORM" --profile "$profile" --non-interactive --message "${RELEASE_TAG:-manual build}")
+        if [ "$EB_WAIT" = "true" ]; then args+=(--wait); else args+=(--no-wait); fi
+        [ "$EB_SUBMIT" = "true" ] && args+=(--auto-submit)
+        echo "EAS build: platform $EB_PLATFORM, profile $profile"
+        npx --yes "eas-cli@$EB_VERSION" "${args[@]}"

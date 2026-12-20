@@ -1,0 +1,21 @@
+name: crates-publish
+description: 'Publishes the crate to crates.io (cargo publish) with a registry token.'
+inputs:
+  token:
+    description: 'crates.io API token. Pass it as a secret'
+    default: ''
+  working-directory:
+    description: 'Directory of the crate (Cargo.toml)'
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Publish to crates.io
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CARGO_REGISTRY_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "::error::no token: pass the token input from the secret CARGO_REGISTRY_TOKEN (corral vault publish github)"; exit 1; }
+        cargo publish --allow-dirty

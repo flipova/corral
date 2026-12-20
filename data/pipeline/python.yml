@@ -1,0 +1,57 @@
+##@ verify_hint
+`scripts/ci-verify.sh` (default: pip install -e . pytest, then pytest)
+##@ deliver_hint
+`scripts/ci-deliver.sh` (default: build, then publish to PyPI with trusted publishing)
+##@ setup
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+##@ verify
+      - name: verify
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f scripts/ci-verify.sh ]; then
+            bash scripts/ci-verify.sh
+          else
+            python -m pip install -e . pytest
+            python -m pytest || [ $? -eq 5 ]
+          fi
+##@ deliver_permissions
+      contents: write
+      id-token: write
+##@ deliver_setup
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+##@ stamp
+      - name: stamp the tag's version into pyproject.toml (PEP 440, not committed)
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          v = os.environ["RELEASE_VERSION"]
+          v = re.sub(r"-alpha\.?(\d+)", r"a\1", v)
+          v = re.sub(r"-beta\.?(\d+)", r"b\1", v)
+          v = re.sub(r"-rc\.?(\d+)", r"rc\1", v)
+          p = "pyproject.toml"
+          if not os.path.exists(p):
+              sys.exit("no pyproject.toml: add one, or provide scripts/ci-deliver.sh")
+          s = open(p).read()
+          if re.search(r'^\s*dynamic\s*=.*"version"', s, re.M):
+              print("dynamic version: the tag drives it (setuptools-scm, hatch-vcs…)")
+              sys.exit(0)
+          n, c = re.subn(r'(^\s*version\s*=\s*)["\'][^"\']*["\']', r'\g<1>"%s"' % v, s, count=1, flags=re.M)
+          if not c:
+              sys.exit("no static version in pyproject.toml")
+          open(p, "w").write(n)
+          print("version ->", v)
+          PY
+##@ deliver
+      - name: build
+        if: hashFiles('scripts/ci-deliver.sh') == ''
+        run: python -m pip install build && python -m build
+      - name: publish to PyPI (trusted publishing)
+        if: hashFiles('scripts/ci-deliver.sh') == ''
+        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: deliver (the repository's own script)
+        if: hashFiles('scripts/ci-deliver.sh') != ''
+        run: bash scripts/ci-deliver.sh

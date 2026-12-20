@@ -1,0 +1,6 @@
+.lib-trivy:
+  image:
+    name: aquasec/trivy:0.76.2
+    entrypoint: [""]
+  script:
+    - trivy fs --exit-code 1 --severity "${INPUT_SEVERITY:-HIGH,CRITICAL}" --scanners "${INPUT_SCANNERS:-vuln,secret,misconfig}" --skip-dirs "${INPUT_SKIP_DIRS:-node_modules,dist,build,coverage,.git}" --ignore-unfixed .

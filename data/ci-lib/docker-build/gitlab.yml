@@ -1,0 +1,7 @@
+.lib-docker-build:
+  script:
+    - |
+      set -euo pipefail
+      args=(build --pull --file "${INPUT_FILE:-Dockerfile}" --tag "ci-check:$CI_COMMIT_SHA")
+      [ -n "${INPUT_TARGET:-}" ] && args+=(--target "$INPUT_TARGET")
+      docker "${args[@]}" "${INPUT_CONTEXT:-.}"

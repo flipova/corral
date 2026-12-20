@@ -1,0 +1,28 @@
+{
+  "id": "dependency-review",
+  "title": "Dependency review of a pull request",
+  "description": "Compares the dependencies a pull request adds or changes with the advisory database and your licence rules, and fails on a known vulnerability. Runs only on pull requests; it never comments on the pull request.",
+  "step": "deps",
+  "version": 1,
+  "needs": "the dependency graph of the repository: free on public repositories, GitHub Advanced Security on private ones",
+  "thirdParty": [
+    {
+      "uses": "actions/dependency-review-action",
+      "ref": "v4.9.0",
+      "sha": "2031cfc080254a8a887f58cffee85186f0e49e48"
+    }
+  ],
+  "inputs": {
+    "fail-on-severity": "low, moderate, high (default) or critical",
+    "deny-licenses": "comma-separated SPDX ids",
+    "warn-only": "true or false (default false)"
+  },
+  "forges": [
+    "github"
+  ],
+  "images": [],
+  "example": {
+    "fail-on-severity": "critical",
+    "deny-licenses": "GPL-3.0-only"
+  }
+}
