@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.policy.json",
+  "description": "Who may do what with Corral on the whole fleet (read, write, admin).",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "default": {
+      "description": "Level of an account listed nowhere.",
+      "default": "read",
+      "enum": [
+        "read",
+        "write",
+        "admin"
+      ]
+    },
+    "roles": {
+      "description": "Accounts of the forge per level. At least one admin, unless \"github\" is true.",
+      "default": {
+        "admin": [],
+        "write": [],
+        "read": []
+      },
+      "type": "object"
+    },
+    "github": {
+      "description": "true: the level comes from the permission GitHub gives the account on the repository (admin, maintain → write…).",
+      "default": false,
+      "type": "boolean"
+    },
+    "approvals": {
+      "description": "Sensitive actions: approvals required (0 to 3) and how long one lasts, in minutes.",
+      "default": {
+        "required": 0,
+        "ttlMinutes": 60
+      },
+      "type": "object"
+    },
+    "deny": {
+      "description": "Commands nobody may run, e.g. \"repos migrate\".",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "require": {
+      "description": "A command and the level it needs, e.g. { \"release run\": \"admin\" }.",
+      "default": {},
+      "type": "object"
+    },
+    "remote": {
+      "description": "Level needed for any action that changes the forge.",
+      "default": "read",
+      "enum": [
+        "read",
+        "write",
+        "admin"
+      ]
+    },
+    "audit": {
+      "description": "Size of the audit log before it rotates, and how many old logs are kept.",
+      "default": {
+        "maxLines": 10000,
+        "maxMB": 10,
+        "keep": 5
+      },
+      "type": "object"
+    }
+  }
+}

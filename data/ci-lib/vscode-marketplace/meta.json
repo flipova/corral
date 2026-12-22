@@ -1,0 +1,30 @@
+{
+  "id": "vscode-marketplace",
+  "title": "VS Code extension: Marketplace and Open VSX",
+  "description": "Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing, no token) and to Open VSX (free, for VSCodium, Cursor, Windsurf, Gitpod). A prerelease tag (alpha, beta, rc) is published as a pre-release. A version already published is skipped; a missing credential skips that registry with a notice instead of failing the release.",
+  "step": "deliver",
+  "version": 1,
+  "needs": "Marketplace: a publisher (https://marketplace.visualstudio.com/manage, free) and a Trusted Publishing policy for this repository and its release workflow (Publisher, Trusted Publishing, Create). Open VSX: an account linked to GitHub, the namespace of the publisher (npx ovsx create-namespace <publisher> -p <token>) and the secret OVSX_PAT. Versions are major.minor.patch only: the Marketplace refuses semver prerelease suffixes",
+  "thirdParty": [],
+  "permissions": [
+    "id-token: write"
+  ],
+  "inputs": {
+    "registries": "marketplace, openvsx or both, comma separated (default marketplace,openvsx)",
+    "ovsx-token": "pass it as ${{ secrets.OVSX_PAT }} (Open VSX, https://open-vsx.org/user-settings/tokens)",
+    "vsce-token": "optional: a Marketplace personal access token, only where Trusted Publishing is not available (GitLab); pass it as ${{ secrets.VSCE_PAT }}",
+    "working-directory": "directory of the extension (default .)",
+    "dependencies": "true to package the node_modules dependencies (default false: --no-dependencies)",
+    "vsce-version": "@vscode/vsce version (default 4.1.1)",
+    "ovsx-version": "ovsx version (default 1.5.0)"
+  },
+  "forges": [
+    "github",
+    "gitlab"
+  ],
+  "images": [],
+  "example": {
+    "registries": "marketplace,openvsx",
+    "ovsx-token": "${{ secrets.OVSX_PAT }}"
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.work.json",
+  "description": "How work is named and sorted: branch types, labels, reviewers, areas.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "types": {
+      "description": "Branch prefixes offered for new work (feat/…, fix/…).",
+      "default": [
+        "feat",
+        "fix",
+        "chore",
+        "docs",
+        "refactor",
+        "test",
+        "ci"
+      ],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "typeByLabel": {
+      "description": "Ticket label → branch type, when work starts from a ticket.",
+      "default": {
+        "bug": "fix",
+        "enhancement": "feat",
+        "documentation": "docs"
+      },
+      "type": "object"
+    },
+    "labels": {
+      "description": "Labels Corral puts on tickets as work moves on.",
+      "default": {
+        "inProgress": "status: in progress",
+        "inReview": "status: in review"
+      },
+      "type": "object"
+    },
+    "reviewers": {
+      "description": "Accounts asked to review every pull request.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "teamReviewers": {
+      "description": "Teams asked to review every pull request.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "requireIssue": {
+      "description": "true: every branch must start from a ticket.",
+      "default": false,
+      "type": "boolean"
+    },
+    "autoLabel": {
+      "description": "Label pull requests by the areas they touch.",
+      "default": true,
+      "type": "boolean"
+    },
+    "areas": {
+      "description": "Area label → paths; a pull request touching one of them gets the label.",
+      "default": {
+        "area: docs": [
+          "docs/",
+          "documentation/",
+          "*.md"
+        ],
+        "area: ci": [
+          ".github/",
+          "ci/"
+        ]
+      },
+      "type": "object"
+    },
+    "sizes": {
+      "description": "Thresholds in changed lines for the size labels (increasing numbers).",
+      "default": [
+        10,
+        100,
+        500
+      ],
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    }
+  }
+}

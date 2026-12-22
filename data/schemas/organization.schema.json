@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "product.organization.json",
+  "description": "The organization: name and description used in documents and sites.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "description": "Name of the organization.",
+      "default": "",
+      "type": "string"
+    },
+    "description": {
+      "description": "One sentence on what it does.",
+      "default": "",
+      "type": "string"
+    },
+    "website": {
+      "description": "Address of its website.",
+      "default": "",
+      "type": "string"
+    }
+  }
+}

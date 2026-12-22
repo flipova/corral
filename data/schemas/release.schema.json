@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.release.json",
+  "description": "How this repository is released.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "kind": {
+      "description": "Kind of project: node, python, rust, go, docker or generic (scripts).",
+      "default": "generic",
+      "enum": [
+        "node",
+        "python",
+        "rust",
+        "go",
+        "docker",
+        "generic"
+      ]
+    },
+    "tagPrefix": {
+      "description": "Series of the release tags: \"v\", \"app@\", \"@org/app@\"; empty: detected from the tags.",
+      "default": "",
+      "type": "string"
+    },
+    "registry": {
+      "description": "For kind generic: registry where the release is published (Corral checks it is there).",
+      "default": "npm",
+      "enum": [
+        "npm",
+        "pypi",
+        "crates",
+        "goproxy",
+        "rubygems",
+        "nuget",
+        "packagist",
+        "maven"
+      ]
+    },
+    "name": {
+      "description": "For a declared registry: the package name there.",
+      "default": "my-package",
+      "type": "string"
+    }
+  }
+}

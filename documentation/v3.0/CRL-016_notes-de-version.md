@@ -1,0 +1,45 @@
+<!-- corral:section:start id="s01" type="intro" title="Notes de version" order="1" after="" -->
+# Notes de version
+<!-- corral:section:end id="s01" -->
+
+<!-- corral:section:start id="s02" type="section" title="3.0.0" order="2" after="s01" -->
+## 3.0.0
+
+- Extension VS Code seule, interface sobre et unifiée, en français et en anglais, thèmes clair et sombre.
+- Gestion de flotte indépendante de la forge : GitHub, GitLab, Gitea, Forgejo, par leur API.
+- Écrans Branches (liste et graphe), Versions, Pipelines, Documents (modèles du pack d'assets, zones à remplir, charte), Parcours, Sorties.
+- Mise en place d'un espace de travail depuis une URL : clone du dossier de départ, de la flotte, fichier `.code-workspace`.
+- Fichiers Corral séparés : dossier de départ (toute la flotte) et dépôt.
+- Conformité corrigée directement : chaque fichier manquant est créé à sa place, sans édition manuelle.
+- `.corral/out` : documentation consolidée (Markdown, HTML à la charte, PDF, logos), rapports, sauvegardes.
+- Version publique de Corral écrite depuis le dernier commit dans le dépôt public, géré ensuite comme les autres.
+- Files d'attente au lieu de verrous bloquants ; mini-terminal `corral …`.
+- Onglet détachable dans une fenêtre à part ; l'icône de la barre d'activité ouvre directement la zone centrale.
+- Versions : séries de tags (`v1.2.0`, `app@1.2.0`, `@org/app@1.2.0`), tags de la forge non récupérés, manifeste et versions publiées comparés.
+- Le fichier `.code-workspace` suit la flotte et les dossiers ouverts dans VS Code.
+- Pack d'assets local `<org>.local.assets`, avec un design neutre et des logos génériques.
+- Thème de Corral (suivre VS Code, clair, sombre) et style de l'organisation tiré de son pack (`corral/theme.json`).
+- `corral.env` créé dès que des valeurs sont détectables ; `corral env detect` le complète.
+- Éditeur de documents : texte mis en forme, zones à remplir, schémas Mermaid avec aperçu, images, audience par bloc.
+- Documentation consolidée complète : page de garde, table des matières, charte, polices et logos, en-tête et pied de page selon l'audience, numéros de page, suivi des documents.
+- Les exports n'attendent plus la fermeture d'une notification.
+- Plugins : système versionné et verrouillé par empreinte, processus isolé, permissions ; plugin intégré des environnements de travail (17 types de projet, Windows, macOS, Linux).
+- Assistant : modèles Anthropic, Gemini et compatibles OpenAI, outils Corral, pièces jointes, skills des dépôts.
+- Version publique de Corral : carte d'état en tête des Dépôts (forge, clone, à jour), création du dépôt public sur la forge au besoin.
+- Dépôts : cases de sélection derrière un bouton Sélectionner, filtres Flotte, Activés, Clonés combinés avec l'état et la recherche.
+- Plugins : graphe du pipeline (ci/ci.yml en nœuds reliés), dépôt public corral.plugins avec catalog.json versionné, installation d'un plugin d'un dépôt de plugins.
+- Mode simple : gestion Git des dossiers ouverts, sans aucun fichier Corral dans les dépôts ; choix au premier lancement.
+- Éditeur du pipeline dans le graphe : étapes, sous-workflows et leurs entrées, pistes et voies, déplacement, écriture vérifiée de ci/ci.yml.
+- Publication de l'extension sur le Visual Studio Marketplace (Trusted Publishing) et Open VSX par ci/lib/vscode-marketplace.
+- Plugins outils open source (GlitchTip, Sentry, Uptime Kuma, SonarQube, Woodpecker) et coffre vers les plateformes (Supabase, Cloudflare, Vercel, Netlify, Render, Fly.io, Railway, Doppler, Heroku, Expo).
+- Connecteurs : étapes et aide par champ avec le lien où trouver chaque valeur.
+- Le pack d'assets trouvé reste toujours dans l'espace de travail ; le style enregistré est relu depuis le pack.
+- Plugins : retrait, boutons dans les autres écrans (coffre, dépôts, documents, versions, outils du dépôt, accueil), permissions coffre et secrets ; plugin intégré des destinations du coffre (OpenBao, Infisical, Woodpecker CI, Coolify).
+- Liens « Où l'obtenir » pour chaque clé, centralisés dans data/where-to-get.json ; skills dans le dossier choisi.
+- Écran Style : formulaire de l'apparence, en références au pack d'assets.
+- Connecteurs : stockage S3 et WebDAV, messageries, webhooks, BookStack, Outline, Grafana Loki.
+- Documents : nouvelle version proposée quand un document commité est modifié, modifications tracées dans CHANGES.md.
+- Alignement des manifestes et fichiers générés écrits directement, écrasement confirmé en cas de conflit.
+- Actions sur plusieurs dépôts ; référence des documents proposée selon le modèle et CORRAL_DOC_PREFIX ; une seule source de vérité pour la version.
+- Fichiers `corral.*.json` créés avec toutes leurs clés et un bloc `$doc` explicatif ; clés manquantes détectées et complétées depuis l'écran Fichiers, explication à côté ; aide au survol dans l'éditeur.
+<!-- corral:section:end id="s02" -->

@@ -1,0 +1,81 @@
+# Écrans du dépôt
+
+Ces écrans travaillent sur le **dépôt courant**, choisi dans le sélecteur en haut, depuis l'écran Dépôts ou avec Ctrl+K. Tous suivent la même présentation : barre d'outils, onglets, panneaux de lignes, menus d'actions (⋯).
+
+## Modifications
+
+La branche courante, son état en une phrase (à jour, modifications locales, commits à publier, mises à jour disponibles, divergente, opération git en cours), ↑ avance et ↓ retard. **Synchroniser** (avance rapide), **Publier**, **Pull request**, **Résoudre** en cas de conflit. La liste des fichiers modifiés (code M, N, D…, différences), la sélection et le message, puis **Commiter la sélection**.
+
+## Branches
+
+- **Liste** : chaque branche locale avec son suivi (publiée, à jour, ↑/↓, branche publiée supprimée), sa position par rapport à la branche par défaut (+avance / −retard), fusionnée ou non, son dernier commit. Actions : **Activer**, **Publier**, et dans le menu : comparer avec la branche par défaut (commits de chaque côté, fichiers), nouvelle branche depuis ici, pull request, synchroniser, renommer, supprimer, supprimer sur la forge.
+- **Nouvelle branche** : type proposé par `corral.work.json`, nom, branche de départ.
+- **Nettoyer les fusionnées** : supprime, après choix, les branches locales déjà fusionnées.
+- Une branche non fusionnée n'est supprimée qu'après confirmation montrant les commits qui seraient perdus.
+- Les branches **seulement sur la forge** se récupèrent d'un clic.
+- **Graphe** : l'historique de toutes les branches (150 derniers commits), en voies colorées, avec branches et tags.
+
+Les écritures passent par les mêmes contrôles de gouvernance (`corral.policy.json`) que le reste de Corral.
+
+## Pull requests et Tickets
+
+Listes de la forge (GitHub, GitLab, Gitea, Forgejo), ouverture d'une pull request depuis la branche courante, création d'un ticket. Si la forge n'est pas connectée, l'écran le dit et propose de se connecter.
+
+## Pipelines
+
+- **Exécutions** : les dernières exécutions avec leur état, le journal de l'étape en échec, lancer un workflow.
+- **Runners** : runners auto-hébergés, gestion, surveillance de disponibilité, service local.
+- **Contrat et pipeline** : vérification de `ci/ci.yml`, modification, génération des fichiers de pipeline (aperçu avant écriture). `.github/workflows/release.yml` est géré par Corral : ne le modifiez pas à la main.
+- **Outils** : tâches VS Code du dossier.
+
+## Versions
+
+La version actuelle, le nombre de commits depuis et la **prochaine version conseillée** d'après les commits (changement incompatible → majeure, fonctionnalité → mineure, sinon correctif). Un clic sur une proposition (correctif, mineure, majeure, alpha, beta, rc, passage en stable) prépare un **brouillon** avec ce tag. Les changements depuis la dernière version sont groupés par type ; les versions de la forge (publier un brouillon, récupérer depuis un tag) et les tags sont à côté. **Manifestes** met à jour les manifestes (package.json…) pour une version.
+
+**Une seule source de vérité pour la version.**
+
+| Type de projet | Source de vérité |
+|---|---|
+| node, python, rust | le manifeste (`package.json`, `pyproject.toml`, `Cargo.toml`) ; **Manifestes** l'aligne sur le tag publié, en écrivant directement les fichiers (un fichier modifié localement, non enregistré ou non commité demande d'abord s'il faut l'écraser) |
+| go, docker, generic | le tag de version du dépôt ; un fichier `VERSION` à la racine, s'il existe, le suit |
+| generic sans aucun tag | `version` de `corral.product.json`, version de départ |
+
+`corral.product.json` ne recopie jamais une version qu'un autre fichier porte : une copie est signalée (**Retirer la copie**), et les documents lisent la version à sa source. La source de vérité est affichée sous la version, dans l'en-tête de l'écran.
+
+**Série des tags.** Corral reconnaît `v1.2.0`, `1.2.0`, `api-v1.2.0`, `api/v1.2.0` et `@org/paquet@1.2.0` (la forme des espaces de travail npm et de changesets). La série du dépôt est, dans l'ordre : `tagPrefix` de `corral.release.json`, sinon `<nom du package.json>@` si de tels tags existent, sinon la série du tag de version le plus récent. Les tags `v…` plus anciens comptent dans la même série (l'historique avant un changement de nommage) ; les autres séries sont signalées à part, et les prochaines versions sont proposées dans la série du dépôt.
+
+**Tout est comparé**, et chaque désaccord est dit avec sa solution :
+
+| Constat | Solution proposée |
+|---|---|
+| la forge a des tags que ce clone n'a pas | **Récupérer les tags** (`git fetch --tags`) |
+| la dernière version n'est pas dans ce clone | le décompte des commits part de la dernière version locale |
+| le manifeste est en retard sur le dernier tag | **Aligner les manifestes** |
+| le manifeste est en avance (version pas encore taguée) | **Préparer** le brouillon de cette version |
+| la dernière version n'a pas de version publiée sur la forge | **Récupérer depuis le tag** (brouillon) |
+
+
+## Documents
+
+Voir `docs/documents.md`.
+
+## Parcours
+
+Un canevas d'étapes par dépôt : modèles (vue d'ensemble, audit local, livraison d'une fonctionnalité, préparation d'une version), étapes de lecture (contrôlées automatiquement), d'action et manuelles. Les liens se tirent du point à droite d'une étape vers la suivante ; un lien se sélectionne d'un clic et se supprime avec Suppr. Le fond se déplace à la souris, Ctrl + molette zoome, **Ajuster** cadre le tout, **Ranger** place les étapes en colonnes avec le moins de croisements. Les liens sortent et entrent à des hauteurs différentes et contournent les étapes sur leur chemin : ils ne se superposent pas. Le graphe du pipeline (plugin ci-graph) route ses liens de la même façon. **Lancer les contrôles** exécute les étapes prêtes dans l'ordre et s'arrête au premier échec. **Enregistrer** garde le parcours dans l'état de l'espace de travail.
+
+## Sécurité
+
+Santé du dépôt (diagnostics git), recherche locale d'identifiants dans les fichiers suivis (les valeurs ne sont jamais affichées), protection de la branche par défaut et des branches et tags de version.
+
+## Fichiers du projet
+
+Deux panneaux : les fichiers du **dossier de départ**, qui valent pour toute la flotte (`corral.policy.json`, `corral.work.json`, `corral.licenses.json`, `corral.ecosystems.json`, `corral.ai.json`, `product.organization.json`, `legal/profile.json`), et ceux du **dépôt courant** (`corral.product.json`, `corral.release.json`). Pour chacun : état, résumé, création depuis un modèle ou modification ; vérificateur de licence ; fichiers de base du dépôt et inventaire.
+
+**Toutes les clés, expliquées dans le fichier.** Un fichier créé par Corral contient toutes ses clés, avec des valeurs neutres (elles ne changent rien tant que vous ne les modifiez pas), et un bloc `"$doc"` qui explique chaque clé ; les clés facultatives sans valeur neutre y sont décrites avec un exemple. `$doc` n'est lu par aucun outil : vous pouvez le supprimer. Le premier administrateur de `corral.policy.json` est le compte connecté à la forge, le nom de `product.organization.json` vient de `CORRAL_ORG`.
+
+**Clés manquantes.** Chaque fichier affiche les clés qui lui manquent ; **Compléter** ouvre un formulaire avec, pour chaque clé, une valeur proposée et son explication à côté. Seules les clés absentes sont ajoutées : une valeur existante n'est jamais changée, et le fichier est écrit directement. Dans l'éditeur de VS Code, les mêmes explications apparaissent au survol des clés, avec la complétion (schémas JSON de l'extension).
+
+## Outils du dépôt et Intégrations
+
+- **Outils du dépôt** : cloner, trouver des dépôts, importer un `repos.txt`, restaurer un bundle, initialiser, fichiers de départ, inventaire.
+- **Intégrations** : jeton et administration de la forge, équipes et règles, sauvegarde de l'historique git, activité, audit, réglages.

@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.licenses.json",
+  "description": "Which dependency licenses are refused, to review, or yours.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "deny": {
+      "description": "Refused: the check fails. SPDX identifiers, * allowed.",
+      "default": [
+        "AGPL-*",
+        "SSPL-*",
+        "BUSL-*"
+      ],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review": {
+      "description": "To review by a person before release.",
+      "default": [
+        "GPL-*",
+        "LGPL-*",
+        "MPL-*",
+        "UNLICENSED",
+        "UNKNOWN"
+      ],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "own": {
+      "description": "Your own packages, whatever their license (the scope, e.g. \"@acme/*\").",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

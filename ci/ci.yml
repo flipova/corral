@@ -1,0 +1,21 @@
+# The pipeline of the Corral extension, read by Corral: `corral ci generate` writes .github/workflows/release.yml from it.
+# A version tag (vX.Y.Z) publishes the extension: Visual Studio Marketplace through Trusted Publishing (no token),
+# Open VSX with the secret OVSX_PAT. A prerelease tag (alpha, beta, rc) is published as a pre-release.
+version: 3
+kind: generic
+tracks:
+  main:
+    steps:
+      install:
+        skip: "no runtime dependency: the extension is plain CommonJS"
+      test:
+        run: node --experimental-test-isolation=none --test test/*.test.cjs
+      build:
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out "$RUNNER_TEMP/corral.vsix"
+      secrets:
+        use: ci/lib/secrets
+      deliver:
+        use: ci/lib/vscode-marketplace
+        with:
+          registries: marketplace,openvsx
+          ovsx-token: ${{ secrets.OVSX_PAT }}

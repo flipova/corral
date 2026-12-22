@@ -1,0 +1,60 @@
+'use strict';
+/**
+ * The process of one plugin command. It loads the plugin, gives it `corral` (every call goes to Corral through IPC,
+ * where permissions are checked), runs the command and sends back its result.
+ */
+let next = 0;
+const waiting = new Map();
+const call = (method, params) => new Promise((resolve, reject) => {
+  const id = ++next;
+  waiting.set(id, { resolve, reject });
+  process.send({ type: 'call', id, method, params });
+});
+
+process.on('message', async msg => {
+  if (msg?.type === 'reply') {
+    const w = waiting.get(msg.id);
+    if (!w) return;
+    waiting.delete(msg.id);
+    return msg.error ? w.reject(new Error(msg.error)) : w.resolve(msg.value);
+  }
+  if (msg?.type !== 'run') return;
+  try {
+    const os = require('node:os');
+    const mod = require(msg.main);
+    const commands = typeof mod.activate === 'function' ? await mod.activate({ plugin: msg.plugin }) : mod;
+    const fn = commands?.[msg.command];
+    if (typeof fn !== 'function') throw new Error('The plugin does not export the command ' + msg.command);
+    const corral = {
+      plugin: msg.plugin,
+      os: { platform: process.platform, arch: process.arch, release: os.release() },
+      out: (text, tone) => call('out', { text: String(text), tone }),
+      fleet: () => call('fleet'),
+      env: key => call('env', { key }),
+      pick: (items, options) => call('pick', { items, options }),
+      input: (prompt, options) => call('input', { prompt, ...(options || {}) }),
+      confirm: (message, detail) => call('confirm', { message, detail }),
+      exec: (program, args, options) => call('exec', { program, args: args || [], ...(options || {}) }),
+      terminal: (name, lines) => call('terminal', { name, lines: [].concat(lines || []) }),
+      fetchJson: url => call('fetchJson', { url }),
+      readFile: file => call('readFile', { file }),
+      list: dir => call('list', { dir }),
+      ci: repo => call('ciContract', { repo }),
+      ciRender: (repo, model) => call('ciRender', { repo, model }),
+      ciWrite: (repo, model) => call('ciWrite', { repo, model }),
+      writeFile: (file, text) => call('writeFile', { file, text }),
+      run: line => call('run', { line }),
+      connector: (id, action, args) => call('connector', { id, action, args }),
+      fetchRaw: (url, init) => call('fetchRaw', { url, ...(init || {}) }),
+      whereToGet: (kind, key) => call('whereToGet', { kind, key }),
+      offerLink: (url, label) => call('offerLink', { url, label }),
+      vault: { resolve: (repo, env, purpose) => call('vaultResolve', { repo, env, purpose }) },
+      secrets: { get: key => call('secretGet', { key }), set: (key, value) => call('secretSet', { key, value }) },
+      storage: { get: key => call('storageGet', { key }), set: (key, value) => call('storageSet', { key, value }) },
+    };
+    const value = await fn(msg.args || {}, corral);
+    process.send({ type: 'result', value: value === undefined ? null : JSON.parse(JSON.stringify(value)) });
+  } catch (e) {
+    process.send({ type: 'error', message: e?.message || String(e) });
+  }
+});
