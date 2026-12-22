@@ -1,6 +1,6 @@
-# corral-ci-lib vscode-marketplace v2 sha256:7a9e7ce1d65860e9
+# corral-ci-lib vscode-marketplace v1 sha256:5d15a39486c3de7d
 name: vscode-marketplace
-description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a registry not set up (no Trusted Publishing policy, no token) or refusing skips with a warning, unless required: true.'
+description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a missing credential skips that registry with a notice.'
 inputs:
   registries:
     description: 'marketplace, openvsx or both, comma separated'
@@ -23,9 +23,6 @@ inputs:
   ovsx-version:
     description: 'ovsx version (npm package)'
     default: '1.5.0'
-  required:
-    description: 'true: a registry that is not set up or refuses fails the release; false (default): a warning, the release goes on'
-    default: 'false'
 runs:
   using: composite
   steps:
@@ -39,7 +36,6 @@ runs:
         VM_OVSX: ${{ inputs.ovsx-version }}
         OVSX_PAT: ${{ inputs.ovsx-token }}
         VSCE_PAT: ${{ inputs.vsce-token }}
-        VM_REQUIRED: ${{ inputs.required }}
       run: |
         set -euo pipefail
         [ -n "$OVSX_PAT" ] && echo "::add-mask::$OVSX_PAT"
@@ -48,43 +44,30 @@ runs:
         publisher=$(node -p "require('./package.json').publisher || ''")
         version=$(node -p "require('./package.json').version")
         [ -n "$publisher" ] || { echo "::error::package.json has no publisher: the Marketplace and Open VSX need one"; exit 1; }
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, nothing is published (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
+          exit 0
+        fi
         channel="${RELEASE_CHANNEL:-latest}"
         pre=(); [ "$channel" != "latest" ] && pre=(--pre-release)
         deps=(--no-dependencies); [ "$VM_DEPS" = true ] && deps=()
         vsix="$RUNNER_TEMP/$name-$version.vsix"
         npx --yes "@vscode/vsce@$VM_VSCE" package "${deps[@]}" "${pre[@]}" --out "$vsix"
         echo "Packaged $publisher.$name $version (${channel})"
-        # the files of the GitHub release (attached by the release step of the pipeline): the .vsix and the sources
-        assets="$RUNNER_TEMP/release-assets"; mkdir -p "$assets"
-        cp "$vsix" "$assets/"
-        git archive --format=tar.gz --prefix="$name-$version/" -o "$assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || echo "::notice::no source archive (not a git checkout)"
-        echo "- GitHub release: $name-$version.vsix and $name-$version-source.tar.gz attached, with SHA256SUMS" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, the .vsix is only attached to the GitHub release (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
-          echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true
-          exit 0
-        fi
-        # a registry not set up (or refusing) skips with a warning and a line in the summary, unless required: true
-        failed=0
-        skip() { # $1 registry, $2 why
-          if [ "$VM_REQUIRED" = true ]; then echo "::error::$1: $2"; failed=1; else echo "::warning::$1 skipped: $2"; fi
-          echo "- $1: skipped, $2" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-        }
         if [[ ",$VM_REGISTRIES," == *",marketplace,"* ]]; then
           if [ -n "$VSCE_PAT" ]; then
-            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT" && echo "- Marketplace: $publisher.$name $version published" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || skip "Marketplace" "the token VSCE_PAT was refused (scope Marketplace, Manage; publisher $publisher)"
+            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT"
           elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate --oidc && echo "- Marketplace: $publisher.$name $version published" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || skip "Marketplace" "no Trusted Publishing policy for this repository and workflow yet (marketplace.visualstudio.com/manage, publisher $publisher, Trusted Publishing, Create)"
+            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate --oidc || { echo "::error::Marketplace refused the publication: declare a Trusted Publishing policy for this repository and this workflow file (marketplace.visualstudio.com/manage, publisher $publisher, Trusted Publishing)"; exit 1; }
           else
-            skip "Marketplace" "no id-token (permissions id-token: write) and no vsce-token"
+            echo "::notice::Marketplace skipped: no id-token (permissions id-token: write) and no vsce-token"
           fi
         fi
         if [[ ",$VM_REGISTRIES," == *",openvsx,"* ]]; then
           if [ -n "$OVSX_PAT" ]; then
-            npx --yes "ovsx@$VM_OVSX" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT" && echo "- Open VSX: $publisher.$name $version published" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || skip "Open VSX" "refused (token valid? namespace $publisher created: npx ovsx create-namespace $publisher -p <token>)"
+            npx --yes "ovsx@$VM_OVSX" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT"
           else
-            skip "Open VSX" "the secret OVSX_PAT is not set (https://open-vsx.org/user-settings/tokens)"
+            echo "::notice::Open VSX skipped: the secret OVSX_PAT is not passed as ovsx-token (https://open-vsx.org/user-settings/tokens)"
           fi
         fi
         echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true
-        exit "$failed"

@@ -1875,7 +1875,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
    * origin, the name of the branch typed again. True when the user agreed.
    */
   async function confirmForce(dir, name, op) {
-    const p = await engine.forcePreview(dir);
+    const p = await engine().forcePreview(dir);
     const list = l => l.slice(0, 10).map(x => '  ' + x).join('\n') + (l.length > 10 ? '\n  …' : '');
     if (op === 'overwriteLocal') {
       if (!p.published) throw Error(p.branch + t(' is not on origin: nothing to take from it.', ' n’est pas sur origin : rien à en récupérer.'));
@@ -2108,19 +2108,19 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         // the git operations of the starter folder, from the Repositories screen
         if (!where) throw Error(t('Open a starter first.', 'Ouvrez d’abord un départ.'));
         const dir = where.starter; const op = String(m.op || 'status');
-        const was = await engine.status(dir).catch(() => ({}));
+        const was = await engine().status(dir).catch(() => ({}));
         if (op === 'fetch') { await repotools.fetch(dir); say(t('Starter fetched.', 'Départ : fetch fait.'), 'ok'); }
-        else if (op === 'sync') { await engine.sync(dir); say(t('Starter synchronized.', 'Départ synchronisé.'), 'ok'); }
+        else if (op === 'sync') { await engine().sync(dir); say(t('Starter synchronized.', 'Départ synchronisé.'), 'ok'); }
         else if (op === 'overwriteLocal' || op === 'overwriteRemote') {
           if (!await confirmForce(dir, t('the starter', 'le départ'), op)) return;
-          const r = await engine[op](dir);
+          const r = await engine()[op](dir);
           post({ type: 'toast', tone: 'ok', text: op === 'overwriteLocal' ? t('Starter: the local branch is now origin’s', 'Départ : la branche locale est maintenant celle d’origin') + (r.stashed ? t(' (changes in a stash)', ' (modifications dans une remise)') : '') + t('; kept in ', ' ; gardé dans ') + r.backup : t('Starter: origin now holds the local branch', 'Départ : origin a maintenant la branche locale') + (r.backup ? t('; replaced tip kept in ', ' ; pointe remplacée gardée dans ') + r.backup : '') });
         }
         else if (op === 'publish') {
           if (!await confirm(t('Publish the starter branch?', 'Publier la branche du départ ?'), t('Its commits go to origin.', 'Ses commits partent sur origin.'), t('Publish', 'Publier'))) return;
-          await engine.publish(dir); say(t('Starter published.', 'Départ publié.'), 'ok');
+          await engine().publish(dir); say(t('Starter published.', 'Départ publié.'), 'ok');
         }
-        const st = await engine.status(dir).catch(e => ({ error: e.message }));
+        const st = await engine().status(dir).catch(e => ({ error: e.message }));
         const news = { fetch: st.behind ? t('Starter: ', 'Départ : ') + st.behind + t(' commit(s) to receive (Synchronize)', ' commit(s) à récupérer (Synchroniser)') : t('Starter: nothing new on origin', 'Départ : rien de nouveau sur origin'),
           sync: t('Starter synchronized', 'Départ synchronisé') + (was.behind ? ' · ' + was.behind + t(' commit(s) received', ' commit(s) récupéré(s)') : t(', already up to date', ', déjà à jour')),
           publish: t('Starter published', 'Départ publié') + (was.ahead ? ' · ' + was.ahead + ' commit(s)' : '') }[op];

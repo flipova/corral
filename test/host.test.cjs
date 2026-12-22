@@ -75,3 +75,18 @@ test('the simple mode manages the open git folders without writing any file of C
   for (const n of ['web', 'api']) assert.deepEqual((await fs.readdir(path.join(root, n))).sort(), ['.git']);
   assert.ok((await fs.readdir(path.join(store, 'simple'))).includes('repos.txt'));
 });
+
+test('the git operations of the starter band go through the engine of the host (fetch, sync, status)', async t => {
+  const { host, view, msgs } = await workspace(t);
+  const calls = [];
+  const engine = { status: async () => { calls.push('status'); return { branch: 'main', ahead: 0, behind: 2, files: [] }; }, sync: async () => { calls.push('sync'); } };
+  const h2 = createHost(context, { engine: () => engine, ghPath: () => 'gh', gitPath: () => 'git', onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
+  await h2.handle(view, { type: 'fleet:refresh' });
+  await h2.handle(view, { type: 'starter:git', op: 'sync' });
+  assert.deepEqual(calls, ['status', 'sync', 'status']);
+  const st = msgs.filter(m => m.type === 'starter:git').at(-1);
+  assert.equal(st.data.branch, 'main');
+  assert.ok(!msgs.some(m => m.type === 'toast' && m.tone === 'bad'), msgs.filter(m => m.tone === 'bad').map(m => m.text).join(' '));
+  assert.ok(msgs.some(m => m.type === 'toast' && /2 commit/.test(m.text)));
+  void host;
+});
