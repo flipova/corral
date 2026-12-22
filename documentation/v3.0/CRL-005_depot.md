@@ -74,6 +74,19 @@ La version actuelle, le nombre de commits depuis et la **prochaine version conse
 | le manifeste est en retard sur le dernier tag | **Aligner les manifestes** |
 | le manifeste est en avance (version pas encore taguée) | **Préparer** le brouillon de cette version |
 | la dernière version n'a pas de version publiée sur la forge | **Récupérer depuis le tag** (brouillon) |
+
+
+### Lancer une version depuis GitHub Actions
+
+Sans passer par l'extension : **Actions > pipeline > Run workflow**, sur la branche par défaut.
+
+| Champ | Choix |
+|---|---|
+| `release` | `patch`, `minor`, `major` (saut de version), `next` (la pré-version suivante du même canal, ou sa version stable sur `latest`), `checks only` (les vérifications seulement, rien n'est publié) |
+| `channel` | `latest` (stable), `rc`, `beta`, `alpha` |
+| `version` | une version exacte (`1.4.0`, `2.0.0-rc.1`) au lieu du calcul |
+
+Le job **new version** lit les tags de la série du dépôt (`tagPrefix` de `corral.release.json`, sinon `@org/dépôt@`, sinon la série la plus récente), pose le tag sur le commit lancé, puis relance le pipeline sur ce tag : les vérifications, la livraison de l'environnement du canal et la release GitHub suivent, exactement comme pour un tag créé depuis l'écran Versions. Un tag qui existe déjà est refusé. Un tag poussé par le jeton du workflow ne lance aucun workflow à lui seul : c'est la relance explicite qui le fait. Si une règle de protection des tags interdit leur création par GitHub Actions, le job échoue avec la règle en cause : créez la version depuis l'écran Versions.
 <!-- corral:section:end id="s06" -->
 
 <!-- corral:section:start id="s07" type="section" title="Documents" order="7" after="s06" -->

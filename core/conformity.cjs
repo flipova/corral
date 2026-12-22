@@ -37,7 +37,7 @@ const CHECKS = [
   { id: 'codeowners', title: { en: 'CODEOWNERS', fr: 'CODEOWNERS' }, fix: 'file' },
   { id: 'contract', title: { en: 'CI contract (ci/ci.yml)', fr: 'Contrat CI (ci/ci.yml)' }, fix: 'ci' },
   { id: 'pipeline', title: { en: 'Pipeline generated from the contract', fr: 'Pipeline généré depuis le contrat' }, fix: 'ci' },
-  { id: 'legacy-ci', title: { en: 'No workflow left by the former Corral', fr: 'Aucun workflow laissé par l’ancien Corral' }, fix: 'remove' },
+  { id: 'legacy-ci', title: { en: 'One workflow: the one generated from ci/ci.yml', fr: 'Un seul workflow : celui généré depuis ci/ci.yml' }, fix: 'remove' },
   { id: 'guard', title: { en: 'Guard hook (no commit on the default branch)', fr: 'Garde-fou (pas de commit sur la branche par défaut)' }, fix: 'file' },
   { id: 'clean', title: { en: 'Clone in step with origin', fr: 'Clone à jour avec origin' } },
 ];
@@ -86,7 +86,11 @@ async function check(dir, git) {
   return rows;
 }
 
-/** Workflows written by the former Corral (`# corral:block` sections, no `# corral-pipeline` header): release.yml replaces them. */
+/**
+ * The workflows besides the pipeline generated from ci/ci.yml (no `# corral-pipeline` header): the former Corral's
+ * (`# corral:block` sections), a hand-written one, an older release workflow. A repository has one workflow,
+ * release.yml: a second one runs beside it on the same events and its failures look like the pipeline's.
+ */
 async function legacyWorkflows(dir) {
   const wf = path.join(dir, '.github', 'workflows');
   const names = await fs.readdir(wf).catch(() => []);
@@ -94,7 +98,7 @@ async function legacyWorkflows(dir) {
   for (const n of names) {
     if (!/\.ya?ml$/.test(n)) continue;
     const text = (await readText(path.join(wf, n))) || '';
-    if (/^\s*# corral:block /m.test(text) && !/^# corral-pipeline/m.test(text)) out.push('.github/workflows/' + n);
+    if (!/^# corral-pipeline/m.test(text)) out.push('.github/workflows/' + n);
   }
   return out;
 }

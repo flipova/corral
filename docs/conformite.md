@@ -17,7 +17,7 @@ La conformité compare chaque dépôt à la base Corral. **Vérifier toute la fl
 | CODEOWNERS | `CODEOWNERS` à la racine, dans `docs/`, `.github/`, `.gitlab/` ou `.gitea/` | `* <CORRAL_OWNER>` dans `.github/`, `.gitlab/` ou `.gitea/` selon la forge |
 | Contrat CI | `ci/ci.yml` existe | depuis l'écran Pipelines |
 | Pipeline | le fichier de la forge porte le marqueur `# corral-pipeline` : `.github/workflows/release.yml` (GitHub, Gitea, Forgejo), `.gitea/workflows/` ou `.forgejo/workflows/`, `.gitlab-ci.yml` (GitLab) | depuis l'écran Pipelines (`corral ci sync`) |
-| Ancien Corral | aucun workflow de `.github/workflows/` avec des sections `# corral:block` sans l'en-tête `# corral-pipeline` | ces workflows sont supprimés (le pipeline généré les remplace) ; à commiter ensuite |
+| Un seul workflow | `.github/workflows/` ne contient que le pipeline généré depuis `ci/ci.yml` (en-tête `# corral-pipeline`) : un autre workflow (ancien Corral, écrit à la main, ancien workflow de version) tourne à côté sur les mêmes événements | les autres workflows sont supprimés ; ce qu'ils faisaient se déclare dans `ci/ci.yml` ; à commiter ensuite |
 | Garde-fou | le hook pre-commit `# corral-guard` est installé | un hook qui refuse les commits sur la branche par défaut (`CORRAL_ALLOW_DEFAULT=1` pour forcer), les fichiers `.env` (sauf `.env.example`) et les clés privées |
 | À jour | ni retard sur l'amont ni conflit | Pull |
 

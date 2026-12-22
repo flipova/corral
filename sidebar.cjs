@@ -7,13 +7,13 @@
 const vscode = require('vscode');
 
 function createSidebar(context, host, open) {
-  const fr = require('./core/lang.cjs').isFr();
   const toCenter = async () => {
     await open();
     await vscode.commands.executeCommand('workbench.action.closeSidebar').then(undefined, () => undefined);
   };
   const provider = {
     resolveWebviewView(view) {
+      const fr = require('./core/lang.cjs').isFr();
       view.webview.options = { enableScripts: false, enableCommandUris: ['corral.open'] };
       view.webview.html = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';"><style>body{font:13px var(--vscode-font-family);color:var(--vscode-descriptionForeground);padding:12px 14px}a{color:var(--vscode-textLink-foreground)}</style></head><body>'
         + (fr ? 'Corral s’ouvre dans la zone centrale. <a href="command:corral.open">Ouvrir Corral</a>' : 'Corral opens in the editor area. <a href="command:corral.open">Open Corral</a>') + '</body></html>';

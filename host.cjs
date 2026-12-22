@@ -2052,6 +2052,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         // the git operations of the starter folder, from the Repositories screen
         if (!where) throw Error(t('Open a starter first.', 'Ouvrez d’abord un départ.'));
         const dir = where.starter; const op = String(m.op || 'status');
+        const was = await engine.status(dir).catch(() => ({}));
         if (op === 'fetch') { await repotools.fetch(dir); say(t('Starter fetched.', 'Départ : fetch fait.'), 'ok'); }
         else if (op === 'sync') { await engine.sync(dir); say(t('Starter synchronized.', 'Départ synchronisé.'), 'ok'); }
         else if (op === 'publish') {
@@ -2059,6 +2060,10 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
           await engine.publish(dir); say(t('Starter published.', 'Départ publié.'), 'ok');
         }
         const st = await engine.status(dir).catch(e => ({ error: e.message }));
+        const news = { fetch: st.behind ? t('Starter: ', 'Départ : ') + st.behind + t(' commit(s) to receive (Synchronize)', ' commit(s) à récupérer (Synchroniser)') : t('Starter: nothing new on origin', 'Départ : rien de nouveau sur origin'),
+          sync: t('Starter synchronized', 'Départ synchronisé') + (was.behind ? ' · ' + was.behind + t(' commit(s) received', ' commit(s) récupéré(s)') : t(', already up to date', ', déjà à jour')),
+          publish: t('Starter published', 'Départ publié') + (was.ahead ? ' · ' + was.ahead + ' commit(s)' : '') }[op];
+        if (news && !st.error) post({ type: 'toast', tone: 'ok', text: news });
         post({ type: 'starter:git', data: { branch: st.branch || '', ahead: st.ahead || 0, behind: st.behind || 0, changed: (st.files || []).length, conflict: !!st.conflict, error: st.error || '', upstream: st.upstream ?? null } });
       }); break;
       case 'bots:tidy': await act(async (_a, ctx) => api.depsTidy({ _: [path.basename(await repoOf(m.dir))], flags: {}, rest: [] }, ctx)); break;
@@ -2403,7 +2408,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); break;
       case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'builtin') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
       case 'open:workspaceFile': { const f = inWorkspace(String(m.file || '')); void vscode.window.showTextDocument(vscode.Uri.file(f)); break; }
-      case 'lang:set': { const v = ['auto', 'en', 'fr'].includes(m.lang) ? m.lang : 'auto'; await cfg().update('language', v, vscode.ConfigurationTarget.Global); break; }
+      case 'lang:set': {
+        const v = ['auto', 'en', 'fr'].includes(m.lang) ? m.lang : 'auto';
+        // a value of the workspace or of a folder wins over the user one: the choice goes to every level that has one
+        const seen = cfg().inspect('language') || {};
+        await cfg().update('language', v, vscode.ConfigurationTarget.Global);
+        if (seen.workspaceValue !== undefined) await cfg().update('language', v === 'auto' ? undefined : v, vscode.ConfigurationTarget.Workspace);
+        if (seen.workspaceFolderValue !== undefined) for (const f of vscode.workspace.workspaceFolders || []) await vscode.workspace.getConfiguration('corral', f.uri).update('language', undefined, vscode.ConfigurationTarget.WorkspaceFolder).catch(() => undefined);
+        void vscode.window.showInformationMessage(t('Corral is now in English. The command palette and the menus of VS Code keep the language of VS Code (Configure Display Language).', 'Corral est maintenant en français. La palette de commandes et les menus de VS Code gardent la langue de VS Code (Configure Display Language).'));
+        break;
+      }
       case 'mode:set': {
         const next = m.mode === 'simple' ? 'simple' : 'full';
         await cfg().update('mode', next, vscode.ConfigurationTarget.Global);

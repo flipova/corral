@@ -201,7 +201,7 @@
 
   const saved = api.getState() || {};
   const S = {
-    screen: saved.screen || 'home', fleet: null, env: null, envFilter: '', envSetOnly: false, busy: false,
+    screen: saved.screen || 'home', pluginOpen: new Set(), pluginFolded: new Set(), fleet: null, env: null, envFilter: '', envSetOnly: false, busy: false,
     conformity: {}, openRepo: null, fleetFilter: 'all', fleetQuery: '', resolved: null, vaultScope: 'shared', vaultEnv: 'dev', revealed: {},
     termHistory: saved.termHistory || [], termAt: -1, commands: [], cmdQuery: '', scripts: {}, history: [], dock: !!saved.dock, running: false, palette: false, remote: null,
   };
@@ -1123,7 +1123,9 @@
   function startTour(p) {
     const seen = new Set();
     const steps = p.actions.map(a => ({ slot: a.slot, label: a.title, place: SLOT_PLACE[a.slot] })).filter(x => x.place && !seen.has(x.slot.split('.')[0] + x.place[0] + x.place[1]) && seen.add(x.slot.split('.')[0] + x.place[0] + x.place[1]));
-    if (!steps.length) return render();
+    // a plugin with commands only: its card in the Plugins screen, unfolded, is where it lives
+    if (!steps.length) steps.push({ slot: 'plugins', label: T('Its commands', 'Ses commandes'), place: ['plugins', T('its card, Run next to each command', 'sa carte, Lancer à côté de chaque commande')] });
+    S.pluginOpen.add(p.id);
     S.tour = { plugin: p, steps, i: 0 };
     tourStep();
   }
@@ -1182,6 +1184,7 @@
         btn(T('New plugin', 'Nouveau plugin'), () => post('plugin:new'), { icon: 'plus', kind: 'primary' }),
         btn(T('Install', 'Installer'), () => post('plugin:install'), { icon: 'download' }),
         h('span', { class: 'grow' }),
+        list?.length ? btn(S.pluginOpen.size ? T('Fold all', 'Tout replier') : T('Unfold all', 'Tout déplier'), () => { if (S.pluginOpen.size) { for (const p of list) S.pluginFolded.add(p.id); S.pluginOpen.clear(); } else { for (const p of list) S.pluginOpen.add(p.id); S.pluginFolded.clear(); } render(); }, { icon: S.pluginOpen.size ? 'chevron' : 'chevronDown', kind: 'quiet' }) : null,
         btn(T('Publish the plugins', 'Publier les plugins'), () => post('plugin:publish'), { icon: 'upload', title: T('Into the public repository of plugins (corral.plugins)', 'Dans le dépôt public des plugins (corral.plugins)') }),
         btn('', () => post('plugin:list'), { icon: 'refresh', kind: 'quiet', title: t('refresh') })),
       note(T('Plugins add commands to Corral through its API. corral.plugins.json, in the starter folder, records which ones are enabled and the SHA-256 of their files: the whole fleet runs the same plugins, and a plugin whose files changed waits for a new approval. Each command runs in its own process.', 'Les plugins ajoutent des commandes à Corral par son API. corral.plugins.json, dans le dossier de départ, note lesquels sont activés et le SHA-256 de leurs fichiers : toute la flotte lance les mêmes plugins, et un plugin dont les fichiers ont changé attend une nouvelle approbation. Chaque commande tourne dans son propre processus.')),
@@ -1190,13 +1193,21 @@
       !list ? panel({}, empty('layers', t('loading'), '')) : !list.length ? panel({}, empty('layers', T('No plugin', 'Aucun plugin'), T('Write one, or install one from a Git repository.', 'Écrivez-en un, ou installez-en un depuis un dépôt Git.'))) :
         h('div', { class: 'stack' }, ...list.map(p => {
           const [label, tone] = PLUGIN_STATE[p.state] || [p.state, ''];
-          return panel({ title: p.name, sub: p.version + ' · ' + (p.origin === 'builtin' ? T('built-in', 'intégré') : T('starter folder', 'dossier de départ')) + (p.source?.git ? ' · ' + p.source.git : ''),
-            actions: [state(label, tone), p.state === 'enabled' ? btn(T('Disable', 'Désactiver'), () => post('plugin:disable', { id: p.id }), { small: true }) : (p.state === 'disabled' || p.state === 'approve') ? btn(p.state === 'approve' ? T('Approve', 'Approuver') : T('Enable', 'Activer'), () => post('plugin:enable', { id: p.id }), { small: true, kind: 'primary' }) : null, btn('', () => post('plugin:open', { id: p.id }), { icon: 'edit', kind: 'quiet', small: true, title: T('Open', 'Ouvrir') }), p.origin === 'starter' ? btn('', () => post('plugin:remove', { id: p.id }), { icon: 'trash', kind: 'quiet', small: true, title: T('Remove (kept in the backups)', 'Retirer (gardé dans les sauvegardes)') }) : null] },
+          // folded by default: name, state and actions in one line; unfolded when it needs a decision or is in a tour
+          const open = S.pluginOpen.has(p.id) || (!S.pluginFolded.has(p.id) && (p.problems?.length > 0 || p.state === 'approve' || S.tour?.plugin?.id === p.id));
+          const toggle = () => { if (open) { S.pluginOpen.delete(p.id); S.pluginFolded.add(p.id); } else { S.pluginOpen.add(p.id); S.pluginFolded.delete(p.id); } render(); };
+          const card = panel({ title: p.name, sub: p.version + ' · ' + (p.origin === 'builtin' ? T('built-in', 'intégré') : T('starter folder', 'dossier de départ')) + (p.source?.git ? ' · ' + p.source.git : ''), cls: 'plugin-card' + (open ? ' open' : ''),
+            actions: [btn('', toggle, { icon: open ? 'chevronDown' : 'chevron', kind: 'quiet', small: true, title: open ? T('Fold', 'Replier') : T('Unfold', 'Déplier') }), state(label, tone), p.state === 'enabled' ? btn(T('Disable', 'Désactiver'), () => post('plugin:disable', { id: p.id }), { small: true }) : (p.state === 'disabled' || p.state === 'approve') ? btn(p.state === 'approve' ? T('Approve', 'Approuver') : T('Enable', 'Activer'), () => post('plugin:enable', { id: p.id }), { small: true, kind: 'primary' }) : null, btn('', () => post('plugin:open', { id: p.id }), { icon: 'edit', kind: 'quiet', small: true, title: T('Open', 'Ouvrir') }), p.origin === 'starter' ? btn('', () => post('plugin:remove', { id: p.id }), { icon: 'trash', kind: 'quiet', small: true, title: T('Remove (kept in the backups)', 'Retirer (gardé dans les sauvegardes)') }) : null] },
             h('div', { class: 'panel-b stack sm' },
               p.description ? h('p', { class: 'muted', style: 'margin:0' }, p.description) : null,
               p.problems?.length ? note(p.problems.join(' · '), 'bad') : null,
               h('div', { class: 'row' }, h('span', { class: 'small faint' }, T('May use: ', 'Peut utiliser : ')), ...(p.permissions.length ? p.permissions.map(x => tag(PERMISSION_LABEL[x] || x)) : [h('span', { class: 'small faint' }, T('nothing beyond its output', 'rien d’autre que sa sortie'))]))),
             p.commands.some(c => !c.hidden) ? rows(...p.commands.filter(c => !c.hidden).map(c => row({ icon: 'play', title: c.title, sub: [c.description ? h('span', { class: 'ellipsis' }, c.description) : null, h('code', { class: 'faint' }, 'corral plugin run ' + p.id + ' ' + c.id)], actions: [btn(T('Run', 'Lancer'), () => runPluginCommand(p, c), { small: true, disabled: p.state !== 'enabled' })] }))) : null);
+          if (!open) [...card.children].slice(1).forEach(x => x.remove());
+          card.dataset.plugin = p.id;
+          const head = card.querySelector('.panel-h');
+          if (head) { head.classList.add('click'); head.onclick = e => { if (!e.target.closest('button')) toggle(); }; }
+          return card;
         })));
   }
 
@@ -1331,6 +1342,8 @@
   // ---- messages ----------------------------------------------------------------------------------------------------------------
   window.addEventListener('message', e => {
     const m = e.data;
+    // after a git operation, the Starter band reads its state again (fetch, sync, commit, publish from any screen)
+    if (m?.type === 'repo:changed' || m?.type === 'repo:done') { if (S.starterGit !== undefined && (S.screen === 'fleet' || m.starter)) { S.starterGit = undefined; render(); } }
     if (repo?.receive(m)) return;
     switch (m?.type) {
       case 'fleet': S.fleet = m; applyLook(m.appearance); typing() ? renderKeepFocus() : render(); break;

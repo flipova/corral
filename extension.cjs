@@ -1184,6 +1184,7 @@ function activate(context) {
           if (yes !== go) return;
         }
         const current = await engine.status(dir);
+        const before = { branch: current.branch, ahead: current.ahead || 0, behind: current.behind || 0, files: (current.files || []).length };
         await authorize(dir, m.type, [current.branch, current.upstream, m.name, m.message, m.paths],
           m.type + ' on ' + current.branch);
         if (m.type === 'start') await engine.start(dir, String(m.name || ''));
@@ -1198,6 +1199,26 @@ function activate(context) {
         const description = { sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
         await writeActivity(dir, description[m.type]);
         await refresh(view);
+        // what changed, said in one line: the user sees the operation landed (and how), not only a quieter screen
+        const after = await engine.status(dir).catch(() => null);
+        if (after) {
+          const n = (k, en, fr) => k + ' ' + (L ? fr : en);
+          const b = after.branch || before.branch;
+          const done = {
+            sync: before.behind ? (L ? 'Synchronisé : ' : 'Synchronized: ') + b + ' · ' + n(before.behind, 'commit(s) received', 'commit(s) récupéré(s)') : (L ? 'Synchronisé : ' : 'Synchronized: ') + b + (L ? ' déjà à jour avec origin' : ' already up to date with origin'),
+            publish: (L ? 'Publié : ' : 'Published: ') + b + (L ? ' sur origin' : ' on origin') + (before.ahead ? ' · ' + n(before.ahead, 'commit(s)', 'commit(s)') : ''),
+            save: (L ? 'Commit créé sur ' : 'Committed on ') + b + (after.ahead ? ' · ' + n(after.ahead, 'commit(s) to publish', 'commit(s) à publier') : ''),
+            quickPush: (L ? 'Commité et publié sur ' : 'Committed and published on ') + b,
+            stage: (L ? 'Sauvegardé dans l’index' : 'Saved to the index') + ' · ' + n((m.paths || []).length || before.files, 'file(s)', 'fichier(s)'),
+            unstage: (L ? 'Retiré de la sauvegarde' : 'Removed from the index') + ' · ' + n((m.paths || []).length || 1, 'file(s)', 'fichier(s)'),
+            start: (L ? 'Branche créée : ' : 'Branch created: ') + b,
+            afterMerge: (L ? 'Revenu sur ' : 'Back on ') + b,
+            deleteMarked: (L ? 'Branche locale supprimée : ' : 'Local branch deleted: ') + String(m.name || ''),
+            review: L ? 'Pull request ouverte dans le navigateur' : 'Pull request opened in the browser',
+          }[m.type];
+          if (done) await send(view, { type: 'toast', tone: 'ok', text: repositories.get(dir).name + ' · ' + done });
+          await send(view, { type: 'repo:done', dir, starter: !!repositories.get(dir)?.starter });
+        }
       } catch (e) {
         if (['GH_LOGIN','GH_MISSING'].includes(e.code))
           await send(view,{type:'ghStatus',info:{state:e.code==='GH_LOGIN'?'login':'missing',detail:e.message}});

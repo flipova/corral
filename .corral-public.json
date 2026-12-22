@@ -1,9 +1,8 @@
 {
   "about": "Files written by Corral (public export). Others belong to this repository.",
   "version": "3.0.0",
-  "commit": "95bb136",
+  "commit": "a35809b",
   "files": [
-    ".github/workflows/corral-release.yml",
     ".vscodeignore",
     "LICENSE",
     "README.md",
@@ -416,6 +415,7 @@
     "test/project.test.cjs",
     "test/public.test.cjs",
     "test/queue.test.cjs",
+    "test/release-dispatch.test.cjs",
     "test/remote.test.cjs",
     "test/repotools.test.cjs",
     "test/runner-install.test.cjs",

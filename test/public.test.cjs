@@ -28,7 +28,7 @@ test('the public version comes from the last commit, without internal parts, and
   await put(starter, 'corral/core/uncommitted.cjs', 'not yet');
   const e = await P.exportTree(starter, 'corral');
   assert.equal(e.version, '3.0.0');
-  assert.ok(e.files.has('core/a.cjs') && e.files.has('.github/workflows/corral-release.yml') && e.files.has('documentation/v3.0/CRL-001_Guide_v3.0.md'));
+  assert.ok(e.files.has('core/a.cjs') && !e.files.has('.github/workflows/corral-release.yml') && e.files.has('documentation/v3.0/CRL-001_Guide_v3.0.md'));
   assert.ok(!e.files.has('core/uncommitted.cjs'), 'only what is committed');
   assert.ok(!e.files.has('repos.txt') && !e.files.has('data/ci-lib/strix/x.yml') && !e.files.has('docs/notes-internal.md'));
   assert.doesNotMatch(e.files.get('services/ci/steps.mjs').toString(), /pentest/);
