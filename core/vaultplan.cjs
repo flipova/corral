@@ -1,0 +1,77 @@
+'use strict';
+/**
+ * Where each entry of the vault goes on GitHub, without mixing the levels:
+ *  - environment (staging, production): read only by the jobs that declare `environment:` (the deliveries);
+ *  - repository: read by every job, the checks and installs included (a token the pipeline needs to install, to read
+ *    other repositories, to route runners): a key the workflows read outside an environment job goes there;
+ *  - organization: shared by several repositories; asked for explicitly, and offered only where GitHub allows it
+ *    (organization secrets and variables reach private repositories on paid plans only);
+ *  - Dependabot: a separate store, read by Dependabot only (its updates and the checks of its pull requests); a secret
+ *    named in .github/dependabot.yml goes there as well.
+ * `refsOf` reads the workflows and dependabot.yml; `plan` decides from the entries of the vault and those references.
+ */
+
+const REF = /\$\{\{[^}]*?\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g;
+
+/** The secrets and variables the workflows read: { name: { kind, inEnvJob, outsideEnvJob } }, and those of dependabot.yml. */
+function refsOf({ workflows = [], dependabot = '' } = {}) {
+  const used = {};
+  for (const text of workflows) {
+    const lines = String(text || '').split(/\r?\n/);
+    // jobs: two-space keys under `jobs:`; a job reads its environment from an `environment:` line of its own block
+    let inJobs = false, job = null;
+    const jobs = [];
+    for (const line of lines) {
+      if (/^jobs:\s*$/.test(line)) { inJobs = true; continue; }
+      if (inJobs && /^\S/.test(line)) inJobs = false;
+      const head = inJobs && /^ {2}([\w-]+):\s*$/.exec(line);
+      if (head) { job = { lines: [], env: false }; jobs.push(job); continue; }
+      if (job && inJobs) { job.lines.push(line); if (/^ {4}environment:/.test(line)) job.env = true; continue; }
+      jobs.push({ lines: [line], env: false });
+    }
+    for (const j of jobs) for (const l of j.lines) for (const m of l.matchAll(REF)) {
+      const u = used[m[2]] ||= { kind: m[1] === 'secrets' ? 'secret' : 'variable', inEnvJob: false, outsideEnvJob: false, dependabot: false };
+      if (j.env) u.inEnvJob = true; else u.outsideEnvJob = true;
+    }
+  }
+  for (const m of String(dependabot || '').matchAll(REF)) {
+    const u = used[m[2]] ||= { kind: 'secret', inEnvJob: false, outsideEnvJob: false, dependabot: false };
+    u.dependabot = true;
+  }
+  delete used.GITHUB_TOKEN;
+  return used;
+}
+
+const ENV_OF = { staging: 'staging', prod: 'production' };
+
+/**
+ * rows: the resolved entries for `env` ({ key, value, secret, origin }); others: { env: rows } of the other
+ * environments (to see whether a value changes from one to the other); refs: refsOf().
+ * Returns { entries: [{ key, secret, value, level, environment, dependabot, why }], missing: [{ key, kind, dependabot }] }.
+ */
+function plan({ rows = [], others = {}, refs = {}, env = 'prod' } = {}) {
+  const environment = ENV_OF[env] || '';
+  const valueIn = (e, key) => (others[e] || []).find(r => r.key === key)?.value;
+  const entries = rows.map(r => {
+    const ref = refs[r.key];
+    const same = Object.keys(others).every(e => valueIn(e, r.key) === undefined || valueIn(e, r.key) === r.value);
+    let level, why;
+    if (!environment) { level = 'repository'; why = 'dev'; }
+    else if (ref?.outsideEnvJob) { level = 'repository'; why = 'read outside the environment jobs'; }
+    else if (ref?.inEnvJob) { level = 'environment'; why = 'read by the deliveries'; }
+    else if (same) { level = 'repository'; why = 'same value in every environment'; }
+    else { level = 'environment'; why = 'differs between environments'; }
+    return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
+  });
+  const have = new Set(rows.map(r => r.key));
+  const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !/^(CORRAL_RUNS_ON)$/.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
+  return { entries, missing };
+}
+
+/** Whether organization secrets and variables can reach this repository: public repository, or a paid plan. */
+function orgLevelAllowed({ visibility, plan: orgPlan } = {}) {
+  if (visibility === 'public') return true;
+  return !!orgPlan && orgPlan !== 'free';
+}
+
+module.exports = { refsOf, plan, orgLevelAllowed, ENV_OF };

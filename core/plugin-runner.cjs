@@ -49,7 +49,7 @@ process.on('message', async msg => {
       fetchRaw: (url, init) => call('fetchRaw', { url, ...(init || {}) }),
       whereToGet: (kind, key) => call('whereToGet', { kind, key }),
       offerLink: (url, label) => call('offerLink', { url, label }),
-      vault: { resolve: (repo, env, purpose) => call('vaultResolve', { repo, env, purpose }) },
+      vault: { resolve: (repo, env, purpose) => call('vaultResolve', { repo, env, purpose }), plan: (repo, env, purpose) => call('vaultPlan', { repo, env, purpose }), keys: repo => call('vaultKeys', { repo }) },
       secrets: { get: key => call('secretGet', { key }), set: (key, value) => call('secretSet', { key, value }) },
       storage: { get: key => call('storageGet', { key }), set: (key, value) => call('storageSet', { key, value }) },
     };

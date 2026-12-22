@@ -193,21 +193,44 @@ function createFleetForge(deps) {
     const target = STAGE[stage] ?? '';
     const results = [];
     if (where.kind === 'github') {
+      // each row at its own level (core/vaultplan.cjs): repository, environment `target`, organization; Dependabot as well
       const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
-      const scope = target ? base + '/environments/' + enc(target) : base + '/actions';
-      if (target) await c.send(base + '/environments/' + enc(target), { method: 'PUT', body: '{}' });
-      let key;
+      const keys = new Map();
+      const keyOf = async route => { if (!keys.has(route)) keys.set(route, await c.send(route + '/secrets/public-key')); return keys.get(route); };
+      let envMade = false, repoId = null;
       for (const r of rows) {
+        const level = r.level || (target ? 'environment' : 'repository');
+        let scope, label;
+        if (level === 'environment' && target) {
+          if (!envMade) { await c.send(base + '/environments/' + enc(target), { method: 'PUT', body: '{}' }); envMade = true; }
+          scope = base + '/environments/' + enc(target); label = target;
+        } else if (level === 'organization') {
+          scope = '/orgs/' + enc(remote.org) + '/actions'; label = 'organization (selected repositories)';
+          repoId ??= (await c.send(base)).id;
+        } else { scope = base + '/actions'; label = 'repository'; }
         if (r.secret) {
-          key ||= await c.send(scope + '/secrets/public-key');
-          await c.send(scope + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ encrypted_value: seal(r.value, key.key).toString('base64'), key_id: key.key_id }) });
-          results.push({ key: r.key, kind: 'secret', scope: target || 'repository' });
-        } else {
-          try { await c.send(scope + '/variables', { method: 'POST', body: JSON.stringify({ name: r.key, value: r.value }) }); } catch (e) {
-            if (e.status !== 409 && e.status !== 422) throw e;
-            await c.send(scope + '/variables/' + enc(r.key), { method: 'PATCH', body: JSON.stringify({ name: r.key, value: r.value }) });
+          const key = await keyOf(scope);
+          const sealed = { encrypted_value: seal(r.value, key.key).toString('base64'), key_id: key.key_id };
+          if (level === 'organization') {
+            const ids = await c.send(scope + '/secrets/' + enc(r.key) + '/repositories').then(x => (x.repositories || []).map(y => y.id), () => []);
+            await c.send(scope + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ ...sealed, visibility: 'selected', selected_repository_ids: [...new Set([...ids, repoId])] }) });
+          } else await c.send(scope + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify(sealed) });
+          results.push({ key: r.key, kind: 'secret', scope: label });
+          if (r.dependabot) {
+            const dScope = level === 'organization' ? '/orgs/' + enc(remote.org) + '/dependabot' : base + '/dependabot';
+            const dKey = await keyOf(dScope);
+            const body = { encrypted_value: seal(r.value, dKey.key).toString('base64'), key_id: dKey.key_id, ...(level === 'organization' ? { visibility: 'selected', selected_repository_ids: [repoId] } : {}) };
+            await c.send(dScope + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify(body) });
+            results.push({ key: r.key, kind: 'secret', scope: 'Dependabot' + (level === 'organization' ? ' (organization)' : '') });
           }
-          results.push({ key: r.key, kind: 'variable', scope: target || 'repository' });
+        } else {
+          const ids = level === 'organization' ? await c.send(scope + '/variables/' + enc(r.key) + '/repositories').then(x => (x.repositories || []).map(y => y.id), () => []) : [];
+          const body = { name: r.key, value: r.value, ...(level === 'organization' ? { visibility: 'selected', selected_repository_ids: [...new Set([...ids, repoId])] } : {}) };
+          try { await c.send(scope + '/variables', { method: 'POST', body: JSON.stringify(body) }); } catch (e) {
+            if (e.status !== 409 && e.status !== 422) throw e;
+            await c.send(scope + '/variables/' + enc(r.key), { method: 'PATCH', body: JSON.stringify(body) });
+          }
+          results.push({ key: r.key, kind: 'variable', scope: label });
         }
       }
       return results;
@@ -268,7 +291,14 @@ function createFleetForge(deps) {
       deleteBranch: name => c.call(base + '/git/refs/heads/' + String(name).split('/').map(encodeURIComponent).join('/'), { method: 'DELETE' }),
     };
   }
-  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi };
+  /** Visibility of a repository and plan of its organization (the plan is read only by its administrators: '' otherwise). */
+  async function repoInfo(where, remote) {
+    const c = await client(where);
+    const r = await c.send('/repos/' + enc(remote.org) + '/' + enc(remote.repo));
+    const o = await c.send('/orgs/' + enc(remote.org)).catch(() => null);
+    return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
+  }
+  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi, repoInfo };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };

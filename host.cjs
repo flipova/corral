@@ -43,6 +43,7 @@ const textdiff = require('./core/textdiff.cjs');
 const deps = require('./core/deps.cjs');
 const bots = require('./core/bots.cjs');
 const dependabot = require('./core/dependabot.cjs');
+const vaultplan = require('./core/vaultplan.cjs');
 
 const fr = () => require('./core/lang.cjs').isFr();
 const t = (en, frText) => (fr() ? frText : en);
@@ -249,23 +250,25 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const step = () => new Promise(resolve => {
       let timer = null;
       const sub = vscode.workspace.onDidChangeWorkspaceFolders(() => { sub.dispose(); clearTimeout(timer); resolve(true); });
-      timer = setTimeout(() => { sub.dispose(); resolve(false); }, 2500);
+      timer = setTimeout(() => { sub.dispose(); resolve('late'); }, 2500);
       const at = start === 'end' ? (vscode.workspace.workspaceFolders || []).length : start;
       let ok = false;
       try { ok = vscode.workspace.updateWorkspaceFolders(at, deleteCount, ...adds); } catch { ok = false; }
       if (!ok) { sub.dispose(); clearTimeout(timer); resolve(false); }
     });
     const checked = async () => {
-      const ok = await step();
+      const r = await step();
+      if (r === 'late') return true; // the change was taken, the event came late: nothing is wrong with the file
       const file = vscode.workspace.workspaceFile;
-      if (!ok && file?.scheme === 'file') {
-        // VS Code refuses to edit a workspace file it cannot read: say where the problem is instead of failing silently
+      if (!r && file?.scheme === 'file') {
+        // VS Code refuses to edit a workspace file it cannot read: say where the problem is instead of failing silently.
+        // Read as VS Code does (comments and trailing commas allowed, `//` inside strings kept: file:///, https://).
         const text = await fs.readFile(file.fsPath, 'utf8').catch(() => null);
         let problem = '';
-        try { if (text !== null) JSON.parse(text.replace(/\/\*[\s\S]*?\*\/|(^|[^:"])\/\/.*$/gm, '$1').replace(/,(\s*[}\]])/g, '$1')); } catch (e) { problem = e.message; }
+        try { if (text !== null) starter.parseJsonc(text); } catch (e) { problem = e.message; }
         if (problem) post({ type: 'toast', tone: 'bad', text: t('The workspace file cannot be read by VS Code: ', 'Le fichier d’espace de travail n’est pas lisible par VS Code : ') + path.basename(file.fsPath) + ' (' + problem + ')' });
       }
-      return ok;
+      return !!r;
     };
     folderQueue = folderQueue.then(checked, checked);
     return folderQueue;
@@ -459,12 +462,14 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many }); return r ? JSON.parse(JSON.stringify(r)) : null; },
       input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password })) ?? null,
       confirm: async ({ message, detail }) => (await vscode.window.showWarningMessage(name + ' · ' + String(message), { modal: true, detail: detail ? String(detail).slice(0, 4000) : undefined }, t('Continue', 'Continuer'))) === t('Continue', 'Continuer'),
-      exec: ({ program, args = [], cwd, timeout = 60000 }) => new Promise(resolve => {
+      exec: ({ program, args = [], cwd, timeout = 60000, input }) => new Promise(resolve => {
         if (!/^[\w.+-]+$/.test(String(program)) && !path.isAbsolute(String(program))) throw Error('exec: a program name, without shell syntax');
         const list = [].concat(args).map(String);
         const shell = process.platform === 'win32' && !path.isAbsolute(program); // .cmd and .bat programs on Windows
         if (shell && !list.every(a => SAFE.test(a))) throw Error('exec: an argument holds shell characters');
-        execFile(String(program), list, { cwd: cwd ? inWorkspace(cwd) : (where?.workspace || os.homedir()), timeout: Math.min(+timeout || 60000, 10 * 60000), maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || '').slice(0, 200000), stderr: String(stderr || '').slice(0, 200000) }));
+        const child = execFile(String(program), list, { cwd: cwd ? inWorkspace(cwd) : (where?.workspace || os.homedir()), timeout: Math.min(+timeout || 60000, 10 * 60000), maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || '').slice(0, 200000), stderr: String(stderr || '').slice(0, 200000) }));
+        // a value given on the standard input (a secret for gh secret set) never shows in the list of processes
+        if (input !== undefined) child.stdin?.end(String(input)); else child.stdin?.end();
       }),
       terminal: ({ name: title, lines }) => { const term = vscode.window.createTerminal({ name: String(title || name).slice(0, 60) }); term.show(); for (const l of [].concat(lines || []).slice(0, 50)) term.sendText(String(l)); return true; },
       fetchJson: async ({ url }) => {
@@ -529,6 +534,15 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         await record?.('Vault: ' + rows.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
         return rows.map(r => ({ key: r.key, value: r.value, secret: !!r.secret }));
       },
+      vaultPlan: async ({ repo, env, purpose }) => {
+        if (!['dev', 'staging', 'prod'].includes(env)) throw Error('vault.plan: env dev, staging or prod');
+        starter.assertName(repo);
+        const p = await vaultPlanOf(repo, env);
+        if (p.entries.length && !await confirm(name + t(' wants to read ', ' veut lire ') + p.entries.length + t(' value(s) of the vault ', ' valeur(s) du coffre ') + '(' + repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + p.entries.map(r => r.key + (r.secret ? ' (secret)' : '')).join(', '), t('Allow', 'Autoriser'))) throw Error(t('The user refused to give the values of the vault.', 'L’utilisateur a refusé de donner les valeurs du coffre.'));
+        if (p.entries.length) await record?.('Vault: ' + p.entries.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
+        return JSON.parse(JSON.stringify(p));
+      },
+      vaultKeys: async ({ repo }) => { starter.assertName(repo); const payload = await unlock(); const keys = {}; for (const e of ['dev', 'staging', 'prod']) for (const r of vaultfile.resolve(payload, repo, e)) (keys[r.key] ||= { secret: !!r.secret, envs: [] }).envs.push(e); return keys; },
       run: async ({ line }) => { const lines = []; await executeNow(String(line), (x, tone) => { lines.push(x); out(x, tone); }); return lines; },
       storageGet: async ({ key }) => { const data = await fs.readFile(path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'), 'utf8').then(JSON.parse).catch(() => ({})); return data[key] ?? null; },
       storageSet: async ({ key, value }) => { const file = path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'); const data = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => ({})); data[key] = value; await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(data, null, 2)); return true; },
@@ -1635,26 +1649,41 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       if (!repo) throw Error('--repo <name>');
       await api.fix({ repo, ids: ['environment'] }, { out });
     },
-    async vaultPublish(a, { out }) {
+    async vaultPublish(a, ctx) {
+      const { out } = ctx;
       const repo = a.flags.repo || a._[0];
       if (!repo) throw Error('--repo <name>');
       const env = a.flags.env || 'prod';
-      const rows = vaultfile.resolve(await unlock(), repo, env);
-      if (!rows.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
       const dir = repoDir(repo);
       const origin = (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim();
       const remote = forge.parseRemote(origin);
       if (!remote) throw Error(t('No usable origin in ', 'Pas d’origine utilisable dans ') + repo + t(' (clone it first).', ' (clonez-le d’abord).'));
       const fw = await forge.adapter(remote.host, remote.org);
-      const scope = fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env])
-        : fw.kind === 'github' ? (env === 'dev' ? t('repository', 'dépôt') : 'environment ' + ({ staging: 'staging', prod: 'production' }[env]))
-          : t('repository (no environments on ', 'dépôt (pas d’environnements sur ') + fw.label + ')';
-      const picks = await vscode.window.showQuickPick(rows.map(r => ({ label: r.key, description: (r.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' · ' + r.origin, picked: true, r })), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + scope, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
+      // GitHub: the github-forge plugin publishes (through gh) when it is enabled; the forge API below is the fallback
+      if (fw.kind === 'github' && !a.flags.api) {
+        const gp = (await pluginList()).find(p => p.id === 'github-forge' && p.state === 'enabled');
+        if (gp) return api.pluginRun({ _: ['github-forge', 'publish'], flags: { repo, env }, rest: [] }, ctx);
+      }
+      const { entries, missing } = await vaultPlanOf(repo, env);
+      for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
+      if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
+      const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : t('repository', 'dépôt'))
+        : { repository: t('repository', 'dépôt'), environment: t('environment ', 'environnement ') + (vaultplan.ENV_OF[env] || ''), organization: t('organization', 'organisation') }[l];
+      const picks = await vscode.window.showQuickPick(entries.map(e => ({ label: e.key, description: (e.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' → ' + where(e.level) + (e.dependabot ? ' + Dependabot' : ''), detail: fw.kind === 'github' ? e.why : undefined, picked: true, e })), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + env, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
       if (!picks?.length) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
-      if (!await confirm(t('Send ', 'Envoyer ') + picks.length + t(' entr(ies) to ', ' entrée(s) vers ') + fw.label + ' ?', remote.host + ' · ' + remote.org + '/' + remote.repo + ' · ' + scope, t('Send', 'Envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
-      const sent = await forge.publish(remote, picks.map(p => p.r), env);
+      let chosen = picks.map(p => p.e);
+      if (fw.kind === 'github') {
+        const info = await forge.repoInfo?.(fw, remote).catch(() => null);
+        const levels = [{ label: t('Proposed levels (recommended)', 'Niveaux proposés (recommandé)'), id: 'plan' }, { label: t('All at the repository level', 'Tout au niveau du dépôt'), id: 'repository' }, ...(vaultplan.ENV_OF[env] ? [{ label: t('All in the environment ', 'Tout dans l’environnement ') + vaultplan.ENV_OF[env], id: 'environment' }] : []),
+          ...(vaultplan.orgLevelAllowed(info || {}) ? [{ label: t('Organization (this repository added to the selected ones)', 'Organisation (ce dépôt ajouté aux dépôts choisis)'), id: 'organization' }] : [])];
+        const lv = levels.length > 1 ? await vscode.window.showQuickPick(levels, { title: t('Where on GitHub', 'Où sur GitHub'), placeHolder: info && !vaultplan.orgLevelAllowed(info) ? t('Organization level: private repository on a free plan, not offered', 'Niveau organisation : dépôt privé sur un plan gratuit, non proposé') : undefined }) : levels[0];
+        if (!lv) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+        if (lv.id !== 'plan') chosen = chosen.map(e => ({ ...e, level: lv.id }));
+      }
+      if (!await confirm(t('Send ', 'Envoyer ') + chosen.length + t(' entr(ies) to ', ' entrée(s) vers ') + fw.label + ' ?', remote.host + ' · ' + remote.org + '/' + remote.repo + '\n' + chosen.map(e => e.key + ' → ' + where(e.level) + (e.dependabot ? ' + Dependabot' : '')).join('\n'), t('Send', 'Envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+      const sent = await forge.publish(remote, chosen, env);
       for (const r of sent) out((r.kind === 'secret' ? t('secret ', 'secret ') : t('variable ', 'variable ')) + r.key + t(' sent', ' envoyé') + ' · ' + r.scope + (r.note ? ' · ' + r.note : ''), r.note ? 'warn' : 'ok');
-      await record?.('Vault: published ' + picks.length + ' entries of ' + repo + ' (' + env + ')');
+      await record?.('Vault: published ' + chosen.length + ' entries of ' + repo + ' (' + env + ')');
     },
     async vaultBackup(_a, { out }) {
       const w = needStarter();
@@ -1815,6 +1844,18 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const repotools = createRepoTools((dir, args) => runProcess(gitPath(), args, { cwd: dir, timeout: 120000 }));
 
   /** `dir` must be a clone of the fleet or a git repository inside an open folder: never an arbitrary path. */
+  /** The entries of the vault for a repository and an environment, each with its level on GitHub (core/vaultplan.cjs). */
+  async function vaultPlanOf(repo, env) {
+    const payload = await unlock();
+    const dir = repoDir(repo);
+    const wf = path.join(dir, '.github', 'workflows');
+    const workflows = [];
+    for (const n of await fs.readdir(wf).catch(() => [])) if (/\.ya?ml$/.test(n)) workflows.push(await fs.readFile(path.join(wf, n), 'utf8').catch(() => ''));
+    const dependabot = await fs.readFile(path.join(dir, '.github', 'dependabot.yml'), 'utf8').catch(() => '');
+    const others = {};
+    for (const e of ['dev', 'staging', 'prod']) if (e !== env) others[e] = vaultfile.resolve(payload, repo, e);
+    return vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env });
+  }
   async function repoOf(dir) {
     if (typeof dir !== 'string' || !dir) throw Error(t('Choose a repository first.', 'Choisissez d’abord un dépôt.'));
     const real = await fs.realpath(dir).catch(() => '');

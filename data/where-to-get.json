@@ -409,8 +409,13 @@
     },
     "CORRAL_PACKAGES_TOKEN": {
       "url": "https://github.com/settings/tokens/new?scopes=read:packages&description=Corral%20packages",
-      "en": "A classic token with read:packages (GitHub Packages accepts only classic tokens), as the secret CORRAL_PACKAGES_TOKEN of the organization; locally, NODE_AUTH_TOKEN in the environment. Or, in the settings of each package, Manage Actions access: grant the repositories that install it, and the workflow token is enough.",
-      "fr": "Un jeton classique avec read:packages (GitHub Packages n’accepte que les jetons classiques), en secret CORRAL_PACKAGES_TOKEN de l’organisation ; en local, NODE_AUTH_TOKEN dans l’environnement. Ou, dans les réglages de chaque paquet, Manage Actions access : autorisez les dépôts qui l’installent, et le jeton du workflow suffit."
+      "en": "A classic token with read:packages (GitHub Packages accepts only classic tokens). Put it in the vault (corral vault set CORRAL_PACKAGES_TOKEN): Publish sends it at the repository level, for Actions and for Dependabot (its private registry). Locally, NODE_AUTH_TOKEN in the environment. Or, in the settings of each package, Manage Actions access: grant the repositories that install it, and the workflow token is enough for Actions.",
+      "fr": "Un jeton classique avec read:packages (GitHub Packages n’accepte que les jetons classiques). Mettez-le dans le coffre (corral vault set CORRAL_PACKAGES_TOKEN) : Publier l’envoie au niveau du dépôt, pour Actions et pour Dependabot (son registre privé). En local, NODE_AUTH_TOKEN dans l’environnement. Ou, dans les réglages de chaque paquet, Manage Actions access : autorisez les dépôts qui l’installent, et le jeton du workflow suffit pour Actions."
+    },
+    "ORG_READ_TOKEN": {
+      "url": "https://github.com/settings/personal-access-tokens/new",
+      "en": "A fine-grained token of the organization, Contents: read on the repositories the dependencies come from (git fallback of the installs, and Dependabot for git dependencies). Put it in the vault (corral vault set ORG_READ_TOKEN): Publish sends it at the repository level, for Actions and for Dependabot.",
+      "fr": "Un jeton à portée fine de l’organisation, Contents : lecture sur les dépôts d’où viennent les dépendances (repli git des installations, et Dependabot pour les dépendances git). Mettez-le dans le coffre (corral vault set ORG_READ_TOKEN) : Publier l’envoie au niveau du dépôt, pour Actions et pour Dependabot."
     }
   }
 }

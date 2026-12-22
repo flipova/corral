@@ -36,11 +36,26 @@ La forge est celle de l'origine du clone.
 
 | Forge | dev | staging | prod | Secrets |
 |---|---|---|---|---|
-| GitHub | niveau dépôt | environnement `staging` | environnement `production` | chiffrés avec la clé publique du dépôt (sealed box libsodium) avant l'envoi |
+| GitHub | niveau dépôt | par niveau (ci-dessous) : dépôt ou environnement `staging` | par niveau : dépôt ou environnement `production` | chiffrés avec la clé publique du niveau visé (sealed box libsodium) avant l'envoi |
 | GitLab | `environment_scope` `*` | `staging` | `production` | variables masquées ; une valeur que GitLab refuse de masquer (moins de 8 caractères, espaces) est publiée non masquée, avec un avertissement |
 | Gitea, Forgejo | niveau dépôt | niveau dépôt | niveau dépôt | secrets Actions ; ces forges n'ont pas d'environnements, ce qui est signalé |
 
 Une variable qui existe déjà est mise à jour. Les environnements GitHub manquants sont créés.
+
+### GitHub : un niveau par entrée, sans mélange
+
+Corral lit les workflows et `.github/dependabot.yml` du dépôt et place chaque entrée à son niveau :
+
+| Niveau | Ce qui y va | Pourquoi |
+|---|---|---|
+| Dépôt | une clé lue par un job sans `environment:` (vérification, installation : `ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`, `CORRAL_RUNS_ON`), ou une valeur identique dans tous les environnements | ces jobs ne voient pas les secrets d'environnement |
+| Environnement (`staging`, `production`) | une clé lue seulement par les livraisons, ou dont la valeur change d'un environnement à l'autre | seuls les jobs qui déclarent l'environnement la lisent |
+| Organisation | sur demande, ce dépôt ajouté aux dépôts choisis | proposé seulement là où GitHub le permet : dépôt public, ou plan payant (sur un plan gratuit, les secrets et variables d'organisation n'atteignent pas les dépôts privés) |
+| Dependabot | en plus, les secrets que nomme `.github/dependabot.yml` (registres privés) | Dependabot a son propre stockage et ne lit pas les secrets Actions |
+
+La liste montre le niveau proposé et sa raison ; une seconde question permet de tout mettre au niveau du dépôt, de l'environnement ou de l'organisation. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).
+
+Avec le plugin intégré **Forge GitHub** activé, le bouton **Publier** passe par la CLI GitHub (`gh`), avec les mêmes niveaux ; sans lui, Corral publie par l'API. Le plugin ajoute **Sur GitHub…** (toutes les variables et tous les secrets du dépôt, à chaque niveau, comparés au coffre), **Ranger GitHub** (supprime, après votre choix, ce que ni le coffre ni le pipeline ne connaissent) et les commandes `set` et `delete` pour modifier ou supprimer une entrée distante.
 
 ## En commandes
 

@@ -107,6 +107,10 @@ La carte **Dépôt public des plugins** dit si le dépôt existe sur la forge, s
 
 Un contrat en version 1 ou 2 n'est plus lu : le graphe propose **Passer en version 3** (ou `corral ci upgrade`), qui garde les étapes et fait de ses pistes les voies parallèles d'une piste. Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Graphe du pipeline** dans Outils du dépôt.
 
+## Plugin intégré : forge GitHub
+
+`github-forge` (permissions `process`, `vault`) publie le coffre sur GitHub par la CLI GitHub, chaque entrée à son niveau : dépôt, environnement, organisation (là où GitHub le permet) et Dependabot (voir [Coffre](coffre.md)). Activé, il prend le bouton **Publier** de l'écran Coffre pour GitHub ; ses boutons **Sur GitHub…** et **Ranger GitHub** listent les variables et secrets distants comparés au coffre et suppriment ceux qui ne servent plus. Les commandes `set` et `delete` modifient ou suppriment une entrée ; un secret passe à `gh` par l'entrée standard, jamais en argument. Pour un plugin, `corral.vault.plan(repo, env)` donne les entrées avec leur niveau, `corral.vault.keys(repo)` les noms du coffre sans valeurs, et `corral.exec(program, args, { input })` passe une valeur sur l'entrée standard.
+
 ## Plugin intégré : graphe des versions
 
 `release-graph` ajoute **Vue graphe** dans Versions : les versions d'un dépôt en graphe, une voie par canal (stable, rc, beta, alpha), un lien vers la version suivante de son canal et d'une préversion vers la version stable qu'elle est devenue. Un clic montre la date, l'auteur et les commits depuis la version précédente.

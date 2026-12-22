@@ -166,3 +166,28 @@ test('conformity follows the conventions of the forge', async () => {
   assert.match(hook.text, /PRIVATE KEY/); assert.match(hook.text, /\.env\.example\) ;;/);
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test('publishing the vault to GitHub by level: repository, environment and Dependabot never mixed', async () => {
+  const kp = crypto.generateKeyPairSync('x25519');
+  const pk = Buffer.from(kp.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+  const rows = [
+    { key: 'ORG_READ_TOKEN', value: 'tok-value', secret: true, level: 'repository', dependabot: true },
+    { key: 'CF_TOKEN', value: 'cf-value', secret: true, level: 'environment' },
+    { key: 'CORRAL_RUNS_ON', value: 'ubuntu-latest', secret: false, level: 'repository' },
+  ];
+  const gh = fakeFetch({
+    'GET /repos/flipova/app/actions/secrets/public-key': [200, { key: pk, key_id: 'r1' }],
+    'PUT /repos/flipova/app/actions/secrets/ORG_READ_TOKEN': [201, undefined],
+    'GET /repos/flipova/app/dependabot/secrets/public-key': [200, { key: pk, key_id: 'd1' }],
+    'PUT /repos/flipova/app/dependabot/secrets/ORG_READ_TOKEN': [201, undefined],
+    'PUT /repos/flipova/app/environments/production': [200, {}],
+    'GET /repos/flipova/app/environments/production/secrets/public-key': [200, { key: pk, key_id: 'e1' }],
+    'PUT /repos/flipova/app/environments/production/secrets/CF_TOKEN': [201, undefined],
+    'POST /repos/flipova/app/actions/variables': [201, {}],
+  });
+  const f = make({ GITHUB_TOKEN: 't' }, { request: gh.request });
+  const out = await f.publish({ host: 'github.com', org: 'flipova', repo: 'app' }, rows, 'prod');
+  assert.deepEqual(out.map(r => r.key + ':' + r.scope), ['ORG_READ_TOKEN:repository', 'ORG_READ_TOKEN:Dependabot', 'CF_TOKEN:production', 'CORRAL_RUNS_ON:repository']);
+  assert.equal(gh.calls.find(c => c.key === 'PUT /repos/flipova/app/dependabot/secrets/ORG_READ_TOKEN').body.key_id, 'd1');
+  assert.ok(!JSON.stringify(gh.calls).includes('tok-value'));
+});
