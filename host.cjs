@@ -1844,6 +1844,36 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const repotools = createRepoTools((dir, args) => runProcess(gitPath(), args, { cwd: dir, timeout: 120000 }));
 
   /** `dir` must be a clone of the fleet or a git repository inside an open folder: never an arbitrary path. */
+  /**
+   * The confirmation of a forced operation: what goes away, said with the commits and files concerned; to overwrite
+   * origin, the name of the branch typed again. True when the user agreed.
+   */
+  async function confirmForce(dir, name, op) {
+    const p = await engine.forcePreview(dir);
+    const list = l => l.slice(0, 10).map(x => '  ' + x).join('\n') + (l.length > 10 ? '\n  …' : '');
+    if (op === 'overwriteLocal') {
+      if (!p.published) throw Error(p.branch + t(' is not on origin: nothing to take from it.', ' n’est pas sur origin : rien à en récupérer.'));
+      if (!p.localOnly.length && !p.files && !p.remoteOnly.length) { void vscode.window.showInformationMessage(name + t(': already the same as origin.', ' : déjà identique à origin.')); return false; }
+      const detail = [
+        p.localOnly.length ? p.localOnly.length + t(' local commit(s) not on origin leave the branch:\n', ' commit(s) locaux absents d’origin quittent la branche :\n') + list(p.localOnly) : '',
+        p.files ? p.files + t(' changed file(s) go to a stash (git stash pop to bring them back)', ' fichier(s) modifié(s) partent dans une remise (git stash pop pour les récupérer)') : '',
+        p.remoteOnly.length ? p.remoteOnly.length + t(' commit(s) of origin arrive', ' commit(s) d’origin arrivent') : '',
+        t('Kept: the current commit in the branch corral-backup/', 'Gardé : le commit actuel dans la branche corral-backup/') + p.branch + '.',
+      ].filter(Boolean).join('\n\n');
+      return confirm(t('Overwrite the local ', 'Écraser le local ') + p.branch + t(' of ', ' de ') + name + t(' with origin?', ' par origin ?'), detail, t('Overwrite the local', 'Écraser le local'));
+    }
+    if (p.isDefault) throw Error(t('Never forced on the default branch: its history is shared. Work on a branch, then a pull request.', 'Jamais forcé sur la branche par défaut : son historique est partagé. Travaillez sur une branche, puis une pull request.'));
+    if (p.published && !p.remoteOnly.length && !p.localOnly.length) { void vscode.window.showInformationMessage(name + t(': origin is already the same.', ' : origin est déjà identique.')); return false; }
+    const detail = [
+      p.remoteOnly.length ? p.remoteOnly.length + t(' commit(s) of origin are replaced (for everyone who pulls the branch):\n', ' commit(s) d’origin sont remplacés (pour tous ceux qui récupèrent la branche) :\n') + list(p.remoteOnly) : t('origin has nothing that is not here.', 'origin n’a rien qui ne soit pas ici.'),
+      p.localOnly.length ? p.localOnly.length + t(' local commit(s) are sent', ' commit(s) locaux sont envoyés') : '',
+      p.files ? p.files + t(' changed file(s) are not part of it (commit them first to send them)', ' fichier(s) modifié(s) n’en font pas partie (commitez-les d’abord pour les envoyer)') : '',
+      t('Refused if someone pushed to the branch meanwhile (force-with-lease). Kept: the replaced tip of origin in corral-backup/origin-', 'Refusé si quelqu’un a poussé sur la branche entre-temps (force-with-lease). Gardé : la pointe remplacée d’origin dans corral-backup/origin-') + p.branch + '.',
+    ].filter(Boolean).join('\n\n');
+    if (!await confirm(t('Overwrite origin/', 'Écraser origin/') + p.branch + t(' of ', ' de ') + name + t(' with the local branch?', ' par la branche locale ?'), detail, t('Continue', 'Continuer'))) return false;
+    const typed = await vscode.window.showInputBox({ title: t('Overwrite origin/', 'Écraser origin/') + p.branch, prompt: t('Type the name of the branch to confirm: ', 'Tapez le nom de la branche pour confirmer : ') + p.branch, validateInput: v => (v === p.branch || !v ? null : t('Not the name of the branch', 'Ce n’est pas le nom de la branche')) });
+    return typed === p.branch;
+  }
   /** The entries of the vault for a repository and an environment, each with its level on GitHub (core/vaultplan.cjs). */
   async function vaultPlanOf(repo, env) {
     const payload = await unlock();
@@ -2055,6 +2085,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const was = await engine.status(dir).catch(() => ({}));
         if (op === 'fetch') { await repotools.fetch(dir); say(t('Starter fetched.', 'Départ : fetch fait.'), 'ok'); }
         else if (op === 'sync') { await engine.sync(dir); say(t('Starter synchronized.', 'Départ synchronisé.'), 'ok'); }
+        else if (op === 'overwriteLocal' || op === 'overwriteRemote') {
+          if (!await confirmForce(dir, t('the starter', 'le départ'), op)) return;
+          const r = await engine[op](dir);
+          post({ type: 'toast', tone: 'ok', text: op === 'overwriteLocal' ? t('Starter: the local branch is now origin’s', 'Départ : la branche locale est maintenant celle d’origin') + (r.stashed ? t(' (changes in a stash)', ' (modifications dans une remise)') : '') + t('; kept in ', ' ; gardé dans ') + r.backup : t('Starter: origin now holds the local branch', 'Départ : origin a maintenant la branche locale') + (r.backup ? t('; replaced tip kept in ', ' ; pointe remplacée gardée dans ') + r.backup : '') });
+        }
         else if (op === 'publish') {
           if (!await confirm(t('Publish the starter branch?', 'Publier la branche du départ ?'), t('Its commits go to origin.', 'Ses commits partent sur origin.'), t('Publish', 'Publier'))) return;
           await engine.publish(dir); say(t('Starter published.', 'Départ publié.'), 'ok');
@@ -2658,6 +2693,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   return {
     updateFolders,
+    confirmForce,
     handle, push, snapshot, execute, cancel, openTerminal, pseudoterminal, api, initWorkspace,
     onDidChange: changed.event,
     attach: v => views.add(v), detach: v => views.delete(v),

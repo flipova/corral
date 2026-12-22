@@ -1173,10 +1173,12 @@ function activate(context) {
           const data = forge ? await forge[m.type]() : JSON.parse(await engine[m.type](dir));
           await send(view, { type: 'results', section: m.type, data }); return;
         }
-        if (!['sync','start','save','publish','review','stage','unstage','quickPush','afterMerge','deleteMarked'].includes(m.type)) return;
+        if (!['sync','start','save','publish','review','stage','unstage','quickPush','afterMerge','deleteMarked','overwriteLocal','overwriteRemote'].includes(m.type)) return;
         const L = require('./core/lang.cjs').isFr();
         // saving to the index and back changes nothing published: no question; the others are confirmed once
-        if (!['stage','unstage','afterMerge'].includes(m.type)) {
+        // forced: what goes away is shown first (commits, files), and origin is overwritten only once the branch is typed again
+        if (['overwriteLocal','overwriteRemote'].includes(m.type)) { if (!await host.confirmForce(dir, repositories.get(dir).name, m.type)) return; }
+        else if (!['stage','unstage','afterMerge'].includes(m.type)) {
           const what = { sync: L ? 'Synchroniser' : 'Synchronize', start: L ? 'Créer la branche' : 'Create the branch', save: L ? 'Commiter' : 'Commit', publish: L ? 'Publier' : 'Publish', review: L ? 'Ouvrir la pull request' : 'Open the pull request', quickPush: L ? 'Commiter et publier' : 'Commit and publish', deleteMarked: L ? 'Supprimer la branche locale' : 'Delete the local branch' }[m.type];
           const detail = m.type === 'review' ? (m.head || '?') + ' → ' + (m.base || '?') : m.type === 'deleteMarked' ? String(m.name || '') : (m.message ? '« ' + String(m.message).split('\n')[0] + ' »' + (m.branch ? '\n' + (L ? 'Branche : ' : 'Branch: ') + m.branch : '') : '');
           const go = L ? 'Continuer' : 'Continue';
@@ -1184,6 +1186,7 @@ function activate(context) {
           if (yes !== go) return;
         }
         const current = await engine.status(dir);
+        let forced = null;
         const before = { branch: current.branch, ahead: current.ahead || 0, behind: current.behind || 0, files: (current.files || []).length };
         await authorize(dir, m.type, [current.branch, current.upstream, m.name, m.message, m.paths],
           m.type + ' on ' + current.branch);
@@ -1195,8 +1198,9 @@ function activate(context) {
         else if (m.type === 'deleteMarked') await engine.deleteMarked(dir, String(m.name || ''));
         else if (m.type === 'afterMerge') { const r = await engine.afterMerge(dir); if (r.marked.length) void vscode.window.showInformationMessage((require('./core/lang.cjs').isFr() ? 'Fusionnée sur la forge, à supprimer localement : ' : 'Merged on the forge, to delete locally: ') + r.marked.join(', ')); }
         else if (m.type === 'review') { const url = await engine.review(dir, await forgeFor(dir), { head: m.head ? String(m.head) : '', base: m.base ? String(m.base) : '' }); if (/^https:\/\//.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url)); }
+        else if (m.type === 'overwriteLocal' || m.type === 'overwriteRemote') forced = await engine[m.type](dir);
         else await engine[m.type](dir);
-        const description = { sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
+        const description = { overwriteLocal: 'Overwrote the local branch with origin', overwriteRemote: 'Overwrote origin with the local branch (force-with-lease)', sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
         await writeActivity(dir, description[m.type]);
         await refresh(view);
         // what changed, said in one line: the user sees the operation landed (and how), not only a quieter screen
@@ -1215,6 +1219,8 @@ function activate(context) {
             afterMerge: (L ? 'Revenu sur ' : 'Back on ') + b,
             deleteMarked: (L ? 'Branche locale supprimée : ' : 'Local branch deleted: ') + String(m.name || ''),
             review: L ? 'Pull request ouverte dans le navigateur' : 'Pull request opened in the browser',
+            overwriteLocal: (L ? 'Local écrasé : ' : 'Local overwritten: ') + b + (L ? ' est maintenant celle d’origin' : ' is now origin’s') + (forced?.stashed ? (L ? ' · modifications dans une remise' : ' · changes in a stash') : '') + (forced?.backup ? (L ? ' · gardé dans ' : ' · kept in ') + forced.backup : ''),
+            overwriteRemote: (L ? 'origin écrasé : ' : 'origin overwritten: ') + 'origin/' + b + (L ? ' a maintenant la branche locale' : ' now holds the local branch') + (forced?.backup ? (L ? ' · ancienne pointe gardée dans ' : ' · old tip kept in ') + forced.backup : ''),
           }[m.type];
           if (done) await send(view, { type: 'toast', tone: 'ok', text: repositories.get(dir).name + ' · ' + done });
           await send(view, { type: 'repo:done', dir, starter: !!repositories.get(dir)?.starter });

@@ -266,6 +266,51 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       if (s.behind) await g(dir, 'merge', '--ff-only', s.upstream);
       return status(dir);
     }),
+    /**
+     * What a forced operation would throw away, after a fetch: the local commits not on origin, the commits of origin
+     * not here, the local changes. Read before asking for the confirmation.
+     */
+    forcePreview: dir => exclusive(dir, async () => {
+      guard(await status(dir));
+      await g(dir, 'fetch', '--prune', 'origin');
+      const s = await status(dir); guard(s);
+      const remote = 'refs/remotes/origin/' + s.branch;
+      const has = await g(dir, 'show-ref', '--verify', '--quiet', remote).then(() => true, () => false);
+      const log = range => g(dir, 'log', '--format=%h %s', '-n', '20', range).then(t => t.split('\n').filter(Boolean), () => []);
+      return { branch: s.branch, published: has, isDefault: s.branch === await defaultBranch(dir).catch(() => 'main'), files: s.files.length,
+        localOnly: has ? await log(remote + '..HEAD') : [], remoteOnly: has ? await log('HEAD..' + remote) : [] };
+    }),
+    /**
+     * The local branch becomes origin's (git reset --hard). Kept first: the current commit in the branch
+     * corral-backup/<branch>, and the local changes, untracked files included, in a stash.
+     */
+    overwriteLocal: dir => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      await g(dir, 'fetch', '--prune', 'origin');
+      const remote = 'refs/remotes/origin/' + s.branch;
+      if (!await g(dir, 'show-ref', '--verify', '--quiet', remote).then(() => true, () => false)) throw new Error(s.branch + ' is not on origin: nothing to take from it.');
+      const backup = 'corral-backup/' + s.branch;
+      await g(dir, 'branch', '-f', backup, 'HEAD');
+      let stashed = false;
+      if (s.files.length) { await g(dir, 'stash', 'push', '--include-untracked', '-m', 'corral: before taking origin/' + s.branch); stashed = true; }
+      await g(dir, 'reset', '--hard', remote);
+      return { ...(await status(dir)), backup, stashed };
+    }),
+    /**
+     * origin's branch becomes the local one (push --force-with-lease against the tip just fetched: refused if someone
+     * pushed meanwhile). Never on the default branch. The tip replaced is kept locally in corral-backup/origin-<branch>.
+     */
+    overwriteRemote: dir => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      if (['main', 'master'].includes(s.branch) || s.branch === await defaultBranch(dir).catch(() => 'main')) throw new Error('Never forced on the default branch: its history is shared. Work on a branch, then a pull request.');
+      await g(dir, 'fetch', '--prune', 'origin');
+      const remote = 'refs/remotes/origin/' + s.branch;
+      const tip = await g(dir, 'rev-parse', '--verify', '--quiet', remote).catch(() => '');
+      let backup = '';
+      if (tip) { backup = 'corral-backup/origin-' + s.branch; await g(dir, 'branch', '-f', backup, tip); }
+      await g(dir, 'push', '--force-with-lease=refs/heads/' + s.branch + ':' + (tip || ''), '--set-upstream', 'origin', 'HEAD:refs/heads/' + s.branch);
+      return { ...(await status(dir)), backup, replaced: tip.slice(0, 7) };
+    }),
     start: (dir, name) => exclusive(dir, async () => {
       guard(await status(dir));
       if (!/^(feat|fix|docs|chore|refactor|test)\/[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(name)) throw new Error('Use a work branch such as feat/my-feature.');

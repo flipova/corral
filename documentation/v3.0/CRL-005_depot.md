@@ -18,6 +18,17 @@ En haut, avant la liste des fichiers, la boîte **Sauvegarder et commiter** :
 - sur la branche par défaut, la **branche de travail à créer** (proposée depuis le message : `feat/filtres`) : les commits ne vont jamais sur main.
 
 **Pull request** demande la branche source et la branche de destination. Quand la branche publiée a été supprimée sur la forge après une fusion, Corral propose de **revenir sur la branche par défaut** (avance rapide) et marque la branche locale « à supprimer » ; elle est supprimée quand vous le décidez.
+
+### Opérations forcées
+
+Le menu ⋯ de l'en-tête de Modifications (et celui du bandeau **Départ** de l'écran Dépôts) propose, après un fetch :
+
+| Opération | Effet | Ce qui est gardé |
+|---|---|---|
+| **Écraser le local par origin** | la branche locale devient exactement celle d'origin (`git reset --hard origin/<branche>`) | le commit actuel dans la branche `corral-backup/<branche>`, les modifications en cours (fichiers non suivis compris) dans une remise : `git stash pop` les rend |
+| **Écraser origin par le local** | origin reçoit la branche locale (`git push --force-with-lease`), refusé si quelqu'un a poussé entre-temps ; jamais sur la branche par défaut | la pointe remplacée d'origin dans `corral-backup/origin-<branche>` |
+
+Avant d'agir, Corral montre ce qui part : les commits locaux absents d'origin, ou ceux d'origin qui seront remplacés, et les fichiers modifiés. Pour écraser origin, il faut en plus retaper le nom de la branche.
 <!-- corral:section:end id="s02" -->
 
 <!-- corral:section:start id="s03" type="section" title="Branches" order="3" after="s02" -->

@@ -170,6 +170,13 @@ window.corralRepo = kit => {
         action(T('Publish', 'Publier'), 'publish', {}, { icon: 'upload' }),
         btn(T('Pull request', 'Pull request'), openReview, { icon: 'pr' }),
         btn(T('Branches', 'Branches'), () => kit.go('branches'), { icon: 'branch', kind: 'quiet' }),
+        // forced, both ways: each asks first, with what goes away (and the branch typed again for origin)
+        menuBtn([
+          [T('Fetch', 'Fetch'), 'download', () => hostReq('branch:fetch')],
+          'sep',
+          [T('Overwrite the local with origin', 'Écraser le local par origin'), 'download', () => request('overwriteLocal'), 'danger', !s.upstream, '', T('The local branch becomes origin’s; local commits and changes kept aside first', 'La branche locale devient celle d’origin ; commits et modifications locaux mis de côté d’abord')],
+          [T('Overwrite origin with the local', 'Écraser origin par le local'), 'upload', () => request('overwriteRemote'), 'danger', s.branch === def, '', s.branch === def ? T('Never on the default branch', 'Jamais sur la branche par défaut') : T('origin gets the local branch (force-with-lease); its replaced tip kept locally', 'origin reçoit la branche locale (force-with-lease) ; sa pointe remplacée gardée localement')],
+        ], { title: T('More: fetch, forced operations', 'Plus : fetch, opérations forcées') }),
         s.conflict ? action(T('Resolve in Source Control', 'Résoudre dans le contrôle de code source'), 'openScm', {}, { icon: 'warn', kind: 'primary' }) : null),
       // the published branch is gone: merged on the forge most of the time
       me?.gone ? h('div', { class: 'panel-f' }, note(T('The published branch was deleted on the forge (merged?). Go back to ', 'La branche publiée a été supprimée sur la forge (fusionnée ?). Revenir sur ') + def + T(' and mark this branch to delete.', ' et marquer cette branche à supprimer.'), 'warn', btn(T('Back to ', 'Revenir sur ') + def, () => request('afterMerge'), { small: true, kind: 'primary', icon: 'branch' }))) : null);

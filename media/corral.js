@@ -95,8 +95,8 @@
     const list = items.filter(Boolean).filter((it, i, all) => it !== 'sep' || (i > 0 && all[i - 1] !== 'sep' && i < all.length - 1));
     for (const it of list) {
       if (it === 'sep') { el.append(h('hr')); continue; }
-      const [label, icon, fn, kind, disabled, badge] = it;
-      el.append(h('button', { role: 'menuitem', class: kind || '', disabled, onclick: e => { e.stopPropagation(); closeFloating(); fn(); } }, ic(icon || 'dot'), h('span', null, label), badge ? pluginBadge(badge) : null));
+      const [label, icon, fn, kind, disabled, badge, hint] = it;
+      el.append(h('button', { role: 'menuitem', class: kind || '', disabled, title: hint || undefined, onclick: e => { e.stopPropagation(); closeFloating(); fn(); } }, ic(icon || 'dot'), h('span', null, label), badge ? pluginBadge(badge) : null));
     }
     place(el, anchor);
     floating = { el, anchor };
@@ -440,6 +440,10 @@
       btn(T('Synchronize', 'Synchroniser'), () => run('sync'), { icon: 'sync', small: true, title: T('Pull the branch from origin (rebase), local changes kept', 'Récupère la branche depuis origin (rebase), modifications locales gardées') }),
       btn(T('Publish', 'Publier'), () => run('publish'), { icon: 'upload', small: true, disabled: !g || !g.ahead }),
       btn(T('Changes', 'Modifications'), () => { if (entry) { repo.select(entry.id); go('source'); } }, { icon: 'source', small: true, disabled: !entry, title: T('Commit the starter files in the Changes screen', 'Commiter les fichiers du départ dans l’écran Modifications') }),
+      menuBtn([
+        [T('Overwrite the local with origin', 'Écraser le local par origin'), 'download', () => run('overwriteLocal'), 'danger', !g || !!g.error, '', T('The local branch of the starter becomes origin’s; local commits and changes kept aside first', 'La branche locale du départ devient celle d’origin ; commits et modifications locaux mis de côté d’abord')],
+        [T('Overwrite origin with the local', 'Écraser origin par le local'), 'upload', () => run('overwriteRemote'), 'danger', !g || !!g.error, '', T('Never on the default branch; force-with-lease', 'Jamais sur la branche par défaut ; force-with-lease')],
+      ], { title: T('Forced operations', 'Opérations forcées') }),
       btn('', () => run('status'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Refresh', 'Actualiser') })));
   }
   function fleetScreen() {

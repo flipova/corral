@@ -1,7 +1,7 @@
 {
   "about": "Files written by Corral (public export). Others belong to this repository.",
   "version": "3.0.0",
-  "commit": "a35809b",
+  "commit": "d057b17",
   "files": [
     ".vscodeignore",
     "LICENSE",
@@ -398,6 +398,7 @@
     "test/flows.test.cjs",
     "test/forge.test.cjs",
     "test/git-flow.test.cjs",
+    "test/git-force.test.cjs",
     "test/git.test.cjs",
     "test/github-cli.test.cjs",
     "test/github-forge.test.cjs",
