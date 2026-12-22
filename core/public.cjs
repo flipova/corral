@@ -13,7 +13,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const SOURCE_FILES = new Set([
-  '.vscodeignore', 'LICENSE', 'README.md', 'package.json', 'package.nls.json', 'package.nls.fr.json', 'extension.cjs', 'host.cjs', 'sidebar.cjs', 'scripts/export-public.mjs', 'scripts/icon-font.cjs', 'scripts/json-schemas.cjs',
+  '.vscodeignore', 'LICENSE', 'README.md', 'package.json', 'package.nls.json', 'package.nls.fr.json', 'extension.cjs', 'host.cjs', 'sidebar.cjs', 'scripts/export-public.mjs', 'scripts/icon-font.cjs', 'scripts/json-schemas.cjs', 'scripts/build-site.cjs',
 ]);
 const SOURCE_TREE = /^(ci|core|data|docs|documentation|media|plugins|services|test)\/(?:[\w.-]+\/)*[\w.-]+\.(?:cjs|mjs|js|json|ya?ml|css|svg|md|png|woff|xml|xsd)$/;
 // the public repository has one workflow, release.yml, generated from its ci/ci.yml: no workflow of the starter goes there

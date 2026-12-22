@@ -109,7 +109,7 @@ Un contrat en version 1 ou 2 n'est plus lu : le graphe propose **Passer en versi
 
 ## Plugin intégré : forge GitHub
 
-`github-forge` (permissions `process`, `vault`) publie le coffre sur GitHub par la CLI GitHub, chaque entrée à son niveau : dépôt, environnement, organisation (là où GitHub le permet) et Dependabot (voir [Coffre](coffre.md)). Activé, il prend le bouton **Publier** de l'écran Coffre pour GitHub ; ses boutons **Sur GitHub…** et **Ranger GitHub** listent les variables et secrets distants comparés au coffre et suppriment ceux qui ne servent plus. Les commandes `set` et `delete` modifient ou suppriment une entrée ; un secret passe à `gh` par l'entrée standard, jamais en argument. Pour un plugin, `corral.vault.plan(repo, env)` donne les entrées avec leur niveau, `corral.vault.keys(repo)` les noms du coffre sans valeurs, et `corral.exec(program, args, { input })` passe une valeur sur l'entrée standard.
+`github-forge` (permissions `process`, `vault`) publie le coffre sur GitHub par la CLI GitHub, chaque entrée à son niveau : dépôt, environnement, organisation (là où GitHub le permet) et Dependabot (voir la page Coffre). Activé, il prend le bouton **Publier** de l'écran Coffre pour GitHub ; ses boutons **Sur GitHub…** et **Ranger GitHub** listent les variables et secrets distants comparés au coffre et suppriment ceux qui ne servent plus. Les commandes `set` et `delete` modifient ou suppriment une entrée ; un secret passe à `gh` par l'entrée standard, jamais en argument. Pour un plugin, `corral.vault.plan(repo, env)` donne les entrées avec leur niveau, `corral.vault.keys(repo)` les noms du coffre sans valeurs, et `corral.exec(program, args, { input })` passe une valeur sur l'entrée standard.
 
 ## Plugin intégré : graphe des versions
 

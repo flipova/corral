@@ -2,6 +2,8 @@
 
 Corral pilote une **flotte de dépôts** depuis VS Code : la liste des projets (`repos.txt`), leur clonage et leur mise à jour, leur conformité à une base commune, la configuration de l'espace de travail (`corral.env`), les secrets chiffrés de chaque dépôt (`corral.vault`), puis, dépôt par dépôt, le code source, les pull requests, les tickets, les pipelines, les versions et la documentation.
 
+Documentation : **[flipova.github.io/corral](https://flipova.github.io/corral/)**.
+
 L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.
 
 ## En bref

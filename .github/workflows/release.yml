@@ -1,4 +1,4 @@
-# corral-pipeline v4 kind:generic ci:3c119d55efc4d32d sha256:be414779a4641a4d
+# corral-pipeline v4 kind:generic ci:36de517130fb3825 sha256:67ab9fcdd9f606aa
 # Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
 #
 # One pipeline per kind of project (generic here), identical in every repository of that kind, with no logic of its own.
@@ -254,10 +254,44 @@ jobs:
             echo "Attached: $(ls "$a" | tr '\n' ' ')"
           fi
 
+  docs:
+    name: documentation site
+    needs: integrity
+    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: docs
+        uses: ./ci/lib/docs-site
+        with:
+          directory: website
+          install: "npm ci --no-audit --no-fund || npm install --no-audit --no-fund"
+          build: "node ../scripts/build-site.cjs && npm run build"
+          output: build
+          node-version: "22"
+  pages:
+    name: publish the documentation
+    needs: [docs, deliver-marketplace]
+    # every tag publishes the site, prereleases included: the documentation follows the version that was just delivered
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
   summary:
     name: summary
     if: always()
-    needs: [integrity, verify-github, verify-marketplace, security, deliver-github, deliver-marketplace]
+    needs: [integrity, verify-github, verify-marketplace, security, deliver-github, deliver-marketplace, docs, pages]
     runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:

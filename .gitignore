@@ -1,0 +1,4 @@
+node_modules/
+website/build/
+website/.docusaurus/
+*.vsix

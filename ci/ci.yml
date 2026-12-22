@@ -17,6 +17,16 @@ tracks:
         run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out "$RUNNER_TEMP/corral.vsix"
       secrets:
         use: ci/lib/secrets
+      # the documentation site, https://flipova.github.io/corral/: website/ (Docusaurus) written again from
+      # documentation/ (scripts/build-site.cjs), built on every pull request, published to GitHub Pages on a version
+      docs:
+        use: ci/lib/docs-site
+        with:
+          directory: website
+          install: "npm ci --no-audit --no-fund || npm install --no-audit --no-fund"
+          build: "node ../scripts/build-site.cjs && npm run build"
+          output: build
+          node-version: "22"
       deliver:
         use: ci/lib/vscode-marketplace
         with:

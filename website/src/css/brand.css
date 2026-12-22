@@ -1,0 +1,22 @@
+/* Généré par « corral docs docusaurus » : ne pas modifier (la charte vient du pack assets, voir custom.css pour ajouter des styles). */
+:root {
+  --ifm-color-primary: #000091;
+  --ifm-color-primary-dark: color-mix(in srgb, #000091 90%, #000);
+  --ifm-color-primary-darker: color-mix(in srgb, #000091 82%, #000);
+  --ifm-color-primary-darkest: color-mix(in srgb, #000091 68%, #000);
+  --ifm-color-primary-light: color-mix(in srgb, #000091 85%, #fff);
+  --ifm-color-primary-lighter: color-mix(in srgb, #000091 72%, #fff);
+  --ifm-color-primary-lightest: color-mix(in srgb, #000091 55%, #fff);
+  --ifm-font-family-base: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  --ifm-heading-font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  --ifm-font-family-monospace: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme='dark'] {
+  --ifm-color-primary: color-mix(in srgb, #000091 62%, #fff);
+  --ifm-color-primary-dark: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 90%, #000);
+  --ifm-color-primary-darker: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 82%, #000);
+  --ifm-color-primary-darkest: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 68%, #000);
+  --ifm-color-primary-light: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 85%, #fff);
+  --ifm-color-primary-lighter: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 72%, #fff);
+  --ifm-color-primary-lightest: color-mix(in srgb, color-mix(in srgb, #000091 62%, #fff) 55%, #fff);
+}
