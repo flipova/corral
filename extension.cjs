@@ -265,7 +265,7 @@ function activate(context) {
     });
     const messages = view.onDidReceiveMessage(async m => {
       if (!m || typeof m.type !== 'string') return;
-      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public):/.test(m.type)) {
+      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public|lang|mode|bots):/.test(m.type)) {
         if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
         if (m.type === 'fleet:refresh' && pendingScreen && view === panel?.webview) { const screen = pendingScreen; pendingScreen = undefined; await send(view, { type: 'navigate', screen }); }
         try { await host.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); }

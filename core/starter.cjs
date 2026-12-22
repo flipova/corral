@@ -231,7 +231,9 @@ function mergeWorkspace(where, currentText, fleet, added = [], keep = []) {
     if (!f || typeof f.path !== 'string') { if (f && typeof f.uri === 'string') folders.push(f); continue; }
     const k = key(abs(f.path));
     if (k === key(where.starter)) { if (f.name) folders[0] = { ...f, path: rel(where.starter) }; continue; }
-    if (fleetDirs.has(k) && !wanted.has(k)) continue; // left the fleet, disabled or not cloned
+    if (fleetDirs.has(k) && !wanted.has(k)) continue; // disabled or not cloned
+    // a direct child of the workspace folder that repos.txt no longer lists (removed): it leaves the workspace too
+    if (!fleetDirs.has(k) && !wanted.has(k) && path.dirname(k) === key(where.workspace) && k !== key(where.starter)) continue;
     push(f);
   }
   for (const k of wanted) if (!seen.has(k)) push({ path: rel(fleetDirs.get(k) ? path.join(where.workspace, fleetDirs.get(k).name) : keep.find(d => key(d) === k) || k) });

@@ -582,7 +582,7 @@
 
   async function addVaultKey() {
     const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: t('vault.allEnvs') }, 'dev', 'staging', 'prod'] }] });
-    if (r) post('vault:set', { scope: S.vaultScope, key: r.key, env: r.env });
+    if (r) post('vault:set', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope, key: r.key, env: r.env });
   }
 
   function vaultScreen() {
@@ -593,29 +593,40 @@
     if (!v.unlocked) return panel({}, empty('lock', t('vault.locked'), t('vault.lockedText'), btn(t('vault.unlock'), () => post('vault:unlock'), { icon: 'unlock', kind: 'primary' })));
     const inv = v.inventory || [];
     const scopes = ['shared', ...new Set([...inv.map(x => x.scope).filter(x => x !== 'shared'), ...s.repos.map(r => r.name)])];
-    const entries = inv.find(x => x.scope === S.vaultScope)?.keys || [];
-    const keys = entries.length ? rows(...entries.map(k => h('div', { class: 'kvrow' },
-      h('div', { class: 'k' }, h('code', null, k.key), h('button', { class: 'tag action', style: 'align-self:flex-start', onclick: () => post('vault:secret', { scope: S.vaultScope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
-      h('div', { class: 'envs' }, ...['dev', 'staging', 'prod'].map(e => {
-        const has = k.envs.includes(e);
-        const id = S.vaultScope + '|' + k.key + '|' + e;
-        const shown = S.revealed[id];
-        return h('div', { class: 'env ' + (has ? '' : 'none') }, h('small', null, e), has ? h('span', { class: 'mono' }, shown !== undefined ? shown : '••••••') : h('span', null, '·'),
-          has ? btn('', () => (shown !== undefined ? (delete S.revealed[id], render()) : post('vault:reveal', { scope: S.vaultScope, key: k.key, env: e })), { icon: shown !== undefined ? 'eyeOff' : 'eye', kind: 'quiet', small: true, title: shown !== undefined ? t('vault.hide') : t('vault.reveal') }) : null,
-          has ? btn('', () => post('vault:copy', { scope: S.vaultScope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }) : null);
-      })),
-      h('div', { class: 'r-act' }, btn('', () => post('vault:set', { scope: S.vaultScope, key: k.key, env: 'all', plain: !k.secret }), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: S.vaultScope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
+    // one big table: a row per key, a column per environment; "all" lists every scope with a column for it
+    const all = S.vaultScope === '*';
+    const entries = all ? inv.flatMap(x => x.keys.map(k => ({ ...k, scope: x.scope }))) : (inv.find(x => x.scope === S.vaultScope)?.keys || []).map(k => ({ ...k, scope: S.vaultScope }));
+    const scopeName = sc => (sc === 'shared' ? t('vault.shared') : sc);
+    const cell = (k, e) => {
+      const has = k.envs.includes(e);
+      const id = k.scope + '|' + k.key + '|' + e;
+      const shown = S.revealed[id];
+      if (!has) return h('td', { class: 'v-env none', 'data-label': e }, h('span', { class: 'faint' }, '·'));
+      return h('td', { class: 'v-env', 'data-label': e },
+        h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, shown !== undefined ? shown : '••••••'),
+          h('span', { class: 'v-tools' },
+            btn('', () => (shown !== undefined ? (delete S.revealed[id], render()) : post('vault:reveal', { scope: k.scope, key: k.key, env: e })), { icon: shown !== undefined ? 'eyeOff' : 'eye', kind: 'quiet', small: true, title: shown !== undefined ? t('vault.hide') : t('vault.reveal') }),
+            btn('', () => post('vault:copy', { scope: k.scope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }))));
+    };
+    const keys = entries.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' },
+      h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), all ? h('th', null, T('Scope', 'Portée')) : null, h('th', null, T('Kind', 'Nature')), ...['dev', 'staging', 'prod'].map(e => h('th', null, e)), h('th', { class: 'v-act' }, ''))),
+      h('tbody', null, ...entries.map(k => h('tr', null,
+        h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, k.key)),
+        all ? h('td', { 'data-label': T('Scope', 'Portée') }, h('button', { class: 'tag action', onclick: () => { S.vaultScope = k.scope; S.resolved = null; render(); } }, scopeName(k.scope))) : null,
+        h('td', { 'data-label': T('Kind', 'Nature') }, h('button', { class: 'tag action', onclick: () => post('vault:secret', { scope: k.scope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
+        ...['dev', 'staging', 'prod'].map(e => cell(k, e)),
+        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => post('vault:set', { scope: k.scope, key: k.key, env: 'all', plain: !k.secret }), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))))))
+      : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
     const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
     return h('div', { class: 'stack' },
       h('div', { class: 'toolbar' }, state(t('vault.unlocked') + (v.source ? ' · ' + v.source : ''), 'ok'), h('span', { class: 'grow' }),
-        btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
+        btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
         menuBtn([[t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
-      h('div', { class: 'split' },
-        h('div', { class: 'side-list' }, ...scopes.map(sc => { const n = inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: S.vaultScope === sc ? 'active' : '', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === 'shared' ? t('vault.shared') : sc), n ? h('span', { class: 'count' }, n) : null); })),
-        h('div', { class: 'stack' },
-          panel({ title: S.vaultScope === 'shared' ? t('vault.shared') : S.vaultScope, sub: entries.length + ' ' + t(entries.length === 1 ? 'vault.key' : 'vault.keys') }, keys),
-          S.vaultScope !== 'shared' ? panel({ title: t('vault.resolve'), actions: [segmented(['dev', 'staging', 'prod'].map(e => ({ id: e, label: e })), S.vaultEnv, e => { S.vaultEnv = e; S.resolved = null; render(); post('vault:resolve', { repo: S.vaultScope, env: e }); }), btn(t('vault.run'), () => post('vault:run', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'play', small: true }), btn(t('vault.publish'), () => post('vault:publish', { repo: S.vaultScope, env: S.vaultEnv }), { icon: forgeIcon(S.fleet?.forge), small: true }), ...slotButtons('vault.publish', { repo: S.vaultScope, env: S.vaultEnv }), menuBtn([[t('vault.doc'), 'docs', () => post('vault:doc', { repo: S.vaultScope })], [t('vault.export'), 'copy', () => post('vault:export', { repo: S.vaultScope, env: S.vaultEnv })]])] },
-            res ? (res.length ? rows(...res.map(r => row({ title: r.key, mono: true, sub: [h('span', { class: 'mono' }, r.shown), tag(r.origin === 'repo' ? S.vaultScope : t('vault.shared'))] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'))) : h('div', { class: 'panel-b' }, btn(t('vault.resolve'), () => post('vault:resolve', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'eye' }))) : null)));
+      h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...scopes].map(sc => { const n = sc === '*' ? inv.reduce((a, x) => a + x.keys.length, 0) : inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: 'v-scope' + (S.vaultScope === sc ? ' active' : ''), role: 'tab', 'aria-selected': S.vaultScope === sc ? 'true' : 'false', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === '*' ? 'grid' : sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === '*' ? T('All', 'Tout') : scopeName(sc)), n ? h('span', { class: 'count' }, n) : null); })),
+      h('div', null,
+          panel({ title: all ? T('Every key', 'Toutes les clés') : scopeName(S.vaultScope), sub: entries.length + ' ' + t(entries.length === 1 ? 'vault.key' : 'vault.keys') }, keys),
+          S.vaultScope !== 'shared' && !all ? panel({ title: t('vault.resolve'), actions: [segmented(['dev', 'staging', 'prod'].map(e => ({ id: e, label: e })), S.vaultEnv, e => { S.vaultEnv = e; S.resolved = null; render(); post('vault:resolve', { repo: S.vaultScope, env: e }); }), btn(t('vault.run'), () => post('vault:run', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'play', small: true }), btn(t('vault.publish'), () => post('vault:publish', { repo: S.vaultScope, env: S.vaultEnv }), { icon: forgeIcon(S.fleet?.forge), small: true }), ...slotButtons('vault.publish', { repo: S.vaultScope, env: S.vaultEnv }), menuBtn([[t('vault.doc'), 'docs', () => post('vault:doc', { repo: S.vaultScope })], [t('vault.export'), 'copy', () => post('vault:export', { repo: S.vaultScope, env: S.vaultEnv })]])] },
+            res ? (res.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' }, h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), h('th', null, T('Value', 'Valeur')), h('th', null, T('From', 'Origine')))), h('tbody', null, ...res.map(r => h('tr', null, h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, r.key)), h('td', { 'data-label': T('Value', 'Valeur') }, h('span', { class: 'mono v-text' }, r.shown)), h('td', { 'data-label': T('From', 'Origine') }, tag(r.origin === 'repo' ? S.vaultScope : t('vault.shared')))))))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'))) : h('div', { class: 'panel-b' }, btn(t('vault.resolve'), () => post('vault:resolve', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'eye' }))) : null));
   }
 
   // ---- terminal (one instance: the Terminal screen or the dock) ------------------------------------------------------------

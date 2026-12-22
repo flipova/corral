@@ -195,5 +195,9 @@ test('the workspace file follows the fleet and keeps what belongs to the person'
   assert.deepEqual(data.folders, [{ path: 'flipova', name: 'Départ' }, { path: '../notes' }, { path: 'api', name: 'API' }, { path: 'app' }, { path: 'extra' }]);
   assert.deepEqual(data.settings, { 'editor.tabSize': 2 });
   assert.equal(starter.mergeWorkspace(where, '{ not json', fleet), null);
-  assert.equal(starter.mergeWorkspace(where, r.text, fleet).text, r.text);
+  // the folder added by hand joined repos.txt (adoptFolders): with it in the fleet, the file stays as it is
+  const withExtra = [...fleet, { name: 'extra', enabled: true, cloned: true }];
+  assert.equal(starter.mergeWorkspace(where, r.text, withExtra).text, r.text);
+  // removed from repos.txt, a repository of the workspace folder leaves the workspace; ../notes (elsewhere) stays
+  assert.deepEqual(JSON.parse(starter.mergeWorkspace(where, r.text, fleet).text).folders, [{ path: 'flipova', name: 'Départ' }, { path: '../notes' }, { path: 'api', name: 'API' }, { path: 'app' }]);
 });

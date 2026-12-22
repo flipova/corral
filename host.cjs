@@ -152,6 +152,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (!found) { where = null; envText = ''; return null; }
     envText = (await starter.readText(path.join(found, starter.FILES.env))) || '';
     where = starter.layout(found, envfile.parse(envText));
+    // a starter folder found while no mode was ever chosen: that is the full mode, kept so the choice is not asked again
+    if (!mode()) await cfg().update('mode', 'full', vscode.ConfigurationTarget.Global).then(undefined, () => undefined);
     return where;
   }
 
@@ -312,18 +314,20 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     lastWanted = wantedKeys;
     const open = vscode.workspace.workspaceFile;
     if (open?.scheme === 'file' && keyOf(open.fsPath) === keyOf(where.workspaceFile)) {
+      // The open workspace follows repos.txt and the disk, every time (not only what changed since the last look):
+      // - every enabled repository whose folder is there is open (cloned outside VS Code, added by hand to repos.txt...)
+      // - a repository of the workspace folder that is disabled, removed from repos.txt or deleted is closed
+      // - folders elsewhere (outside the workspace folder) and the starter are the user's: never touched
       const folders = vscode.workspace.workspaceFolders || [];
-      if (!previous) {
-        // first look at the open workspace: only the assets pack, if it is missing
-        if (packDir && !folders.some(f => keyOf(f.uri.fsPath) === keyOf(packDir))) { await updateFolders('end', 0, { uri: vscode.Uri.file(packDir) }); return 'live'; }
-        return 'same';
-      }
-      const removeAt = folders.map((f, i) => ({ k: keyOf(f.uri.fsPath), i })).filter(x => previous.has(x.k) && !wantedKeys.has(x.k)).map(x => x.i).sort((a, b) => b - a);
+      const root = keyOf(where.workspace);
+      const managed = k => k !== keyOf(where.starter) && path.dirname(k) === root;
+      const removeAt = folders.map((f, i) => ({ k: keyOf(f.uri.fsPath), i })).filter(x => managed(x.k) && !wantedKeys.has(x.k) && x.i > 0).map(x => x.i).sort((a, b) => b - a);
       const openKeys = new Set(folders.map(f => keyOf(f.uri.fsPath)));
-      const add = wanted.filter(d => (!previous.has(keyOf(d)) || (packDir && keyOf(d) === keyOf(packDir))) && !openKeys.has(keyOf(d)));
+      const add = wanted.filter(d => !openKeys.has(keyOf(d)));
+      void previous;
       if (!removeAt.length && !add.length) return 'same';
       // removals from the last index, one at a time; the first folder is never removed (VS Code would restart the extensions)
-      for (const i of removeAt) if (i > 0) await updateFolders(i, 1);
+      for (const i of removeAt) await updateFolders(i, 1);
       if (add.length) await updateFolders('end', 0, ...add.map(d => ({ uri: vscode.Uri.file(d) })));
       return 'live';
     }
@@ -334,6 +338,27 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (merged.text === current) return 'same';
     await withFileLock(where.workspaceFile, () => starter.writeAtomic(where.workspaceFile, merged.text));
     return 'written';
+  }
+  /**
+   * A git repository of the workspace folder added to VS Code by hand joins repos.txt: the list and the workspace stay one
+   * and the same (removed from repos.txt, it leaves the workspace; added to the workspace, it joins the list).
+   */
+  async function adoptFolders(dirs) {
+    if (!where || where.simple) return;
+    const text = (await starter.readText(where.repos)) || '';
+    const known = new Set(starter.repos(text).map(r => r.name.toLowerCase()));
+    const names = [];
+    for (const d of dirs) {
+      const k = keyOf(d);
+      if (path.dirname(k) !== keyOf(where.workspace) || k === keyOf(where.starter)) continue;
+      if (!await starter.exists(path.join(d, '.git'))) continue;
+      const name = path.basename(d);
+      if (!known.has(name.toLowerCase()) && /^[A-Za-z0-9._-]+$/.test(name)) names.push(name);
+    }
+    if (!names.length) return;
+    await withFileLock(where.repos, async () => starter.writeAtomic(where.repos, (((await starter.readText(where.repos)) || '').replace(/\n?$/, '\n')) + names.join('\n') + '\n'));
+    await scanFleet();
+    post({ type: 'toast', tone: 'info', text: t('Added to repos.txt: ', 'Ajouté à repos.txt : ') + names.join(', ') });
   }
   let syncTimer;
   const syncLater = (options) => { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncWorkspace(options).catch(() => undefined), 500); };
@@ -481,6 +506,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   function pluginHost(plugin, out) {
     const name = plugin.manifest.name;
     const SAFE = /^[\w@%+=:,./\\-]*$/;
+    /** The program to run: gh and git as configured, otherwise looked up in the PATH (with PATHEXT on Windows). */
+    const resolveProgram = program => {
+      if (path.isAbsolute(program)) return program;
+      if (program === 'gh') { const g = ghPath(); if (g && g !== 'gh') return g; }
+      if (program === 'git') { const g = gitPath(); if (g && g !== 'git') return g; }
+      if (process.platform !== 'win32') return program;
+      const exts = (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean);
+      for (const d of (process.env.PATH || process.env.Path || '').split(';').filter(Boolean))
+        for (const e of ['.EXE', ...exts]) { const f = path.join(d, program + e); if (require('node:fs').existsSync(f)) return f; }
+      return program;
+    };
     return {
       out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
       fleet: async () => { await scanFleet(); return fleet.map(r => ({ name: r.name, dir: r.dir, cloned: r.cloned, enabled: r.enabled })); },
@@ -491,9 +527,12 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       exec: ({ program, args = [], cwd, timeout = 60000, input }) => new Promise(resolve => {
         if (!/^[\w.+-]+$/.test(String(program)) && !path.isAbsolute(String(program))) throw Error('exec: a program name, without shell syntax');
         const list = [].concat(args).map(String);
-        const shell = process.platform === 'win32' && !path.isAbsolute(program); // .cmd and .bat programs on Windows
-        if (shell && !list.every(a => SAFE.test(a))) throw Error('exec: an argument holds shell characters');
-        const child = execFile(String(program), list, { cwd: cwd ? inWorkspace(cwd) : (where?.workspace || os.homedir()), timeout: Math.min(+timeout || 60000, 10 * 60000), maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || '').slice(0, 200000), stderr: String(stderr || '').slice(0, 200000) }));
+        // gh and git are the ones VS Code and Corral already found (settings, usual install folders), not only the PATH
+        const bin = resolveProgram(String(program));
+        // only a .cmd or .bat needs the shell of Windows; an .exe (git, gh, node...) takes its arguments as they are
+        const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
+        if (shell && !list.every(a => SAFE.test(a))) throw Error('exec: an argument holds shell characters (' + path.basename(bin) + ' is a Windows script)');
+        const child = execFile(bin, list, { cwd: cwd ? inWorkspace(cwd) : (where?.workspace || os.homedir()), timeout: Math.min(+timeout || 60000, 10 * 60000), maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || '').slice(0, 200000), stderr: String(stderr || '').slice(0, 200000) }));
         // a value given on the standard input (a secret for gh secret set) never shows in the list of processes
         if (input !== undefined) child.stdin?.end(String(input)); else child.stdin?.end();
       }),
@@ -2014,7 +2053,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   /** Handles a message of the new screens. Returns true when it was one of them. */
   async function handle(webview, m) {
-    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public):/.test(m.type)) return false;
+    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public|lang|mode|bots):/.test(m.type)) return false;
     if (webview) views.add(webview);
     const say = (text, tone) => post({ type: 'term:out', text, tone });
     const act = (fn, args = { _: [], flags: {}, rest: [] }) => {
@@ -2710,7 +2749,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     later();
     // Folders opened in another window go into the workspace file too (the open Corral workspace is written by VS Code).
     const added = (e.added || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
-    if (added.length) setTimeout(() => syncWorkspace({ added }).catch(() => undefined), 600);
+    if (added.length) setTimeout(() => adoptFolders(added).then(() => syncWorkspace({ added })).catch(() => undefined), 600);
   });
   const starterWatch = vscode.workspace.createFileSystemWatcher('**/{corral.*.json,product.organization.json,profile.json}');
   let starterTimer;

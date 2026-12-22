@@ -107,7 +107,7 @@ code, .mono { font-family: var(--mono); font-size: .92em; }
 .bar { display: flex; align-items: center; gap: 16px; padding: 10px 28px; border-bottom: 1px solid var(--line); min-height: 56px; }
 .title { flex: 1; min-width: 0; }
 .title h1 { margin: 0; font-size: 15px; font-weight: 600; }
-.title p { margin: 1px 0 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title p { margin: 1px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .bar-actions { display: flex; align-items: center; gap: 2px; }
 .repo-field { display: flex; align-items: center; gap: 6px; padding: 0 2px 0 8px; height: 28px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--vscode-input-background, var(--bg)); margin-right: 6px; color: var(--muted); }
 .repo-pick { border: 0; background: transparent; padding: 3px 4px; max-width: 220px; outline: none; color: var(--fg); }
@@ -535,3 +535,38 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 @media (prefers-reduced-motion: reduce) { .tour-glow { animation: none; } }
 .plugin-card .panel-h.click { cursor: pointer; }
 .plugin-card:not(.open) .panel-h { border-bottom: 0; }
+
+/* Vault: the scopes as chips that wrap, then one table at full width. Nothing is cut: long keys and values wrap. */
+.v-scopes { display: flex; flex-wrap: wrap; gap: 6px; }
+.v-scope { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg); cursor: pointer; max-width: 100%; }
+.v-scope span { overflow-wrap: anywhere; text-align: left; }
+.v-scope svg.ic { color: var(--muted); flex: none; }
+.v-scope:hover { background: var(--hover); }
+.v-scope.active { background: var(--sunken); border-color: var(--line-strong); font-weight: 600; }
+.v-scope.active svg.ic { color: var(--accent); }
+.v-wrap { width: 100%; overflow-x: auto; }
+.v-table { width: 100%; border-collapse: collapse; table-layout: auto; }
+.v-table th { text-align: left; font-weight: 600; font-size: 11.5px; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+.v-table td { padding: 8px 12px; border-top: 1px solid var(--line); vertical-align: top; min-width: 0; }
+.v-table tbody tr:first-child td { border-top: 0; }
+.v-table tbody tr:hover td { background: var(--hover); }
+.v-key code { overflow-wrap: anywhere; word-break: break-word; white-space: normal; }
+.v-val { display: flex; align-items: flex-start; gap: 4px; }
+.v-text { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; min-width: 6ch; flex: 1 1 auto; padding-top: 3px; }
+.v-tools { display: inline-flex; gap: 2px; flex: none; }
+.v-env.none { color: var(--faint); }
+.v-act { width: 1%; white-space: nowrap; text-align: right; }
+.v-table .tag { white-space: nowrap; }
+.v-env { min-width: 128px; }
+.v-table td.v-key { min-width: 14ch; max-width: 46ch; }
+/* narrow: each key becomes a card, each cell a line with its label */
+@media (max-width: 640px) {
+  .v-table thead { display: none; }
+  .v-table, .v-table tbody, .v-table tr, .v-table td { display: block; width: 100%; }
+  .v-table tr { padding: 8px 0; border-top: 1px solid var(--line); }
+  .v-table tbody tr:first-child { border-top: 0; }
+  .v-table td { border: 0; padding: 3px 12px; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; align-items: start; }
+  .v-table td::before { content: attr(data-label); font-size: 11.5px; color: var(--muted); padding-top: 2px; }
+  .v-table td.v-act { display: flex; justify-content: flex-end; width: 100%; }
+  .v-table td.v-act::before { content: none; }
+}

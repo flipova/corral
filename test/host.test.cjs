@@ -90,3 +90,14 @@ test('the git operations of the starter band go through the engine of the host (
   assert.ok(msgs.some(m => m.type === 'toast' && /2 commit/.test(m.text)));
   void host;
 });
+
+test('every prefix the webview sends is routed to the host, not to the repository handler', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'media', 'corral.js'), 'utf8');
+  const sent = new Set([...page.matchAll(/post\('([a-z]+):/g)].map(m => m[1]));
+  for (const file of ['host.cjs', 'extension.cjs']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    const list = /\/\^\((fleet\|[a-z|]+)\):\//.exec(src)[1].split('|');
+    for (const p of sent) assert.ok(list.includes(p), `${file} does not route ${p}: (lang:set, mode:set answered "Choose a repository first")`);
+  }
+});
