@@ -1,8 +1,9 @@
 {
   "about": "Files written by Corral (public export). Others belong to this repository.",
   "version": "3.0.0",
-  "commit": "6fd97c0+working",
+  "commit": "bc2fa2d",
   "files": [
+    ".github/workflows/corral-release.yml",
     ".vscodeignore",
     "LICENSE",
     "README.md",
