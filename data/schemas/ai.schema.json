@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.ai.json",
+  "description": "Models of the assistant, per provider, and the one used.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "models": {
+      "description": "Provider → models offered (anthropic, openai, gemini, mistral…).",
+      "default": {
+        "anthropic": [
+          "claude-sonnet-5-5"
+        ]
+      },
+      "type": "object"
+    },
+    "selected": {
+      "description": "Provider → model used, taken from its list.",
+      "default": {
+        "anthropic": "claude-sonnet-5-5"
+      },
+      "type": "object"
+    }
+  }
+}

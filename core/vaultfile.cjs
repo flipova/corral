@@ -1,0 +1,229 @@
+'use strict';
+/**
+ * corral.vault: the encrypted env and secrets of every repository, the very file the `corral` CLI reads and writes.
+ *
+ *   envelope (JSON)  { v: 1, alg: 'aes-256-gcm', kdf: 'scrypt', salt, iv, tag, data }   (base64 fields)
+ *   payload          { v: 2, shared: { KEY: entry }, repos: { <repo>: { KEY: entry } } }
+ *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string, value?: string }
+ *
+ * A repository's own entry always wins over a shared one. `value` (an older form) applies to every environment.
+ * The passphrase comes from CORRAL_VAULT_KEY, then ~/.corral/key, then the caller (a hidden prompt). Values are never
+ * written anywhere else, never logged; saving is atomic and keeps the previous file as a backup.
+ */
+const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const { writeAtomic } = require('./starter.cjs');
+
+const scrypt = promisify(crypto.scrypt);
+const ENVS = ['dev', 'staging', 'prod'];
+const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const BACKUPS = 10;
+
+async function seal(payload, passphrase) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = await scrypt(String(passphrase), salt, 32);
+  try {
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const data = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+    return { v: 1, alg: 'aes-256-gcm', kdf: 'scrypt', salt: salt.toString('base64'), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+  } finally { key.fill(0); }
+}
+
+async function unseal(envelope, passphrase) {
+  if (envelope?.v !== 1 || envelope.alg !== 'aes-256-gcm' || envelope.kdf !== 'scrypt') throw Error('This is not a Corral vault (unknown format).');
+  const b = name => Buffer.from(String(envelope[name] || ''), 'base64');
+  const key = await scrypt(String(passphrase), b('salt'), 32);
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, b('iv'), { authTagLength: 16 });
+    d.setAuthTag(b('tag'));
+    const plain = Buffer.concat([d.update(b('data')), d.final()]);
+    const payload = JSON.parse(plain.toString('utf8'));
+    plain.fill(0);
+    return normalize(payload);
+  } catch {
+    throw Object.assign(Error('Wrong passphrase, or the vault is damaged.'), { code: 'PASSPHRASE' });
+  } finally { key.fill(0); }
+}
+
+function normalize(payload) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  return { v: 2, shared: p.shared && typeof p.shared === 'object' ? p.shared : {}, repos: p.repos && typeof p.repos === 'object' ? p.repos : {} };
+}
+
+const empty = () => ({ v: 2, shared: {}, repos: {} });
+
+// --- passphrase ------------------------------------------------------------------------------------------------------
+
+const keyFile = (home = os.homedir()) => path.join(home, '.corral', 'key');
+
+/** Where a passphrase can be found without asking: { source, passphrase } or null. */
+async function knownPassphrase(env = process.env, home = os.homedir()) {
+  if (env.CORRAL_VAULT_KEY) return { source: 'CORRAL_VAULT_KEY', passphrase: env.CORRAL_VAULT_KEY };
+  try {
+    const text = (await fs.readFile(keyFile(home), 'utf8')).trim();
+    if (text) return { source: '~/.corral/key', passphrase: text };
+  } catch { /* no key file */ }
+  return null;
+}
+
+async function writeKeyFile(passphrase, home = os.homedir()) {
+  const file = keyFile(home);
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeAtomic(file, String(passphrase) + '\n', 0o600);
+  return file;
+}
+
+async function removeKeyFile(home = os.homedir()) { await fs.rm(keyFile(home), { force: true }); }
+
+// --- file --------------------------------------------------------------------------------------------------------------
+
+async function read(file, passphrase) {
+  const text = await fs.readFile(file, 'utf8');
+  let envelope;
+  try { envelope = JSON.parse(text); } catch { throw Error('This is not a Corral vault (unreadable JSON).'); }
+  return unseal(envelope, passphrase);
+}
+
+/** Saves atomically; the previous file goes to `backupDir` first (the last BACKUPS are kept). */
+async function write(file, passphrase, payload, backupDir) {
+  if (backupDir) await backup(file, backupDir).catch(() => undefined);
+  const envelope = await seal(normalize(payload), passphrase);
+  await writeAtomic(file, JSON.stringify(envelope, null, 2) + '\n', 0o600);
+}
+
+async function backup(file, dir) {
+  await fs.access(file);
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, 'corral.vault.' + new Date().toISOString().replace(/[:.]/g, '-') + '.bak');
+  await fs.copyFile(file, target);
+  const all = (await fs.readdir(dir)).filter(n => /^corral\.vault\..*\.bak$/.test(n)).sort();
+  for (const old of all.slice(0, Math.max(0, all.length - BACKUPS))) await fs.rm(path.join(dir, old), { force: true });
+  return target;
+}
+
+// --- payload -----------------------------------------------------------------------------------------------------------
+
+function assertKey(key) { if (!KEY.test(String(key))) throw Error('Invalid key name: letters, digits and underscores.'); }
+function assertEnv(env) { if (!ENVS.includes(env)) throw Error('Unknown environment: dev, staging or prod.'); }
+const bucket = (payload, scope, create) => {
+  if (scope === 'shared') return payload.shared;
+  if (!payload.repos[scope] && create) payload.repos[scope] = {};
+  return payload.repos[scope];
+};
+const valueOf = (entry, env) => (entry ? (typeof entry[env] === 'string' ? entry[env] : typeof entry.value === 'string' ? entry.value : undefined) : undefined);
+
+/** Sets KEY for the environments given (a new entry is secret unless said otherwise). Returns a copy. */
+function setEntry(payload, scope, key, envs, value, secret) {
+  assertKey(key);
+  for (const e of envs) assertEnv(e);
+  if (typeof value !== 'string' || value === '') throw Error('A value is required.');
+  const next = structuredClone(normalize(payload));
+  const b = bucket(next, scope, true);
+  const entry = b[key] || { secret: secret ?? true };
+  if (typeof entry.value === 'string') { for (const e of ENVS) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
+  for (const e of envs) entry[e] = value;
+  if (typeof secret === 'boolean') entry.secret = secret;
+  b[key] = entry;
+  return next;
+}
+
+/** Removes KEY in one environment, or entirely (env null). */
+function unsetEntry(payload, scope, key, env) {
+  const next = structuredClone(normalize(payload));
+  const b = bucket(next, scope, false);
+  if (!b?.[key]) return { payload: next, changed: false };
+  if (env) {
+    assertEnv(env);
+    const entry = b[key];
+    if (typeof entry.value === 'string') { for (const e of ENVS) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
+    delete entry[env];
+    if (!ENVS.some(e => typeof entry[e] === 'string')) delete b[key];
+  } else delete b[key];
+  if (scope !== 'shared' && b && !Object.keys(b).length) delete next.repos[scope];
+  return { payload: next, changed: true };
+}
+
+function setSecret(payload, scope, key, secret) {
+  const next = structuredClone(normalize(payload));
+  const entry = bucket(next, scope, false)?.[key];
+  if (!entry) throw Error(key + ' is not in ' + scope + '.');
+  entry.secret = !!secret;
+  return next;
+}
+
+/** Names only (never values): every scope, its keys, their environments and the secret flag. */
+function inventory(payload) {
+  const p = normalize(payload);
+  const scopes = [['shared', p.shared], ...Object.entries(p.repos).sort(([a], [b]) => a.localeCompare(b))];
+  return scopes.map(([scope, entries]) => ({
+    scope,
+    keys: Object.entries(entries || {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => ({
+      key, secret: entry?.secret !== false,
+      envs: ENVS.filter(e => valueOf(entry, e) !== undefined),
+    })),
+  }));
+}
+
+/** What a repository sees in one environment: shared first, then its own entries (which win). */
+function resolve(payload, repo, env) {
+  assertEnv(env);
+  const p = normalize(payload);
+  const out = new Map();
+  for (const [origin, entries] of [['shared', p.shared], ['repo', p.repos[repo]]])
+    for (const [key, entry] of Object.entries(entries || {})) {
+      const value = valueOf(entry, env);
+      if (KEY.test(key) && value !== undefined) out.set(key, { key, value, secret: entry.secret !== false, origin });
+    }
+  return [...out.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+function get(payload, scope, key, env) {
+  assertEnv(env);
+  return valueOf(bucket(normalize(payload), scope, false)?.[key], env);
+}
+
+const looksSecret = (key, value = '') => /TOKEN|SECRET|PASSWORD|PRIVATE|_KEY$|CREDENTIAL/i.test(key) || /^(sk|pk|rk|ghp|gho|github_pat|xox[abp])[-_]/.test(value) || value.length >= 32 && /^[A-Za-z0-9+/=_-]+$/.test(value);
+
+/** Imports a .env text into one scope and environment (existing keys are replaced). Returns { payload, count }. */
+function importDotenv(payload, scope, env, text, parse) {
+  let next = normalize(payload);
+  let count = 0;
+  for (const [key, value] of Object.entries(parse(text))) {
+    if (!KEY.test(key) || value === '') continue;
+    next = setEntry(next, scope, key, [env], value, bucket(next, scope, false)?.[key]?.secret ?? looksSecret(key, value));
+    count++;
+  }
+  return { payload: next, count };
+}
+
+const shellQuote = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
+const exportLines = rows => rows.map(r => 'export ' + r.key + '=' + shellQuote(r.value)).join('\n');
+const dotenvLines = rows => rows.map(r => r.key + '=' + (/^[A-Za-z0-9_./:@+-]*$/.test(r.value) ? r.value : '"' + r.value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"')).join('\n');
+
+/** The ENVIRONMENT.md the CLI generates: names only, where they live, which are secret. */
+function environmentDoc(payload, repo) {
+  const p = normalize(payload);
+  const rows = new Map();
+  for (const [origin, entries] of [['shared', p.shared], ['this repo', p.repos[repo]]])
+    for (const [key, entry] of Object.entries(entries || {}))
+      rows.set(key, { origin, envs: ENVS.filter(e => valueOf(entry, e) !== undefined), secret: entry.secret !== false });
+  const lines = [
+    '# Environment', '',
+    'The values live in the encrypted Corral vault (`corral.vault`), never in this repository.',
+    'Run with them: `corral vault run --env dev --repo ' + repo + ' -- <command>`.', '',
+    'Environments: ' + ENVS.join(', ') + '. A key scoped to *this repo* wins over a *shared* one of the same name.', '',
+    '| Key | Scope | Environments | Kind |', '|---|---|---|---|',
+    ...[...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, r]) => '| `' + k + '` | ' + r.origin + ' | ' + r.envs.join(', ') + ' | ' + (r.secret ? '**secret**' : 'plain') + ' |'),
+  ];
+  if (!rows.size) lines.push('| none yet | | | |');
+  return lines.join('\n') + '\n';
+}
+
+module.exports = {
+  ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
+  setEntry, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
+};

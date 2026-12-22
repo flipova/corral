@@ -1,0 +1,498 @@
+[
+  {
+    "key": "GITHUB_TOKEN",
+    "default": "",
+    "description": "API token: scopes: repo, workflow, admin:org, security_events, project",
+    "help": "https://github.com/settings/tokens/new?scopes=repo,workflow,admin:org,security_events,project",
+    "group": "forge",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_ORG",
+    "default": "",
+    "description": "the organization / group / namespace of the repositories (derived from the starter's git remote when empty)",
+    "help": "https://github.com/settings/organizations or https://github.com/orgs/<org>",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_HOST",
+    "default": "github.com",
+    "description": "the git forge (clone + API)",
+    "help": "https://github.com / https://gitlab.com / https://gitea.example.com",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_API_URL",
+    "default": "",
+    "description": "API base URL when it differs (GitLab: https://gitlab.com/api/v4)",
+    "help": "https://api.github.com or https://gitlab.com/api/v4",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_FORGE",
+    "default": "",
+    "description": "force the forge adapter: github | gitlab | gitea | forgejo (auto-detected from the host when empty; the setting corral.forgeTypes does it per host)",
+    "help": "run `corral forge`",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_GIT_PROTOCOL",
+    "default": "https",
+    "description": "how repositories are cloned: https (the git credential helper authenticates) or ssh (your ssh key)",
+    "help": "",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TOKEN",
+    "default": "",
+    "description": "API token for any forge (alternative to GITHUB_TOKEN / GITLAB_TOKEN / GITEA_TOKEN / FORGEJO_TOKEN); better kept in the VS Code secret storage with `corral forge login`",
+    "help": "your forge → user settings → access tokens",
+    "group": "forge",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_APP_ID",
+    "default": "",
+    "description": "GitHub App id: Corral then works with an installation token (a higher rate limit than a personal token)",
+    "help": "organization settings → Developer settings → GitHub Apps",
+    "group": "forge",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_APP_KEY",
+    "default": "",
+    "description": "the GitHub App private key: a path to the .pem file, or the key itself (keep it in the vault)",
+    "help": "the App page → Private keys → Generate",
+    "group": "forge",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_RUNNER_LABELS",
+    "default": "",
+    "description": "labels given to self-hosted runners (comma-separated)",
+    "help": "run `corral forge runner setup --labels`",
+    "group": "runners",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_RUNNER_HOSTED",
+    "default": "",
+    "description": "runner label used when switching back to forge-hosted runners",
+    "help": "run `corral forge runner switch`",
+    "group": "runners",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_RUNNERS_HOME",
+    "default": "",
+    "description": "where local runner binaries/state live (default: ~/.corral/runners)",
+    "help": "local path",
+    "group": "runners",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_DIR",
+    "default": "",
+    "description": "starter folder, when run from outside the workspace",
+    "help": "local path to the starter folder",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_WORKSPACE",
+    "default": "",
+    "description": "folder where the repositories are cloned (default: the parent folder of the starter)",
+    "help": "local path, e.g. C:\\Users\\me\\Github\\myorg",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_OWNER",
+    "default": "",
+    "description": "CODEOWNERS owner (@user or @org/team)",
+    "help": "https://github.com/orgs/<org>/teams or https://github.com/<user>",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TEAM",
+    "default": "",
+    "description": "team slug granted maintain by conform",
+    "help": "https://github.com/orgs/<org>/teams",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_APPROVERS",
+    "default": "",
+    "description": "GitHub logins (comma-separated) who must approve a deployment to the “production” environment; set by conform",
+    "help": "https://github.com/<user>",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_COLLABORATOR",
+    "default": "",
+    "description": "user granted push by conform",
+    "help": "https://github.com/<user>",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_REVIEWS",
+    "default": "1",
+    "description": "approving reviews the branch protections require (0 when you work alone: GitHub does not count the author’s own approval); set with `corral forge rulesets reviews`",
+    "help": "https://github.com/<org>/<repo>/settings/rules",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_NODE",
+    "default": "22",
+    "description": "Actions NODE_VERSION when not auto-detected",
+    "help": "https://nodejs.org/en/download or .nvmrc / .node-version file",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TRACKER",
+    "default": "",
+    "description": "issue tracker preset: forge | plane | openproject | redmine | taiga | bugzilla | mantis | jira | linear | youtrack | custom (set with `corral tools tracker`, which also fills the two autolink keys)",
+    "help": "run `corral tools tracker --trackers`",
+    "group": "tracker",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TRACKER_URL",
+    "default": "",
+    "description": "address of the issue tracker (with the workspace or project when it has one), or the whole ticket template for `custom`",
+    "help": "your tracker, e.g. https://app.plane.so/<workspace>",
+    "group": "tracker",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TRACKER_HOOK",
+    "default": "",
+    "description": "Taiga only: the payload URL of its GitHub integration; `corral setup` (or `corral tools tracker --tracker-sync`) creates the webhook on every repository",
+    "help": "Taiga → Admin → Integrations → GitHub",
+    "group": "tracker",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_TRACKER_SECRET",
+    "default": "",
+    "description": "Taiga only: the secret key of the same page, used as the webhook secret (never on the command line)",
+    "help": "Taiga → Admin → Integrations → GitHub",
+    "group": "tracker",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_TRACKER_KEY",
+    "default": "",
+    "description": "project key of the tracker (the ABC of ABC-12), or the prefix Corral recognises when the tracker numbers tickets across the instance",
+    "help": "your tracker → project settings",
+    "group": "tracker",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_AUTOLINK_PREFIX",
+    "default": "",
+    "description": "autolink prefix (e.g. ABC-)",
+    "help": "your issue tracker (e.g. Jira, Linear)",
+    "group": "tracker",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUTOLINK_URL",
+    "default": "",
+    "description": "autolink target (e.g. https://tracker/ABC-<num>)",
+    "help": "your issue tracker (e.g. https://your-org.atlassian.net/browse/ABC-<num>)",
+    "group": "tracker",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_WEBHOOK_URL",
+    "default": "",
+    "description": "webhook configured by conform (issues, PR, push, release)",
+    "help": "https://github.com/<org>/<repo>/settings/hooks/new",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_FUNDING",
+    "default": "",
+    "description": "contents of .github/FUNDING.yml",
+    "help": "https://github.com/<org>/<repo>/settings (Funding links)",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_OUT",
+    "default": "",
+    "description": "central output folder (default <starter>/.corral/out)",
+    "help": "any local path, absolute or relative to the workspace",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_ASSETS",
+    "default": "",
+    "description": "documentation assets pack (docs/metadata.json, logos, design, templates)",
+    "help": "local path to the assets folder (corral docs assets --link <path>)",
+    "group": "docs",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_LICENSE",
+    "default": "",
+    "description": "licence given to a repository that has none: MIT | ISC | Apache-2.0 | … | proprietary (default proprietary)",
+    "help": "",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_LICENSE_HOLDER",
+    "default": "",
+    "description": "who holds the copyright in LICENSE (default: the legal profile, else the organization's name)",
+    "help": "",
+    "group": "governance",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_HOME",
+    "default": "",
+    "description": "Corral's own folder: outputs, HTTP cache, locks, policy log, scripts (default <starter>/.corral)",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_HTTP_CACHE",
+    "default": "",
+    "description": "off: no cache of the forge's answers (every read asks again)",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_HTTP_TTL",
+    "default": "",
+    "description": "seconds an answer is reused in memory by one process (default 0: always revalidated with its ETag)",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_RUNNER_FALLBACK",
+    "default": "",
+    "description": "auto: the console sends jobs back to the hosted runners when the local runner is offline, and back again once it is online",
+    "help": "",
+    "group": "runners",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUDIT_SINK",
+    "default": "",
+    "description": "where the audit log of corral.policy.json is shipped: loki | http (absent: kept locally only)",
+    "help": "",
+    "group": "audit",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUDIT_URL",
+    "default": "",
+    "description": "address of the log store (Loki push URL, or any HTTP endpoint)",
+    "help": "",
+    "group": "audit",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUDIT_TOKEN",
+    "default": "",
+    "description": "token for the log store (Bearer)",
+    "help": "",
+    "group": "audit",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_AUDIT_MAX_MB",
+    "default": "",
+    "description": "size at which the local audit log is rotated (default 5)",
+    "help": "",
+    "group": "audit",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUDIT_MAX_LINES",
+    "default": "",
+    "description": "lines at which the local audit log is rotated",
+    "help": "",
+    "group": "audit",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AUDIT_KEEP",
+    "default": "",
+    "description": "rotated audit logs kept (default 5)",
+    "help": "",
+    "group": "audit",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_DOC_PREFIX",
+    "default": "",
+    "description": "prefix of document references (default DOC, e.g. ACM → ACM-SEC-001)",
+    "help": "your documentation convention",
+    "group": "docs",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_PUBLIC_REPO",
+    "default": "corral",
+    "description": "repository of the fleet that receives the public version of Corral (corral public); default corral",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_PLUGINS_REPO",
+    "default": "corral.plugins",
+    "description": "repository of the fleet that receives the plugins (corral plugin publish); default corral.plugins",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_PUBLIC_SOURCE",
+    "default": "corral",
+    "description": "folder of the starter holding the extension to publish; default corral",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_STARTER_REPO",
+    "default": "",
+    "description": "name of the starter repository, left out of the organization listing (default: from its git remote)",
+    "help": "name of the repository holding repos.txt",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_ASCII",
+    "default": "",
+    "description": "set to 1 for plain-ASCII output instead of Unicode symbols",
+    "help": "set locally: CORRAL_ASCII=1",
+    "group": "workspace",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AI_PROVIDER",
+    "default": "",
+    "description": "assistant (`corral tools ai`): anthropic | openai | gemini | mistral | groq | openrouter | deepseek | together | xai | ollama | custom (default: the provider whose key is set)",
+    "help": "run `corral tools ai --help`",
+    "group": "ai",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AI_KEY",
+    "default": "",
+    "description": "assistant: API key of the provider (alternative to the provider's usual variable below)",
+    "help": "your AI provider → API keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "ANTHROPIC_API_KEY",
+    "default": "",
+    "description": "assistant: Anthropic API key",
+    "help": "https://console.anthropic.com/settings/keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "OPENAI_API_KEY",
+    "default": "",
+    "description": "assistant: OpenAI API key",
+    "help": "https://platform.openai.com/api-keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "GEMINI_API_KEY",
+    "default": "",
+    "description": "assistant: Google Gemini API key",
+    "help": "https://aistudio.google.com/apikey",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "MISTRAL_API_KEY",
+    "default": "",
+    "description": "assistant: Mistral API key",
+    "help": "https://console.mistral.ai/api-keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "GROQ_API_KEY",
+    "default": "",
+    "description": "assistant: Groq API key",
+    "help": "https://console.groq.com/keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "OPENROUTER_API_KEY",
+    "default": "",
+    "description": "assistant: OpenRouter API key",
+    "help": "https://openrouter.ai/keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "DEEPSEEK_API_KEY",
+    "default": "",
+    "description": "assistant: DeepSeek API key",
+    "help": "https://platform.deepseek.com/api_keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "TOGETHER_API_KEY",
+    "default": "",
+    "description": "assistant: Together AI API key",
+    "help": "https://api.together.xyz/settings/api-keys",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "XAI_API_KEY",
+    "default": "",
+    "description": "assistant: xAI API key",
+    "help": "https://console.x.ai",
+    "group": "ai",
+    "secret": true
+  },
+  {
+    "key": "CORRAL_AI_URL",
+    "default": "",
+    "description": "assistant: address of the service when it differs (custom: an OpenAI-compatible endpoint like https://host/v1)",
+    "help": "your provider or your own server",
+    "group": "ai",
+    "secret": false
+  },
+  {
+    "key": "CORRAL_AI_MODEL",
+    "default": "",
+    "description": "assistant: the model to use (default: the provider's usual one)",
+    "help": "your provider's model list",
+    "group": "ai",
+    "secret": false
+  }
+]

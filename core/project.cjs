@@ -45,6 +45,17 @@ async function inspectCI(root) {
   return [{name:'CI contract',ok:true,detail:hash},{name:'Generated workflow fingerprint',ok:declared===hash,detail:declared||'Not a recognized generated workflow'}];
 }
 const semverTag = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
+/**
+ * A release tag: an optional series prefix, then SemVer. `v1.2.0`, `1.2.0`, `api-v1.2.0`, `api/v1.2.0`,
+ * `@org/app@1.2.0` (the package@version form of npm workspaces and changesets). The prefix is safe as a git ref.
+ */
+const releaseTag = new RegExp('^((?:[@A-Za-z0-9][@A-Za-z0-9._/-]*?[@/_-])?v?)' + semverTag.source.slice(3));
+function splitTag(tag) {
+  const value = String(tag || '');
+  const m = releaseTag.exec(value);
+  if (!m || /\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)/.test(value) || value.length > 200) return null;
+  return { prefix: m[1], major: +m[2], minor: +m[3], patch: +m[4], pre: m[5] || '', version: value.slice(m[1].replace(/v$/, '').length).replace(/^v/, '') };
+}
 const stages = ['alpha', 'beta', 'rc', 'stable'];
 
 function nextVersion(value, bump, stage = 'stable') {
@@ -66,4 +77,4 @@ function nextVersion(value, bump, stage = 'stable') {
   const base = [major, minor, patch].join('.');
   return stage === 'stable' ? base : base + '-' + stage + '.' + sequence;
 }
-module.exports = { inside, parseRepos, inventory, inspectCI, nextVersion, semverTag };
+module.exports = { inside, parseRepos, inventory, inspectCI, nextVersion, semverTag, releaseTag, splitTag };

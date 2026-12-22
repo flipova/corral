@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "legal/profile.json",
+  "description": "The legal entity: licenses, privacy and legal pages.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "entity": {
+      "description": "Legal name, holder of the copyright.",
+      "default": "",
+      "type": "string"
+    },
+    "contact": {
+      "description": "Contact for privacy requests.",
+      "default": "",
+      "type": "string"
+    },
+    "country": {
+      "description": "Country of the entity (ISO code, e.g. FR).",
+      "default": "",
+      "type": "string"
+    },
+    "regions": {
+      "description": "Where users are: eu, us, uk…",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dataCategories": {
+      "description": "Personal data handled: account, usage, payment, location…",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "minors": {
+      "description": "The product may be used by minors.",
+      "default": false,
+      "type": "boolean"
+    },
+    "payments": {
+      "description": "The product takes payments.",
+      "default": false,
+      "type": "boolean"
+    },
+    "ai": {
+      "description": "The product uses AI on user data.",
+      "default": false,
+      "type": "boolean"
+    }
+  }
+}

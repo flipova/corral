@@ -1,0 +1,106 @@
+{
+  "brand": "",
+  "folders": {
+    "logos": "../visuals/logos",
+    "fonts": "../fonts",
+    "visuals": "../visuals",
+    "design": "../design",
+    "templates": "md",
+    "schemas": "md/schemas"
+  },
+  "images": {
+    "cover": "../visuals/logos/logo-cover.png",
+    "header": "../visuals/logos/logo-header.png",
+    "footer": "../visuals/logos/logo-footer.png",
+    "favicon": "../visuals/logos/favicon.png"
+  },
+  "templates": {
+    "10": "md/10_Projet_et_Livraison.md",
+    "11": "md/11_Index_et_Guide_de_Lecture.md",
+    "12": "md/12_Modele_de_Donnees.md",
+    "13": "md/13_Registre_des_Decisions.md",
+    "14": "md/14_Plan_de_Communication.md",
+    "15": "md/15_Plan_de_Campagne.md",
+    "16": "md/16_Bilan_de_Campagne.md",
+    "17": "md/17_Calendrier_Editorial.md",
+    "18": "md/18_Communique_et_Dossier_de_Presse.md",
+    "19": "md/19_Etude_de_Marche.md",
+    "20": "md/20_Plan_d_Affaires.md",
+    "21": "md/21_Proposition_Commerciale.md",
+    "22": "md/22_Compte_Rendu_de_Reunion.md",
+    "23": "md/23_Feuille_de_Route_et_Objectifs.md",
+    "24": "md/24_Budget_et_Suivi_Financier.md",
+    "25": "md/25_Rapport_d_Activite.md",
+    "26": "md/26_Integration_et_Fiche_de_Poste.md",
+    "27": "md/27_Presentation_du_Projet.md",
+    "28": "md/28_Guide_de_Demarrage.md",
+    "29": "md/29_Guides_Pratiques.md",
+    "30": "md/30_Concepts_et_Fonctionnement.md",
+    "31": "md/31_Reference.md",
+    "32": "md/32_Depannage_et_FAQ.md",
+    "33": "md/33_Contribuer.md",
+    "34": "md/34_Notes_de_Version.md",
+    "01": "md/01_Specifications_et_Exigences.md",
+    "02": "md/02_Processus_et_Operations.md",
+    "03": "md/03_Strategies_et_Conformite.md",
+    "04": "md/04_Systeme_et_Architecture.md",
+    "05": "md/05_Documentation_Developpeur.md",
+    "06": "md/06_Base_de_Connaissances_et_Support.md",
+    "07": "md/07_Formation_et_Habilitation.md",
+    "08": "md/08_Modifications_et_Publications.md",
+    "09": "md/09_Tests_et_Assurance_Qualite.md"
+  },
+  "schemas": {
+    "01_bete_a_cornes": {
+      "md": "md/schemas/01_bete_a_cornes.md"
+    },
+    "02_pieuvre": {
+      "md": "md/schemas/02_pieuvre.md"
+    },
+    "03_fast": {
+      "md": "md/schemas/03_fast.md"
+    },
+    "04_ishikawa": {
+      "md": "md/schemas/04_ishikawa.md"
+    },
+    "05_swot": {
+      "md": "md/schemas/05_swot.md"
+    },
+    "06_uml_cas_utilisation": {
+      "md": "md/schemas/06_uml_cas_utilisation.md"
+    },
+    "07_uml_classes": {
+      "md": "md/schemas/07_uml_classes.md"
+    },
+    "08_uml_sequence": {
+      "md": "md/schemas/08_uml_sequence.md"
+    },
+    "09_uml_activite": {
+      "md": "md/schemas/09_uml_activite.md"
+    },
+    "10_uml_etats": {
+      "md": "md/schemas/10_uml_etats.md"
+    },
+    "11_uml_composants": {
+      "md": "md/schemas/11_uml_composants.md"
+    },
+    "12_uml_deploiement": {
+      "md": "md/schemas/12_uml_deploiement.md"
+    },
+    "13_logigramme": {
+      "md": "md/schemas/13_logigramme.md"
+    },
+    "14_architecture_couches": {
+      "md": "md/schemas/14_architecture_couches.md"
+    },
+    "15_matrice_risques": {
+      "md": "md/schemas/15_matrice_risques.md"
+    },
+    "16_planning_gantt": {
+      "md": "md/schemas/16_planning_gantt.md"
+    },
+    "17_carte_mentale": {
+      "md": "md/schemas/17_carte_mentale.md"
+    }
+  }
+}

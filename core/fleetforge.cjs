@@ -1,0 +1,256 @@
+'use strict';
+/**
+ * The forge of the fleet, whatever it is: GitHub (github.com or Enterprise), GitLab (gitlab.com or self-managed), Gitea,
+ * Forgejo (Codeberg…). Built on services/forge.mjs, the adapters of the CLI.
+ *
+ *  - which forge: CORRAL_HOST (else the host of the starter's origin, else github.com), CORRAL_FORGE or the setting
+ *    corral.forgeTypes for a self-hosted host, CORRAL_API_URL when the API lives elsewhere;
+ *  - which namespace: CORRAL_ORG (else the owner of the starter's origin);
+ *  - which token, first found: CORRAL_TOKEN, then the forge's own variable (GITHUB_TOKEN, GH_TOKEN, GITLAB_TOKEN,
+ *    GITEA_TOKEN, FORGEJO_TOKEN…), in the environment of VS Code then in corral.env; then the token stored in VS Code's
+ *    secret storage (shared with the repository screens); for GitHub only, last, `gh auth token`;
+ *  - how to clone: CORRAL_GIT_PROTOCOL https (default) or ssh. Git authenticates by itself (credential helper, ssh agent):
+ *    the token is never written in a URL or a remote.
+ * Everything goes through the forge's HTTP API: no forge CLI is required.
+ */
+const { seal } = require('./sealedbox.cjs');
+
+const PROTOCOLS = ['https', 'ssh'];
+const STAGE = { dev: '', staging: 'staging', prod: 'production' };
+
+const enc = encodeURIComponent;
+const parseRemote = origin => {
+  const scp = /^[\w.-]+@([a-z0-9.-]+):(.+?)(?:\.git)?\/?$/i.exec(origin || '');
+  let host, parts;
+  if (scp) { host = scp[1]; parts = scp[2].split('/'); } else {
+    try { const u = new URL(origin); host = u.host; parts = u.pathname.replace(/^\//, '').replace(/\.git$/, '').replace(/\/$/, '').split('/'); } catch { return null; }
+  }
+  if (parts.length < 2 || parts.some(p => !p)) return null;
+  return { host, org: parts.slice(0, -1).join('/'), repo: parts[parts.length - 1] };
+};
+
+/**
+ * `deps`: { env() → parsed corral.env, processEnv, forgeTypes() → { host: kind }, secrets (VS Code SecretStorage),
+ *   starterOrigin() → origin URL of the starter or '', gh(args) → stdout (GitHub CLI, optional), request (fetch) }
+ */
+function createFleetForge(deps) {
+  const request = deps.request || fetch;
+  const processEnv = deps.processEnv || process.env;
+  let mod;
+  const load = async () => (mod ||= await import('../services/forge.mjs'));
+
+  /** Where the fleet lives. */
+  async function describe() {
+    const env = deps.env();
+    const origin = parseRemote(await deps.starterOrigin().catch(() => ''));
+    const host = (env.CORRAL_HOST || processEnv.CORRAL_HOST || origin?.host || 'github.com').trim();
+    const org = (env.CORRAL_ORG || processEnv.CORRAL_ORG || (origin && origin.host === host ? origin.org : '') || '').trim();
+    const protocol = PROTOCOLS.includes(env.CORRAL_GIT_PROTOCOL) ? env.CORRAL_GIT_PROTOCOL : 'https';
+    return { ...(await adapter(host, org)), protocol };
+  }
+
+  async function adapter(host, org = '') {
+    const { createForge } = await load();
+    const env = deps.env();
+    const types = deps.forgeTypes?.() || {};
+    const explicit = env.CORRAL_FORGE || (Object.hasOwn(types, host) ? types[host] : '');
+    const sameHost = host === (env.CORRAL_HOST || host);
+    const forge = createForge({ host, org, explicit, apiUrl: sameHost ? env.CORRAL_API_URL || '' : '' });
+    return { forge, kind: forge.id, label: forge.label, host, org, web: forge.web, api: forge.api };
+  }
+
+  /** The token for a host and where it came from (never its value in messages). */
+  async function token(where) {
+    const env = deps.env();
+    const names = ['CORRAL_TOKEN', ...where.forge.tokenEnv.filter(n => n !== 'CI_JOB_TOKEN')];
+    for (const n of names) if (processEnv[n]) return { token: processEnv[n], source: n + ' (environment)' };
+    for (const n of names) if (env[n]) return { token: env[n], source: n + ' (corral.env)' };
+    const stored = await deps.secrets?.get('corral:forge-token:' + where.host);
+    if (stored) return { token: stored, source: 'VS Code secret storage' };
+    if (where.kind === 'github' && deps.gh) {
+      const out = await deps.gh(['auth', 'token', '--hostname', where.host]).catch(() => '');
+      if (out.trim()) return { token: out.trim(), source: 'GitHub CLI' };
+    }
+    return null;
+  }
+
+  /** An API client for a host: `call` speaks GitHub-shaped routes (translated), `raw` the forge's own. */
+  async function client(where) {
+    const auth = await token(where);
+    if (!auth) throw Object.assign(Error(noToken(where)), { code: 'NO_TOKEN' });
+    const api = new URL(where.forge.api);
+    const root = api.href.replace(/\/+$/, '');
+    const prefix = api.pathname.replace(/\/+$/, '') + '/';
+    const send = async (route, options = {}) => {
+      if (!route.startsWith('/') || route.startsWith('//')) throw Error('Invalid API path for ' + where.host);
+      const url = new URL(root + route);
+      if (url.origin !== api.origin || !url.pathname.startsWith(prefix)) throw Error('Invalid API path for ' + where.host);
+      const response = await request(url, {
+        method: options.method || 'GET',
+        body: options.body,
+        headers: { Accept: where.forge.accept, ...where.forge.extraHeaders, ...where.forge.auth(auth.token), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+        redirect: 'error',
+        signal: AbortSignal.timeout(20000),
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        let detail = '';
+        try { const j = JSON.parse(text); detail = j.message || j.error || (j.errors && JSON.stringify(j.errors)) || ''; if (typeof detail !== 'string') detail = JSON.stringify(detail); } catch { detail = ''; }
+        throw Object.assign(Error(where.label + ' : HTTP ' + response.status + (detail ? ' · ' + String(detail).slice(0, 200) : '')), { status: response.status, detail: String(detail) });
+      }
+      return text ? JSON.parse(text) : null;
+    };
+    return { send, call: (path, init) => where.forge.call(send, path, init), source: auth.source };
+  }
+
+  const noToken = where => 'No token for ' + where.label + ' (' + where.host + '). Corral : Forge, or CORRAL_TOKEN in corral.env.';
+
+  /** Connected or not, as whom. Never throws. */
+  async function status() {
+    let where;
+    try { where = await describe(); } catch (e) { return { state: 'error', error: e.message }; }
+    const base = { kind: where.kind, label: where.label, host: where.host, org: where.org, protocol: where.protocol };
+    let c;
+    try { c = await client(where); } catch (e) {
+      const ghMissing = where.kind === 'github' && deps.gh ? await deps.gh(['--version']).then(() => false, err => err.code === 'ENOENT') : true;
+      return { ...base, state: 'login', ghAvailable: where.kind === 'github' && !ghMissing };
+    }
+    try {
+      const me = await c.call('/user');
+      return { ...base, state: 'connected', login: me?.login || '', source: c.source };
+    } catch (e) {
+      return { ...base, state: e.status === 401 || e.status === 403 ? 'login' : 'unreachable', source: c.source, error: e.message };
+    }
+  }
+
+  /** Where to create a token on this forge, with the scopes Corral uses. */
+  function tokenPage(where) {
+    if (where.kind === 'github') return where.web + '/settings/tokens/new?scopes=repo,workflow,read:org&description=Corral';
+    if (where.kind === 'gitlab') return where.web + '/-/user_settings/personal_access_tokens?name=Corral&scopes=api';
+    return where.web + '/user/settings/applications';
+  }
+
+  async function storeToken(host, value) { await deps.secrets.store('corral:forge-token:' + host, value); }
+  async function forgetToken(host) { await deps.secrets.delete('corral:forge-token:' + host); }
+
+  /** The URL git clones from. */
+  function cloneUrl(where, name) {
+    if (!where.org) throw Object.assign(Error('CORRAL_ORG'), { code: 'NO_ORG' });
+    return where.protocol === 'ssh' ? 'git@' + where.host.replace(/:\d+$/, '') + ':' + where.org + '/' + name + '.git' : where.web + '/' + where.org + '/' + name + '.git';
+  }
+
+  /** Creates a repository in the namespace (organization, group, or the user's own). Returns its web URL. */
+  async function createRepo(where, name, { isPrivate = true, description = '' } = {}) {
+    const c = await client(where);
+    if (where.kind === 'gitlab') {
+      try {
+        await c.call('/orgs/' + where.org + '/repos', { method: 'POST', body: JSON.stringify({ name, private: isPrivate, description }) });
+      } catch (e) {
+        if (e.status !== 404) throw e;
+        await c.send('/projects', { method: 'POST', body: JSON.stringify({ name, path: name, visibility: isPrivate ? 'private' : 'public', description, initialize_with_readme: true }) });
+      }
+      return where.web + '/' + where.org + '/' + name;
+    }
+    const body = JSON.stringify({ name, private: isPrivate, description, auto_init: true });
+    try {
+      await c.send('/orgs/' + enc(where.org) + '/repos', { method: 'POST', body });
+    } catch (e) {
+      if (e.status !== 404) throw e;
+      const me = await c.call('/user');
+      if (String(me?.login).toLowerCase() !== where.org.toLowerCase()) throw Error(where.org + ' : ' + (e.message || 'not found'));
+      await c.send('/user/repos', { method: 'POST', body });
+    }
+    return where.web + '/' + where.org + '/' + name;
+  }
+
+  /** The repositories of the namespace on the forge: [{ name, private, archived, url }]. */
+  async function listRepos(where) {
+    const c = await client(where);
+    const all = [];
+    for (let page = 1; page <= 10; page++) {
+      let rows;
+      try { rows = await c.call('/orgs/' + where.org + '/repos?per_page=100&page=' + page); } catch (e) {
+        if (e.status !== 404 || where.kind === 'gitlab') throw e;
+        rows = await c.call('/users/' + where.org + '/repos?per_page=100&page=' + page);
+      }
+      if (!Array.isArray(rows) || !rows.length) break;
+      all.push(...rows.map(r => ({ name: r.name, private: !!r.private, archived: !!r.archived, url: r.html_url || r.web_url || '' })));
+      if (rows.length < 100) break;
+    }
+    return all;
+  }
+
+  /**
+   * Publishes resolved vault rows ({ key, value, secret }) to the CI of one repository, for one stage (dev, staging,
+   * prod). `remote` is { host, org, repo } (from the clone's origin). Returns [{ key, kind, scope, note }].
+   * GitHub: repository level for dev, deployment environments `staging` / `production` otherwise; secrets sealed
+   * with the repository key. GitLab: CI/CD variables, environment_scope, secrets masked. Gitea / Forgejo: Actions
+   * secrets and variables at the repository level (they have no environments).
+   */
+  async function publish(remote, rows, stage) {
+    const where = await adapter(remote.host, remote.org);
+    const c = await client(where);
+    const target = STAGE[stage] ?? '';
+    const results = [];
+    if (where.kind === 'github') {
+      const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
+      const scope = target ? base + '/environments/' + enc(target) : base + '/actions';
+      if (target) await c.send(base + '/environments/' + enc(target), { method: 'PUT', body: '{}' });
+      let key;
+      for (const r of rows) {
+        if (r.secret) {
+          key ||= await c.send(scope + '/secrets/public-key');
+          await c.send(scope + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ encrypted_value: seal(r.value, key.key).toString('base64'), key_id: key.key_id }) });
+          results.push({ key: r.key, kind: 'secret', scope: target || 'repository' });
+        } else {
+          try { await c.send(scope + '/variables', { method: 'POST', body: JSON.stringify({ name: r.key, value: r.value }) }); } catch (e) {
+            if (e.status !== 409 && e.status !== 422) throw e;
+            await c.send(scope + '/variables/' + enc(r.key), { method: 'PATCH', body: JSON.stringify({ name: r.key, value: r.value }) });
+          }
+          results.push({ key: r.key, kind: 'variable', scope: target || 'repository' });
+        }
+      }
+      return results;
+    }
+    if (where.kind === 'gitlab') {
+      const P = '/projects/' + enc(remote.org + '/' + remote.repo);
+      const scope = target || '*';
+      for (const r of rows) {
+        let masked = !!r.secret, note = '';
+        const body = () => JSON.stringify({ key: r.key, value: r.value, masked, protected: false, raw: true, variable_type: 'env_var', environment_scope: scope });
+        const put = () => c.send(P + '/variables/' + enc(r.key) + '?filter%5Benvironment_scope%5D=' + enc(scope), { method: 'PUT', body: body() });
+        const write = async () => {
+          try { await c.send(P + '/variables', { method: 'POST', body: body() }); } catch (e) {
+            if (e.status === 400 && /taken|exists/i.test(e.detail || e.message)) return put();
+            throw e;
+          }
+        };
+        try { await write(); } catch (e) {
+          if (!(masked && e.status === 400 && /mask|value.*invalid/i.test(e.detail || e.message))) throw e;
+          masked = false;
+          note = 'not masked: GitLab masks values of 8+ characters without spaces';
+          await write();
+        }
+        results.push({ key: r.key, kind: r.secret ? 'secret' : 'variable', scope, note });
+      }
+      return results;
+    }
+    const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo) + '/actions';
+    const note = target ? where.label + ' has no deployment environments: published at the repository level' : '';
+    for (const r of rows) {
+      if (r.secret) await c.send(base + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ data: r.value }) });
+      else {
+        try { await c.send(base + '/variables/' + enc(r.key), { method: 'POST', body: JSON.stringify({ value: r.value }) }); } catch (e) {
+          if (![400, 409, 422].includes(e.status)) throw e;
+          await c.send(base + '/variables/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ value: r.value }) });
+        }
+      }
+      results.push({ key: r.key, kind: r.secret ? 'secret' : 'variable', scope: 'repository', note });
+    }
+    return results;
+  }
+
+  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote };
+}
+
+module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };

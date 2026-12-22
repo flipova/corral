@@ -1,51 +1,151 @@
-# Corral 2.0 for VS Code
+# Corral 3 pour VS Code
 
-Corral runs inside VS Code with Git and no npm runtime dependencies. Install and authenticate GitHub CLI for GitHub operations.
+Corral pilote une **flotte de dépôts** depuis VS Code : la liste des projets (`repos.txt`), leur clonage et leur mise à jour, leur conformité à une base commune, la configuration de l'espace de travail (`corral.env`), les secrets chiffrés de chaque dépôt (`corral.vault`), puis, dépôt par dépôt, le code source, les pull requests, les tickets, les pipelines, les versions et la documentation.
 
-Open the Corral Activity Bar view. **Open full workspace** opens the same controls in an editor tab.
+L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.
 
-- **Projects** imports existing clones listed in `repos.txt`, lists and creates GitHub repositories, clones repositories, and discovers project configuration files. It initializes a local repository and adds missing starter files, including a CI contract proposed from the project stack.
-- **Source** shows changes and diffs, manages work branches, commits selected files, synchronizes by fast-forward, and opens pull requests. Use **Resolve in Source Control** to access VS Code's native conflict tools.
-- **CI** lists GitHub runs and self-hosted runners, opens failed-step logs, dispatches workflows, validates historical CI contracts during workflow generation, previews multistage GitHub Actions and GitLab CI files, and runs tasks registered for the selected VS Code workspace folder.
-- **Releases** calculates SemVer increments and alpha, beta, RC and stable promotions. It can create and publish GitHub draft releases, recover a missing draft from a tag already on origin, and preview and apply version changes to supported manifests. Review and save the proposed edits in VS Code.
-- **Issues**, **Docs**, **Security**, and **Settings** provide issue management, Markdown browsing and audience-filtered Corral document export, Git diagnostics, a local credential scan of tracked files, SecretStorage, and access to Corral settings. Import a legacy vault into SecretStorage by environment, and synchronize selected entries to a GitHub repository or environment after confirmation.
+## En bref
 
-For GitLab, Gitea and Forgejo, Corral uses the repository's `origin` and supports listing issues, pull or merge requests, releases and CI runs where the forge exposes them. It can create issues, open pull or merge requests from a published work branch, and dispatch GitLab pipelines. Store the access token using **Settings → Store forge token**. Use `corral.forgeTypes` for custom hostnames. The settings importer recognizes the legacy workspace path and explicit forge type from `corral.env`. It keeps credentials out of user settings.
+| | |
+|---|---|
+| **Où** | L'icône Corral dans la barre d'activité ouvre Corral au centre, dans un onglet (Ctrl+Alt+C), détachable dans une fenêtre à part. |
+| **Guidé** | L'accueil montre les huit étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas. |
+| **Au clavier** | Ctrl+K cherche un écran, un dépôt ou une commande. Ctrl+\` ouvre le mini terminal en bas de chaque écran. |
+| **En ligne de commande** | Chaque action des écrans existe en commande `corral …`, dans le panneau ou dans un terminal VS Code *Corral* (Ctrl+Alt+T). |
 
-Generate a public documentation site from selected Corral document versions with Docusaurus, MkDocs, VitePress, mdBook or Sphinx. Generation preserves project-owned files and reports unresolved links. Use the site engine to build and preview its output.
+## Prérequis
 
-Create a verified Git bundle of committed repository history from Settings. Restore a bundle from Projects into a new working copy or a bare mirror without a push remote. The local activity view records recent Corral Git actions without storing commit messages, file paths or secret values.
+- VS Code 1.85 ou plus récent, Git.
+- Une forge parmi **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, auto-hébergé), **Gitea** ou **Forgejo** (Codeberg compris), et un jeton d'accès. Corral passe par l'API de la forge : aucune CLI de forge n'est nécessaire. Sur GitHub, une connexion GitHub CLI existante est réutilisée si elle est là. Détails : `docs/forges.md`.
 
-For supported operations, Corral applies the deny rules, minimum roles and GitHub permission ceilings from a repository or workspace `corral.policy.json`. On GitHub, GitLab, Gitea and Forgejo, an operation requiring separate approval can open an issue after confirmation. Other admins approve by posting the exact line displayed in that issue. Retry the same operation from the same workspace to apply it once the threshold is met. Approval issues are visible to readers of the repository.
+## Captures
 
-Forge administration can inspect repository access, edit descriptions, create labels and set collaborator read or write access. GitHub teams and rulesets can also be inspected from Settings.
+| Accueil | Dépôts |
+|---|---|
+| ![Accueil](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png) | ![Dépôts](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png) |
+| ![Branches](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-dark.png) | ![Éditeur de documents](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png) |
 
-Default branch protection reads the forge's actual default branch. GitHub adds an active ruleset for that branch without replacing existing rules. An optional GitHub preset adds reviews for release branches and protects release tags. GitLab updates force-push protection in place or creates a new rule. On Gitea and Forgejo, Corral creates a rule only when the branch is unprotected. Repository policy is checked before any write.
+![Documentation consolidée, audience audit](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)
 
-Runner management can open provider setup, generate a GitHub registration token, add labels or unregister a GitHub runner, and pause or resume GitLab runners assigned exclusively to the current project. Compatible Actions workflows can use `CORRAL_RUNS_ON` for routing. The workflow generator offers routing explicitly, and existing workflows can keep their runner selections. From **CI → Manage runners**, install the official runner on the extension host. GitHub, GitLab and Gitea provide x64 and arm64 builds for Linux, macOS and Windows. Forgejo provides Linux x64 and arm64 builds. Corral verifies the release checksum and installs the runner in a fresh directory. On Windows, GitHub archive extraction uses Windows PowerShell. Use a project-scoped token from the repository’s runner settings. Forgejo accepts the UUID and token issued by recent servers or opens the registration prompt for older servers. Start the runner from the setup terminal once it is registered.
+## Le dossier de départ
 
-Runner monitoring is opt-in per workspace and repository. It can switch compatible Actions workflows to a hosted label or temporarily enable GitLab shared runners after two observations without an eligible online runner, and restore the previous routing when a runner recovers. It stops on an unrelated manual routing change and follows repository policy. Linux user services explicitly listed in `corral.localRunnerUnits` can be inspected, started, stopped and restarted after confirmation.
+**Extension installée seule** : **Mettre en place depuis une URL** (accueil) clone votre dépôt de départ dans le dossier choisi, clone la flotte à côté, écrit le fichier `.code-workspace` et l'ouvre.
 
-Repository-owned GitHub rulesets support changes to review counts and pull-request-only team exceptions. Team access can be updated for GitHub teams already attached to the repository. Documentation supports existing translation caches and optional branding templates and CSS from a trusted pack. New DeepL translations require confirmation to send missing public text segments and preserve existing cache entries. Selected legacy environment settings can be imported without credentials. A repository's Corral activity can be delivered manually to an HTTPS audit endpoint. Legacy audit imports verify the selected hash chain, keep only the selected repository's records and deduplicate by legacy record hash.
+```
+espace/                  ← les clones se placent ici
+├── starter/             ← le dossier de départ
+│   ├── repos.txt        ← un dépôt par ligne, « # nom » le désactive
+│   ├── corral.env       ← configuration (ignoré par git)
+│   └── corral.vault     ← secrets chiffrés (ignoré par git)
+├── flipova.app/
+└── flipova.api/
+```
 
-For a first Cloudflare Pages delivery, set `create-project: "true"` for the `ci/lib/cloudflare-pages` step in `ci/ci.yml` and pass an explicit `account-id`. Generate the workflow and its updated library file from CI. The normal deployment path keeps using the existing project by default.
+Corral trouve `repos.txt` dans les dossiers ouverts, leurs sous-dossiers et leurs parents (réglage `corral.starter` pour forcer un chemin, variable `CORRAL_WORKSPACE` pour déplacer les clones). Sans dossier de départ, l'accueil et la vue *Flotte* proposent d'en créer un : `repos.txt` est écrit et les lignes `corral.env`, `corral.vault`, `.corral/` sont ajoutées au `.gitignore`.
 
-## Build and validate
+## Les écrans
 
-Run `npm test` and `npm run package` from this directory. Install the resulting VSIX into a separate VS Code profile and verify activation, webview controls, and repository operations on a disposable project before replacing an existing installation.
+**Démarrer**
+- **Accueil** : progression de la mise en place, état de la forge (laquelle, connecté en tant que qui), de `corral.env`, du coffre, des clones et de la conformité, actions rapides.
 
-## Migrating from the legacy CLI
+**Flotte**
+- **Dépôts** : chaque ligne de `repos.txt` avec son état (non cloné, branche, modifications, avance, retard, conflit), filtres et recherche. Cloner, fetch, pull (avance rapide seulement), activer, désactiver, réordonner, retirer, ouvrir dans l'espace VS Code ou une nouvelle fenêtre, créer un dépôt sur la forge, lister les dépôts de la forge absents de `repos.txt`, repérer les clones absents de `repos.txt`, écrire le fichier `.code-workspace`. Détails : `docs/flotte.md`.
+- **Conformité** : matrice dépôts × contrôles (README, LICENSE, `.env` ignorés et non suivis, ENVIRONMENT.md, Dependabot, CODEOWNERS, contrat CI, pipeline, garde-fou pre-commit, état à jour). Les corrections passent par un aperçu de chaque fichier. Détails : `docs/conformite.md`.
 
-Open an existing repository or import your clones from `repos.txt`. Corral reads the supported legacy project files and can import environment settings, vault entries and audit history. It can generate and apply recognized workflow files and leaves manually edited and unmanaged workflows for review. The CI and manifest services and their templates ship inside the VSIX.
+**Configuration**
+- **Environnement** : les 61 clés connues de `corral.env`, groupées, avec leur source, leur valeur par défaut et leur aide. Les clés sensibles se saisissent masquées. Détails : `docs/environnement.md`.
+- **Coffre** : portée partagée et portée par dépôt, valeurs dev, staging et prod, affichage temporaire, copie, import d'un `.env`, résolution de ce que voit un dépôt, lancement d'une commande avec l'env injecté, publication vers la CI de la forge (secrets et variables GitHub, GitLab, Gitea, Forgejo), `ENVIRONMENT.md`, sauvegarde, changement de phrase de passe. Détails : `docs/coffre.md`.
+- **Style** : formulaire qui habille Corral avec les thèmes, couleurs, polices et logos du pack d'assets (références, rien n'est recopié).
+- **Fichiers du projet** : ceux du dossier de départ (toute la flotte) et ceux du dépôt courant, vérifiés, créés depuis un modèle.
 
-## Install a release
+**Dépôt** (le dépôt courant se choisit en haut de chaque écran ; détails : `docs/depot.md`)
+- **Modifications** : état de la branche, fichiers modifiés, commit.
+- **Branches** : liste avec suivi, position et actions (activer, publier, comparer, renommer, supprimer, nettoyer), graphe de l'historique.
+- **Pull requests**, **Tickets** : listes et création, sur toutes les forges.
+- **Pipelines** : exécutions et journaux d'échec, runners, contrat CI et génération du pipeline.
+- **Versions** : version actuelle, changements depuis, prochaine version conseillée, brouillons, tags.
+- **Documents** : documents issus des modèles du pack d'assets, zones à remplir, schémas, versions, export ; création du pack s'il manque. Détails : `docs/documents.md`.
+- **Parcours**, **Sécurité**, **Outils du dépôt**.
 
-Download the `corral-<version>.vsix` asset from Releases. In VS Code, choose **Extensions: Install from VSIX** from the Command Palette, or run `code --install-extension corral-<version>.vsix`. The source archive and SHA-256 checksums are attached to the same release.
+**Outils**
+- **Assistant** : questions et tâches confiées à un modèle (Anthropic, Gemini, OpenAI, Mistral…) qui agit avec les commandes de Corral, pièces jointes, fichiers du projet, skills des dépôts. Détails : `docs/assistant.md`.
+- **Plugins** : ce qui enrichit Corral, versionné dans le dossier de départ et verrouillé par empreinte ; plugin intégré des environnements de travail ; connecteurs vers des outils open source (stockage S3 et WebDAV, messageries, webhooks, BookStack, Outline, Loki). Détails : `docs/plugins.md`.
+- **Apparence** : thème clair, sombre ou celui de VS Code ; style de l'organisation (couleurs, nom, symbole et police de son pack d'assets, affinés par `corral/theme.json`) ou celui de Corral.
+- **Sorties** : ce que Corral génère dans `.corral/out` (documentation consolidée, rapports, sauvegardes).
+- **Terminal** : le mini terminal `corral`, aussi en dock sous chaque écran. Référence : `docs/terminal.md`.
+- **Commandes** : le catalogue de toutes les commandes, avec leur écran.
+- **Scripts** : des suites de commandes enregistrées et rejouées, plus une bibliothèque de départ. Détails : `docs/scripts.md`.
+- **Historique** : ce que Corral a fait dans cet espace de travail (sans messages de commit, chemins ni valeurs).
+- **Intégrations** : forges, règles d'accès, sauvegardes, runners, journal d'audit.
 
-## Build a public release
+## Exécutions simultanées
 
-Run **Corral release** from GitHub Actions on the default branch. The workflow tests the public source tree and produces a VSIX, a source archive and `SHA256SUMS`. The source archive contains only the extension and its release workflow. It can be imported as the first commit in a separate public repository.
+Une commande lancée deux fois (double clic, panneau et terminal, vue latérale, CLI à côté) ne bloque plus rien : les opérations d'un même dépôt attendent leur tour au lieu d'échouer, une demande identique déjà en cours n'est pas relancée, et `repos.txt`, `corral.env` et `corral.vault` sont protégés par un verrou partagé avec la CLI, repris automatiquement s'il est périmé. Quand git refuse parce qu'un autre git tient `.git/index.lock` (l'extension Git de VS Code rafraîchit souvent), Corral réessaie quelques secondes ; un verrou laissé par un git interrompu se retire avec `corral unlock --repo <nom>`.
 
-In the standalone public repository, run the workflow with **Create a GitHub Release draft** enabled. Review the draft and publish it when ready. The workflow takes the release version from `package.json`.
+## Sécurité
 
-Corral is distributed under the MIT License. See the included LICENSE file.
+- Les valeurs secrètes ne passent jamais par la ligne de commande, les journaux, l'historique du terminal ni les paramètres VS Code : elles sont demandées dans une saisie masquée.
+- Le coffre est chiffré en AES-256-GCM avec une clé dérivée par scrypt. La phrase de passe vient de `CORRAL_VAULT_KEY`, de `~/.corral/key` (mode 600) ou d'une saisie ; elle reste en mémoire et le coffre se reverrouille après `corral.vault.lockMinutes` minutes.
+- Chaque écriture du coffre est atomique et garde les dix dernières sauvegardes.
+- Rien n'est commité ni poussé sans action explicite. Les corrections de conformité montrent chaque fichier avant écriture.
+- Les processus sont lancés sans shell, avec délai et annulation. Les jetons de forge ne sont jamais écrits dans une URL ni dans un remote git.
+
+Voir `docs/securite.md`.
+
+## Commandes VS Code
+
+| Commande | Raccourci |
+|---|---|
+| Corral : Ouvrir Corral | Ctrl+Alt+C |
+| Corral : Ouvrir le terminal Corral | Ctrl+Alt+T |
+| Corral : Dépôts de la flotte, Conformité de la flotte, Environnement, Coffre, Catalogue des commandes, Mini terminal dans le panneau | |
+| Corral : Cloner les dépôts manquants, Fetch sur tous les dépôts, Pull sur tous les dépôts, Vérifier toute la flotte | |
+| Corral : Se connecter à la forge, Déverrouiller le coffre, Verrouiller le coffre, Modifier repos.txt, Modifier corral.env, Ajouter un dépôt à repos.txt | |
+| Corral : Documentation, Mise en place guidée, Actualiser, Paramètres | |
+
+## Réglages
+
+| Réglage | Rôle |
+|---|---|
+| `corral.starter` | Dossier qui contient `repos.txt`. Vide : recherche automatique. |
+| `corral.vault.lockMinutes` | Minutes avant reverrouillage du coffre (15 par défaut). |
+| `corral.gitPath`, `corral.githubCliPath` | Exécutables Git et GitHub CLI (facultatif). |
+| `corral.workspaceRoot` | Dossier supplémentaire de dépôts. |
+| `corral.forgeTypes` | Famille d'API d'une forge auto-hébergée dont l'hôte ne suffit pas (github, gitlab, gitea, forgejo). |
+| `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | Routage et gestion des runners. |
+| `corral.docsAssets`, `corral.docsLanguage` | Habillage et langue source de la documentation. |
+| `corral.auditEndpoint` | Point de livraison HTTPS du journal d'audit. |
+
+## Documentation
+
+Les guides sont livrés avec l'extension, dans le dossier `docs/`. La commande **Corral : Documentation** les ouvre dans l'aperçu Markdown.
+
+- `docs/demarrage.md` : Prise en main
+- `docs/concepts.md` : Concepts (espace de travail, fichiers de départ et de dépôt, sorties, version publique)
+- `docs/plugins.md` : Plugins (système, API, environnements de travail)
+- `docs/assistant.md` : Assistant et skills
+- `docs/forges.md` : Les forges (GitHub, GitLab, Gitea, Forgejo)
+- `docs/flotte.md` : La flotte et repos.txt
+- `docs/conformite.md` : Conformité
+- `docs/environnement.md` : corral.env
+- `docs/coffre.md` : Le coffre
+- `docs/terminal.md` : Terminal et référence des commandes
+- `docs/scripts.md` : Scripts
+- `docs/depot.md` : Écrans du dépôt
+- `docs/documents.md` : Documents et pack d'assets
+- `docs/migration.md` : Venir de l'ancienne CLI
+- `docs/securite.md` : Principes de sécurité
+
+## Construire et valider
+
+Dans ce dossier : `npm test`, puis `npm run package`. Installez le VSIX obtenu dans un profil VS Code séparé et vérifiez l'activation, les écrans et les opérations sur un projet jetable avant de remplacer une installation existante. `npm run font` régénère la police de l'icône de la barre d'état (dépendances à installer à part, voir l'en-tête du script).
+
+## Installer une version
+
+Téléchargez `corral-<version>.vsix` depuis les Releases, puis **Extensions : Installer à partir d'un VSIX** ou `code --install-extension corral-<version>.vsix`. L'archive source et les sommes SHA-256 sont jointes à la même version.
+
+## Publier une version publique
+
+Lancez **Corral release** depuis GitHub Actions sur la branche par défaut. Le workflow teste l'arborescence publique et produit un VSIX, une archive source et `SHA256SUMS`. L'archive ne contient que l'extension et son workflow ; elle peut servir de premier commit d'un dépôt public séparé, où le même workflow crée un brouillon de Release (version lue dans `package.json`).
+
+Corral est distribué sous licence MIT. Voir le fichier LICENSE.

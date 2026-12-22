@@ -1,9 +1,9 @@
 {
   "name": "corral",
-  "displayName": "Corral",
-  "publisher": "flipova",
-  "version": "2.0.0",
-  "description": "A focused development workspace inside VS Code",
+  "displayName": "%displayName%",
+  "publisher": "Flipova",
+  "version": "3.0.0",
+  "description": "%description%",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -12,8 +12,11 @@
     "workspace"
   ],
   "activationEvents": [
-    "onView:corral.home",
-    "onCommand:corral.open"
+    "onStartupFinished",
+    "onCommand:corral.open",
+    "onView:corral.fleet",
+    "onTerminalProfile:corral.terminal",
+    "workspaceContains:**/repos.txt"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -21,42 +24,166 @@
     }
   },
   "categories": [
-    "SCM Providers"
+    "SCM Providers",
+    "Other"
   ],
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "corral",
-          "title": "Corral",
-          "icon": "media/icon.svg"
-        }
-      ]
-    },
-    "views": {
-      "corral": [
-        {
-          "id": "corral.home",
-          "name": "Workspace",
-          "type": "webview"
-        }
-      ]
-    },
     "commands": [
       {
         "command": "corral.open",
-        "title": "Open workspace",
-        "category": "Corral"
+        "title": "%cmd.open%",
+        "category": "%category%",
+        "icon": "$(corral-mark)"
+      },
+      {
+        "command": "corral.public",
+        "title": "%cmd.public%",
+        "category": "%category%",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "corral.initWorkspace",
+        "title": "%cmd.initWorkspace%",
+        "category": "%category%",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "corral.attach",
+        "title": "%cmd.attach%",
+        "category": "%category%",
+        "icon": "$(screen-normal)"
+      },
+      {
+        "command": "corral.detach",
+        "title": "%cmd.detach%",
+        "category": "%category%",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "corral.fleet",
+        "title": "%cmd.fleet%",
+        "category": "%category%",
+        "icon": "$(repo)"
+      },
+      {
+        "command": "corral.conformity",
+        "title": "%cmd.conformity%",
+        "category": "%category%",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "corral.environment",
+        "title": "%cmd.environment%",
+        "category": "%category%",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "corral.vault",
+        "title": "%cmd.vault%",
+        "category": "%category%",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "corral.commands",
+        "title": "%cmd.commands%",
+        "category": "%category%",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "corral.terminal",
+        "title": "%cmd.terminal%",
+        "category": "%category%",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "corral.miniTerminal",
+        "title": "%cmd.miniTerminal%",
+        "category": "%category%",
+        "icon": "$(console)"
+      },
+      {
+        "command": "corral.cloneAll",
+        "title": "%cmd.cloneAll%",
+        "category": "%category%",
+        "icon": "$(repo-clone)"
+      },
+      {
+        "command": "corral.fetchAll",
+        "title": "%cmd.fetchAll%",
+        "category": "%category%",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "corral.pullAll",
+        "title": "%cmd.pullAll%",
+        "category": "%category%",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "corral.doctor",
+        "title": "%cmd.doctor%",
+        "category": "%category%",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "corral.forge",
+        "title": "%cmd.forge%",
+        "category": "%category%",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "corral.vaultUnlock",
+        "title": "%cmd.vaultUnlock%",
+        "category": "%category%",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "corral.vaultLock",
+        "title": "%cmd.vaultLock%",
+        "category": "%category%",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "corral.editRepos",
+        "title": "%cmd.editRepos%",
+        "category": "%category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "corral.editEnv",
+        "title": "%cmd.editEnv%",
+        "category": "%category%",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "corral.addRepo",
+        "title": "%cmd.addRepo%",
+        "category": "%category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "corral.guide",
+        "title": "%cmd.guide%",
+        "category": "%category%",
+        "icon": "$(mortar-board)"
+      },
+      {
+        "command": "corral.docs",
+        "title": "%cmd.docs%",
+        "category": "%category%",
+        "icon": "$(book)"
       },
       {
         "command": "corral.refresh",
-        "title": "Refresh",
-        "category": "Corral"
+        "title": "%cmd.refresh%",
+        "category": "%category%",
+        "icon": "$(refresh)"
       },
       {
         "command": "corral.settings",
-        "title": "Settings",
-        "category": "Corral"
+        "title": "%cmd.settings%",
+        "category": "%category%",
+        "icon": "$(gear)"
       }
     ],
     "configuration": {
@@ -74,6 +201,7 @@
         },
         "corral.githubCliPath": {
           "type": "string",
+          "scope": "machine",
           "default": "gh",
           "description": "Optional GitHub CLI executable."
         },
@@ -98,6 +226,43 @@
           "default": [],
           "scope": "machine",
           "description": "User systemd services on the extension host that Corral may start, stop or restart after confirmation."
+        },
+        "corral.skillFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Other folders where skills are kept in the repositories (besides .claude/skills, .agents/skills and skills)."
+        },
+        "corral.theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "light",
+            "dark"
+          ],
+          "enumDescriptions": [
+            "Follow the theme of VS Code",
+            "Always light",
+            "Always dark"
+          ],
+          "default": "auto",
+          "description": "Theme of the Corral tab."
+        },
+        "corral.style": {
+          "type": "string",
+          "enum": [
+            "organization",
+            "corral"
+          ],
+          "enumDescriptions": [
+            "Colors, name, logo and font of the organization, from its assets pack (and corral/theme.json there)",
+            "The style of Corral"
+          ],
+          "default": "organization",
+          "description": "Whose style Corral wears."
         },
         "corral.docsAssets": {
           "type": "string",
@@ -128,13 +293,321 @@
           "default": "",
           "scope": "machine",
           "description": "Central HTTPS endpoint for manual audit delivery."
+        },
+        "corral.starter": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%cfg.starter%"
+        },
+        "corral.vault.lockMinutes": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "maximum": 480,
+          "markdownDescription": "%cfg.lock%"
+        },
+        "corral.mode": {
+          "type": "string",
+          "enum": [
+            "",
+            "full",
+            "simple"
+          ],
+          "default": "",
+          "enumDescriptions": [
+            "%config.mode.unset%",
+            "%config.mode.full%",
+            "%config.mode.simple%"
+          ],
+          "description": "%config.mode%"
         }
       }
-    }
+    },
+    "icons": {
+      "corral-mark": {
+        "description": "Corral",
+        "default": {
+          "fontPath": "media/corral-icons.woff",
+          "fontCharacter": "\\E000"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "corral",
+          "title": "%container%",
+          "icon": "media/corral.svg"
+        }
+      ]
+    },
+    "views": {
+      "corral": [
+        {
+          "type": "webview",
+          "id": "corral.fleet",
+          "name": "%view.fleet%",
+          "icon": "media/corral.svg",
+          "contextualTitle": "Corral"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "corral.open",
+          "when": "view == corral.fleet",
+          "group": "navigation@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "corral.cloneAll",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.fetchAll",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.pullAll",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.doctor",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.editRepos",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.editEnv",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.vaultUnlock",
+          "when": "corral.hasStarter"
+        },
+        {
+          "command": "corral.vaultLock",
+          "when": "corral.vaultOpen"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "corral.open",
+          "when": "resourceFilename == repos.txt || resourceFilename == corral.env || resourceFilename == corral.vault",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "corral.detach",
+          "when": "activeWebviewPanelId == 'corral.workspace'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "corral.attach",
+          "when": "activeWebviewPanelId == 'corral.workspace'",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "corral.open",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c"
+      },
+      {
+        "command": "corral.terminal",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t"
+      }
+    ],
+    "terminal": {
+      "profiles": [
+        {
+          "id": "corral.terminal",
+          "title": "Corral",
+          "icon": "media/corral.svg"
+        }
+      ]
+    },
+    "walkthroughs": [
+      {
+        "id": "corral.start",
+        "title": "%walk.title%",
+        "description": "%walk.description%",
+        "steps": [
+          {
+            "id": "starter",
+            "title": "%walk.starter%",
+            "description": "%walk.starter.d%",
+            "media": {
+              "markdown": "media/walkthrough/starter.md"
+            },
+            "completionEvents": [
+              "onContext:corral.hasStarter"
+            ]
+          },
+          {
+            "id": "forge",
+            "title": "%walk.forge%",
+            "description": "%walk.forge.d%",
+            "media": {
+              "markdown": "media/walkthrough/forge.md"
+            },
+            "completionEvents": [
+              "onCommand:corral.forge"
+            ]
+          },
+          {
+            "id": "env",
+            "title": "%walk.env%",
+            "description": "%walk.env.d%",
+            "media": {
+              "markdown": "media/walkthrough/env.md"
+            },
+            "completionEvents": [
+              "onCommand:corral.environment"
+            ]
+          },
+          {
+            "id": "vault",
+            "title": "%walk.vault%",
+            "description": "%walk.vault.d%",
+            "media": {
+              "markdown": "media/walkthrough/vault.md"
+            },
+            "completionEvents": [
+              "onContext:corral.vaultOpen"
+            ]
+          },
+          {
+            "id": "clone",
+            "title": "%walk.clone%",
+            "description": "%walk.clone.d%",
+            "media": {
+              "markdown": "media/walkthrough/clone.md"
+            },
+            "completionEvents": [
+              "onCommand:corral.cloneAll"
+            ]
+          },
+          {
+            "id": "conformity",
+            "title": "%walk.conformity%",
+            "description": "%walk.conformity.d%",
+            "media": {
+              "markdown": "media/walkthrough/conformity.md"
+            },
+            "completionEvents": [
+              "onCommand:corral.doctor"
+            ]
+          },
+          {
+            "id": "terminal",
+            "title": "%walk.terminal%",
+            "description": "%walk.terminal.d%",
+            "media": {
+              "markdown": "media/walkthrough/terminal.md"
+            },
+            "completionEvents": [
+              "onCommand:corral.terminal"
+            ]
+          }
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          "**/corral.policy.json"
+        ],
+        "url": "./data/schemas/policy.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.work.json"
+        ],
+        "url": "./data/schemas/work.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.licenses.json"
+        ],
+        "url": "./data/schemas/licenses.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.ecosystems.json"
+        ],
+        "url": "./data/schemas/ecosystems.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.ai.json"
+        ],
+        "url": "./data/schemas/ai.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.product.json"
+        ],
+        "url": "./data/schemas/product.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.release.json"
+        ],
+        "url": "./data/schemas/release.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/product.organization.json"
+        ],
+        "url": "./data/schemas/organization.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/legal/profile.json"
+        ],
+        "url": "./data/schemas/legal.schema.json"
+      }
+    ]
   },
   "scripts": {
     "test": "node --test test/*.test.cjs",
-    "package": "npx --yes @vscode/vsce@3.6.2 package --no-dependencies --allow-missing-repository"
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository",
+    "font": "node scripts/icon-font.cjs"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#000091",
+    "theme": "dark"
+  },
+  "keywords": [
+    "corral",
+    "fleet",
+    "multi-repo",
+    "monorepo",
+    "vault",
+    "dotenv",
+    "secrets",
+    "conformity",
+    "github",
+    "pipelines",
+    "Flipova",
+    "gitlab",
+    "gitea",
+    "forgejo",
+    "codeberg"
+  ],
+  "author": {
+    "name": "Flipova"
+  }
 }

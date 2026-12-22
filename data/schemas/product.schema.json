@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.product.json",
+  "description": "The product sheet of this repository: read by documents, releases and tasks.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "description": "Name of the product.",
+      "default": "",
+      "type": "string"
+    },
+    "description": {
+      "description": "One sentence on what it is.",
+      "default": "",
+      "type": "string"
+    },
+    "version": {
+      "description": "Only for a project with no manifest and no release tag yet (generic): its starting version. Otherwise the version comes from package.json, pyproject.toml or Cargo.toml, or from the release tag: never copy it here.",
+      "default": "0.1.0",
+      "type": "string"
+    },
+    "type": {
+      "description": "Kind of product: application, library, service, site…",
+      "default": "",
+      "type": "string"
+    },
+    "stack": {
+      "description": "Technologies used.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "owners": {
+      "description": "People responsible (the first is the owner of new documents).",
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "commands": {
+      "description": "Task → command, winning over detection.",
+      "default": {
+        "test": "make check"
+      },
+      "type": "object"
+    }
+  }
+}

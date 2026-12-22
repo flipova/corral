@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
-const { semverTag } = require('./project.cjs');
+const { splitTag } = require('./project.cjs');
 function commandEnvironment(environment = process.env) {
   const env = { ...environment, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
   const count = Number(env.GIT_CONFIG_COUNT || 0);
@@ -40,6 +40,9 @@ async function command(bin, cwd, args, stdin) {
     const { stdout } = await operation;
     return stdout.endsWith('\0') ? stdout : stdout.trimEnd();
   } catch (e) {
+    if (e.code === 'ENOENT') throw Object.assign(new Error('Executable or working directory not found.'), {code:e.code});
+    if (/gh auth login|not logged into any github/i.test(e.stderr || ''))
+      throw Object.assign(new Error('Sign in to GitHub CLI before continuing.'), {code:'GH_LOGIN'});
     if (stdin !== undefined) throw new Error('GitHub CLI could not complete the request. Check authentication and permissions.');
     const message = String(e.stderr || e.message).trim();
     const status = /\bHTTP (\d{3})\b/.exec(message)?.[1];
@@ -67,8 +70,20 @@ function parseStatus(raw) {
   return state;
 }
 function numeric(id) { const s = String(id); if (!/^\d+$/.test(s)) throw new Error('Invalid identifier'); return s; }
+const { createQueue, retryGitLock } = require('./queue.cjs');
+
 function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
-  const g = (dir, ...args) => run(git, dir, args);
+  const invoke = run;
+  run = async (bin, dir, ...args) => {
+    try { return await invoke(bin, dir, ...args); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (dir && !(await fs.stat(dir).catch(()=>null))?.isDirectory()) throw Error('Repository directory not found. Refresh projects.');
+      if (bin === gh) throw Object.assign(Error('GitHub CLI not found. Install gh or correct corral.githubCliPath.'),{code:'GH_MISSING'});
+      throw Error('Git not found. Check corral.gitPath.');
+    }
+  };
+  const g = (dir, ...args) => retryGitLock(() => run(git, dir, args));
   const githubRepository = async dir => {
     const origin = await g(dir, 'remote', 'get-url', 'origin');
     const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin);
@@ -76,7 +91,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     return match[1];
   };
   const h = async (dir, ...args) => run(gh, dir, [...args, '--repo', await githubRepository(dir)]);
-  const locks = new Set();
+  const queue = createQueue();
   async function status(dir) {
     const s = parseStatus(await g(dir, 'status', '--porcelain=v2', '--branch', '-z'));
     for (const ref of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD']) {
@@ -96,10 +111,9 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     if (!s.branch || s.branch === '(detached)' || s.conflict) throw new Error('Resolve the active Git operation or switch to a branch first.');
     if (clean && s.files.length) throw new Error('Save your local changes first.');
   }
-  async function exclusive(dir, task) {
-    if (locks.has(dir)) throw new Error('An operation is already running on this repository.');
-    locks.add(dir);
-    try { return await task(); } finally { locks.delete(dir); }
+  /** Operations that change a repository run one after the other (they wait, they never fail for being second). */
+  function exclusive(dir, task) {
+    return queue.run(dir, task);
   }
   return {
     remoteProjects: async (dir, owner) => {
@@ -293,15 +307,15 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     createIssue: (dir, title, body) => exclusive(dir, async () => h(dir, 'issue', 'create', '--title', title, '--body', body)),
     createRelease: (dir, tag, notes) => exclusive(dir, async () => {
       const s = await status(dir); guard(s, true);
-      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      if (!splitTag(tag)) throw new Error('Use a release tag: SemVer, with an optional prefix (v1.2.0, app@1.2.0).');
       await g(dir, 'fetch', 'origin', '--tags');
       if (await g(dir, 'show-ref', '--verify', 'refs/tags/' + tag).then(() => true, () => false)) throw new Error('Tag already exists. Choose a new version.');
       const base = await defaultBranch(dir);
       const sha = await g(dir, 'rev-parse', 'refs/remotes/origin/' + base);
-      return h(dir, 'release', 'create', tag, '--target', sha, '--title', tag, '--notes', notes, '--draft', ...(semverTag.exec(tag)[4] ? ['--prerelease'] : []));
+      return h(dir, 'release', 'create', tag, '--target', sha, '--title', tag, '--notes', notes, '--draft', ...(splitTag(tag).pre ? ['--prerelease'] : []));
     }),
     recoverRelease: (dir, tag, notes) => exclusive(dir, async () => {
-      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      if (!splitTag(tag)) throw new Error('Use a release tag: SemVer, with an optional prefix (v1.2.0, app@1.2.0).');
       const ref = 'refs/tags/' + tag;
       const tags = await g(dir, 'ls-remote', '--tags', 'origin', ref);
       if (!tags.split('\n').some(line => line.split('\t')[1] === ref)) {
@@ -315,11 +329,11 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
         if (!/^release not found$/i.test(error.message.trim())) throw error;
       }
       const url = await h(dir, 'release', 'create', tag, '--verify-tag', '--title', tag,
-        '--notes', notes, '--draft', ...(semverTag.exec(tag)[4] ? ['--prerelease'] : []));
+        '--notes', notes, '--draft', ...(splitTag(tag).pre ? ['--prerelease'] : []));
       return { url, created: true, draft: true };
     }),
     publishRelease: (dir, tag) => exclusive(dir, async () => {
-      if (!semverTag.test(tag)) throw new Error('Use a SemVer tag.');
+      if (!splitTag(tag)) throw new Error('Use a release tag: SemVer, with an optional prefix (v1.2.0, app@1.2.0).');
       const release = JSON.parse(await h(dir, 'release', 'view', tag, '--json', 'tagName,isDraft'));
       if (release.tagName !== tag || !release.isDraft) {
         throw new Error('Choose an existing draft release.');

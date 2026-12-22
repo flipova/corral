@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Themes of a local assets pack, written by Corral: each role (primary, foreground, border…) points to a token of
+  tokens.xml. Change the tokens to change the brand; add themes if you need more than light and dark.
+-->
+<themes register="themes">
+    <items>
+        <theme id="light" mode="light" variant="default">
+            <roles>
+                <role id="background">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="card">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="card-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="popover">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="popover-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="primary">
+                    <ref>$ref.tokens.color.primary.600</ref>
+                </role>
+                <role id="primary-foreground">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="secondary">
+                    <ref>$ref.tokens.color.neutral.100</ref>
+                </role>
+                <role id="secondary-foreground">
+                    <ref>$ref.tokens.color.neutral.800</ref>
+                </role>
+                <role id="muted">
+                    <ref>$ref.tokens.color.neutral.50</ref>
+                </role>
+                <role id="muted-foreground">
+                    <ref>$ref.tokens.color.neutral.600</ref>
+                </role>
+                <role id="accent">
+                    <ref>$ref.tokens.color.primary.50</ref>
+                </role>
+                <role id="accent-foreground">
+                    <ref>$ref.tokens.color.primary.800</ref>
+                </role>
+                <role id="border">
+                    <ref>$ref.tokens.color.neutral.200</ref>
+                </role>
+                <role id="input">
+                    <ref>$ref.tokens.color.neutral.300</ref>
+                </role>
+                <role id="ring">
+                    <ref>$ref.tokens.color.primary.400</ref>
+                </role>
+                <role id="success">
+                    <ref>$ref.tokens.color.success.600</ref>
+                </role>
+                <role id="success-foreground">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="warning">
+                    <ref>$ref.tokens.color.warning.500</ref>
+                </role>
+                <role id="warning-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="error">
+                    <ref>$ref.tokens.color.error.600</ref>
+                </role>
+                <role id="error-foreground">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="destructive">
+                    <ref>$ref.tokens.color.error.600</ref>
+                </role>
+                <role id="destructive-foreground">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+                <role id="info">
+                    <ref>$ref.tokens.color.info.600</ref>
+                </role>
+                <role id="info-foreground">
+                    <ref>$ref.tokens.color.white</ref>
+                </role>
+            </roles>
+        </theme>
+        <theme id="dark" mode="dark" variant="default">
+            <roles>
+                <role id="background">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="foreground">
+                    <ref>$ref.tokens.color.neutral.50</ref>
+                </role>
+                <role id="card">
+                    <ref>$ref.tokens.color.neutral.800</ref>
+                </role>
+                <role id="card-foreground">
+                    <ref>$ref.tokens.color.neutral.50</ref>
+                </role>
+                <role id="popover">
+                    <ref>$ref.tokens.color.neutral.800</ref>
+                </role>
+                <role id="popover-foreground">
+                    <ref>$ref.tokens.color.neutral.50</ref>
+                </role>
+                <role id="primary">
+                    <ref>$ref.tokens.color.primary.300</ref>
+                </role>
+                <role id="primary-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="secondary">
+                    <ref>$ref.tokens.color.neutral.700</ref>
+                </role>
+                <role id="secondary-foreground">
+                    <ref>$ref.tokens.color.neutral.50</ref>
+                </role>
+                <role id="muted">
+                    <ref>$ref.tokens.color.neutral.800</ref>
+                </role>
+                <role id="muted-foreground">
+                    <ref>$ref.tokens.color.neutral.400</ref>
+                </role>
+                <role id="accent">
+                    <ref>$ref.tokens.color.primary.900</ref>
+                </role>
+                <role id="accent-foreground">
+                    <ref>$ref.tokens.color.primary.100</ref>
+                </role>
+                <role id="border">
+                    <ref>$ref.tokens.color.neutral.700</ref>
+                </role>
+                <role id="input">
+                    <ref>$ref.tokens.color.neutral.600</ref>
+                </role>
+                <role id="ring">
+                    <ref>$ref.tokens.color.primary.400</ref>
+                </role>
+                <role id="success">
+                    <ref>$ref.tokens.color.success.400</ref>
+                </role>
+                <role id="success-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="warning">
+                    <ref>$ref.tokens.color.warning.400</ref>
+                </role>
+                <role id="warning-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="error">
+                    <ref>$ref.tokens.color.error.400</ref>
+                </role>
+                <role id="error-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="destructive">
+                    <ref>$ref.tokens.color.error.400</ref>
+                </role>
+                <role id="destructive-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+                <role id="info">
+                    <ref>$ref.tokens.color.info.400</ref>
+                </role>
+                <role id="info-foreground">
+                    <ref>$ref.tokens.color.neutral.900</ref>
+                </role>
+            </roles>
+        </theme>
+    </items>
+</themes>

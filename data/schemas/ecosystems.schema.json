@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.ecosystems.json",
+  "description": "Languages Corral does not know, declared as data: one entry per language.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": {
+    "type": "object",
+    "properties": {
+      "label": {
+        "description": "Name shown.",
+        "default": "",
+        "type": "string"
+      },
+      "markers": {
+        "description": "Files that reveal the language at the root (globs allowed).",
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "commands": {
+        "description": "Task → command: install, lint, format, test, build, audit…",
+        "default": {},
+        "type": "object"
+      },
+      "setup": {
+        "description": "Commands of the pipeline that install the toolchain.",
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "purl": {
+        "description": "Package type in the inventory (purl).",
+        "default": "generic",
+        "type": "string"
+      },
+      "deliverable": {
+        "description": "What a release delivers.",
+        "default": "binary",
+        "enum": [
+          "binary",
+          "package",
+          "image",
+          "site",
+          "none"
+        ]
+      }
+    },
+    "required": [
+      "markers",
+      "commands"
+    ]
+  }
+}

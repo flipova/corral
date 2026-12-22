@@ -1,0 +1,77 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { vscode, context } = require('./helpers/vscode-mock.cjs');
+const D = require('../core/documents.cjs');
+const { createHost } = require('../host.cjs');
+
+async function workspace(t) {
+  const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-host-'));
+  t.after(() => fs.rm(ws, { recursive: true, force: true }));
+  const st = path.join(ws, 'starter');
+  await fs.mkdir(st);
+  execFileSync('git', ['init', '-q'], { cwd: st });
+  await fs.writeFile(path.join(st, 'repos.txt'), 'acme.api\n');
+  await fs.writeFile(path.join(st, 'corral.env'), 'CORRAL_ORG=acme\n');
+  await fs.mkdir(path.join(ws, 'acme.api'));
+  await D.scaffoldPack(path.join(ws, 'acme.local.assets'), { org: 'acme', local: true });
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(st) }];
+  const msgs = [];
+  const view = { postMessage: async m => { msgs.push(m); return true; } };
+  const host = createHost(context, { engine: () => ({ status: async () => ({ files: [] }) }), ghPath: () => 'gh', gitPath: () => 'git', onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
+  await host.handle(view, { type: 'fleet:refresh' });
+  return { ws, st, host, view, msgs };
+}
+
+test('the style saved in the pack is read back and applied', async t => {
+  const { ws, host, view, msgs } = await workspace(t);
+  await host.handle(view, { type: 'look:save', values: { name: 'Acme', themeLight: 'light', themeDark: 'dark', accentLight: 'token:primary.700', accentDark: '', font: 'token:serif', logo: 'visuals/logos/mark.svg', radius: 0, density: 'compact' } });
+  const saved = JSON.parse(await fs.readFile(path.join(ws, 'acme.local.assets', 'corral', 'theme.json'), 'utf8'));
+  assert.equal(saved.accent.light, 'token:primary.700'); assert.equal(saved.font, 'token:serif'); assert.equal(saved.radius, 0);
+  const cat = msgs.filter(m => m.type === 'look:catalog').at(-1).data;
+  assert.equal(cat.current.logo, 'visuals/logos/mark.svg'); assert.ok(cat.saved);
+  const look = msgs.filter(m => m.type === 'fleet').at(-1).appearance;
+  assert.equal(look.brand.radius, 0); assert.equal(look.brand.density, 'compact'); assert.match(look.brand.font, /Georgia/);
+});
+
+test('the workspace file keeps the assets pack found and the folders of the fleet', async t => {
+  const { ws, st, host, view } = await workspace(t);
+  await host.handle(view, { type: 'fleet:workspace' });
+  const file = (await fs.readdir(ws)).find(f => f.endsWith('.code-workspace'));
+  const folders = JSON.parse(await fs.readFile(path.join(ws, file), 'utf8')).folders.map(f => f.path);
+  assert.ok(folders.includes('acme.local.assets'), 'the local pack is in the workspace, even when not listed');
+  assert.ok(folders.includes('acme.api'), 'a listed folder that is not a clone yet stays');
+  assert.ok(folders.includes('starter'));
+});
+
+test('the simple mode manages the open git folders without writing any file of Corral in them', async t => {
+  const { settings } = require('./helpers/vscode-mock.cjs');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-simple-'));
+  const store = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-store-'));
+  t.after(async () => { settings.mode = ''; delete context.globalStorageUri; await fs.rm(root, { recursive: true, force: true }); await fs.rm(store, { recursive: true, force: true }); });
+  for (const n of ['web', 'api']) {
+    await fs.mkdir(path.join(root, n));
+    execFileSync('git', ['init', '-q'], { cwd: path.join(root, n) });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/' + n + '.git'], { cwd: path.join(root, n) });
+  }
+  const before = (await fs.readdir(root)).sort();
+  settings.mode = 'simple';
+  context.globalStorageUri = vscode.Uri.file(store);
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+  const msgs = [];
+  const view = { postMessage: async m => { msgs.push(m); return true; } };
+  const host = createHost(context, { engine: () => ({ status: async () => ({ files: [] }) }), ghPath: () => 'gh', gitPath: () => 'git', onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
+  await host.handle(view, { type: 'fleet:refresh' });
+  const fleet = msgs.filter(m => m.type === 'fleet').at(-1);
+  assert.equal(fleet.mode, 'simple');
+  assert.ok(fleet.where.simple);
+  assert.deepEqual(fleet.repos.map(r => r.name).sort(), ['api', 'web']);
+  assert.match(await fs.readFile(path.join(store, 'simple', 'corral.env'), 'utf8'), /CORRAL_ORG=acme/, 'the organization comes from the origin');
+  assert.deepEqual((await fs.readdir(root)).sort(), before, 'nothing written next to the repositories');
+  for (const n of ['web', 'api']) assert.deepEqual((await fs.readdir(path.join(root, n))).sort(), ['.git']);
+  assert.ok((await fs.readdir(path.join(store, 'simple'))).includes('repos.txt'));
+});

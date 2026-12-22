@@ -1,0 +1,72 @@
+name: vscode-marketplace
+description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a missing credential skips that registry with a notice.'
+inputs:
+  registries:
+    description: 'marketplace, openvsx or both, comma separated'
+    default: 'marketplace,openvsx'
+  ovsx-token:
+    description: 'Open VSX access token. Pass it as a secret of the environment'
+    default: ''
+  vsce-token:
+    description: 'Marketplace personal access token, only where Trusted Publishing is not set up. Pass it as a secret'
+    default: ''
+  working-directory:
+    description: 'Directory of the extension'
+    default: '.'
+  dependencies:
+    description: 'true to package the node_modules dependencies'
+    default: 'false'
+  vsce-version:
+    description: '@vscode/vsce version (npm package)'
+    default: '4.1.1'
+  ovsx-version:
+    description: 'ovsx version (npm package)'
+    default: '1.5.0'
+runs:
+  using: composite
+  steps:
+    - name: Package and publish the extension
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VM_REGISTRIES: ${{ inputs.registries }}
+        VM_DEPS: ${{ inputs.dependencies }}
+        VM_VSCE: ${{ inputs.vsce-version }}
+        VM_OVSX: ${{ inputs.ovsx-version }}
+        OVSX_PAT: ${{ inputs.ovsx-token }}
+        VSCE_PAT: ${{ inputs.vsce-token }}
+      run: |
+        set -euo pipefail
+        [ -n "$OVSX_PAT" ] && echo "::add-mask::$OVSX_PAT"
+        [ -n "$VSCE_PAT" ] && echo "::add-mask::$VSCE_PAT"
+        name=$(node -p "require('./package.json').name")
+        publisher=$(node -p "require('./package.json').publisher || ''")
+        version=$(node -p "require('./package.json').version")
+        [ -n "$publisher" ] || { echo "::error::package.json has no publisher: the Marketplace and Open VSX need one"; exit 1; }
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, nothing is published (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
+          exit 0
+        fi
+        channel="${RELEASE_CHANNEL:-latest}"
+        pre=(); [ "$channel" != "latest" ] && pre=(--pre-release)
+        deps=(--no-dependencies); [ "$VM_DEPS" = true ] && deps=()
+        vsix="$RUNNER_TEMP/$name-$version.vsix"
+        npx --yes "@vscode/vsce@$VM_VSCE" package "${deps[@]}" "${pre[@]}" --out "$vsix"
+        echo "Packaged $publisher.$name $version (${channel})"
+        if [[ ",$VM_REGISTRIES," == *",marketplace,"* ]]; then
+          if [ -n "$VSCE_PAT" ]; then
+            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT"
+          elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            npx --yes "@vscode/vsce@$VM_VSCE" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate --oidc || { echo "::error::Marketplace refused the publication: declare a Trusted Publishing policy for this repository and this workflow file (marketplace.visualstudio.com/manage, publisher $publisher, Trusted Publishing)"; exit 1; }
+          else
+            echo "::notice::Marketplace skipped: no id-token (permissions id-token: write) and no vsce-token"
+          fi
+        fi
+        if [[ ",$VM_REGISTRIES," == *",openvsx,"* ]]; then
+          if [ -n "$OVSX_PAT" ]; then
+            npx --yes "ovsx@$VM_OVSX" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT"
+          else
+            echo "::notice::Open VSX skipped: the secret OVSX_PAT is not passed as ovsx-token (https://open-vsx.org/user-settings/tokens)"
+          fi
+        fi
+        echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true

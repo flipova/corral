@@ -454,7 +454,7 @@ export function loadDeclared(dir) {
         return [];
     const added = [];
     for (const [id, d] of Object.entries(decl)) {
-        if (!d || typeof d !== 'object')
+        if (!d || typeof d !== 'object' || id.startsWith('$'))
             continue;
         const markers = d.markers ?? [];
         registerEcosystem(id, {

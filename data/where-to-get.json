@@ -1,0 +1,411 @@
+{
+  "$doc": "Where to get each key, token and setting that Corral asks for: one place to keep up to date. env: keys of corral.env; ai: keys of the assistant per provider; forge: tokens per kind of forge ({host} is the host of the fleet); connectors: per connector, per service, and per field (<connector>.field.<field>: what to put there and where to find it); ci: credentials of the sub-workflows; plugins: per plugin and topic. Each entry: url, and optionally en/fr (what to create there).",
+  "env": {
+    "GITHUB_TOKEN": {
+      "url": "https://github.com/settings/personal-access-tokens/new",
+      "en": "Fine-grained token: Contents, Pull requests, Actions, Administration, Secrets",
+      "fr": "Jeton à granularité fine : Contents, Pull requests, Actions, Administration, Secrets"
+    },
+    "CORRAL_ORG": {
+      "url": "https://github.com/settings/organizations"
+    },
+    "CORRAL_HOST": {
+      "url": "https://github.com"
+    },
+    "CORRAL_API_URL": {
+      "url": "https://api.github.com"
+    },
+    "CORRAL_OWNER": {
+      "url": "https://github.com/orgs/<org>/teams"
+    },
+    "CORRAL_TEAM": {
+      "url": "https://github.com/orgs/<org>/teams"
+    },
+    "CORRAL_APPROVERS": {
+      "url": "https://github.com/<user>"
+    },
+    "CORRAL_COLLABORATOR": {
+      "url": "https://github.com/<user>"
+    },
+    "CORRAL_REVIEWS": {
+      "url": "https://github.com/<org>/<repo>/settings/rules"
+    },
+    "CORRAL_NODE": {
+      "url": "https://nodejs.org/en/download"
+    },
+    "CORRAL_TRACKER_URL": {
+      "url": "https://app.plane.so/<workspace>"
+    },
+    "CORRAL_AUTOLINK_URL": {
+      "url": "https://your-org.atlassian.net/browse/ABC-<num>"
+    },
+    "CORRAL_WEBHOOK_URL": {
+      "url": "https://github.com/<org>/<repo>/settings/hooks/new"
+    },
+    "CORRAL_FUNDING": {
+      "url": "https://github.com/<org>/<repo>/settings"
+    },
+    "ANTHROPIC_API_KEY": {
+      "url": "https://console.anthropic.com/settings/keys"
+    },
+    "OPENAI_API_KEY": {
+      "url": "https://platform.openai.com/api-keys"
+    },
+    "GEMINI_API_KEY": {
+      "url": "https://aistudio.google.com/apikey"
+    },
+    "MISTRAL_API_KEY": {
+      "url": "https://console.mistral.ai/api-keys"
+    },
+    "GROQ_API_KEY": {
+      "url": "https://console.groq.com/keys"
+    },
+    "OPENROUTER_API_KEY": {
+      "url": "https://openrouter.ai/settings/keys"
+    },
+    "DEEPSEEK_API_KEY": {
+      "url": "https://platform.deepseek.com/api_keys"
+    },
+    "TOGETHER_API_KEY": {
+      "url": "https://api.together.ai/settings/api-keys"
+    },
+    "XAI_API_KEY": {
+      "url": "https://console.x.ai"
+    },
+    "CORRAL_TOKEN": {
+      "forge": true,
+      "en": "A token of the forge of the fleet",
+      "fr": "Un jeton de la forge de la flotte"
+    }
+  },
+  "ai": {
+    "anthropic": "https://console.anthropic.com/settings/keys",
+    "gemini": "https://aistudio.google.com/apikey",
+    "openai": "https://platform.openai.com/api-keys",
+    "mistral": "https://console.mistral.ai/api-keys",
+    "groq": "https://console.groq.com/keys",
+    "openrouter": "https://openrouter.ai/settings/keys",
+    "deepseek": "https://platform.deepseek.com/api_keys",
+    "together": "https://api.together.ai/settings/api-keys",
+    "xai": "https://console.x.ai",
+    "custom": ""
+  },
+  "forge": {
+    "github": {
+      "url": "https://{host}/settings/personal-access-tokens/new",
+      "en": "Fine-grained personal access token",
+      "fr": "Jeton personnel à granularité fine"
+    },
+    "gitlab": {
+      "url": "https://{host}/-/user_settings/personal_access_tokens",
+      "en": "Personal access token, scope api",
+      "fr": "Jeton d’accès personnel, portée api"
+    },
+    "gitea": {
+      "url": "https://{host}/user/settings/applications",
+      "en": "Access token (repository, organization: read and write)",
+      "fr": "Jeton d’accès (dépôt, organisation : lecture et écriture)"
+    },
+    "forgejo": {
+      "url": "https://{host}/user/settings/applications",
+      "en": "Access token (repository, organization: read and write)",
+      "fr": "Jeton d’accès (dépôt, organisation : lecture et écriture)"
+    }
+  },
+  "connectors": {
+    "s3": {
+      "url": "https://min.io/docs/minio/linux/administration/identity-access-management/minio-user-management.html",
+      "en": "Access keys of the storage (MinIO: Access Keys; AWS: IAM security credentials)",
+      "fr": "Clés d’accès du stockage (MinIO : Access Keys ; AWS : identifiants IAM)"
+    },
+    "s3.aws": {
+      "url": "https://console.aws.amazon.com/iam/home#/security_credentials"
+    },
+    "s3.r2": {
+      "url": "https://developers.cloudflare.com/r2/api/tokens/"
+    },
+    "s3.scaleway": {
+      "url": "https://console.scaleway.com/iam/api-keys"
+    },
+    "s3.ovh": {
+      "url": "https://help.ovhcloud.com/csm/en-public-cloud-storage-s3-getting-started-object-storage"
+    },
+    "s3.backblaze": {
+      "url": "https://secure.backblaze.com/app_keys.htm"
+    },
+    "s3.garage": {
+      "url": "https://garagehq.deuxfleurs.fr/documentation/quick-start/"
+    },
+    "webdav": {
+      "url": "https://docs.nextcloud.com/server/latest/user_manual/en/session_management.html",
+      "en": "Nextcloud: Settings, Security, create an app password; the WebDAV address is in Files, Settings",
+      "fr": "Nextcloud : Paramètres, Sécurité, créer un mot de passe d’application ; l’adresse WebDAV est dans Fichiers, Paramètres"
+    },
+    "chat.mattermost": {
+      "url": "https://developers.mattermost.com/integrate/webhooks/incoming/"
+    },
+    "chat.rocketchat": {
+      "url": "https://docs.rocket.chat/docs/integrations"
+    },
+    "chat.slack": {
+      "url": "https://api.slack.com/messaging/webhooks"
+    },
+    "chat.discord": {
+      "url": "https://support.discord.com/hc/en-us/articles/228383668"
+    },
+    "chat.teams": {
+      "url": "https://learn.microsoft.com/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook"
+    },
+    "chat.matrix": {
+      "url": "https://spec.matrix.org/latest/client-server-api/#login",
+      "en": "Element: Settings, Help and About, Access token",
+      "fr": "Element : Paramètres, Aide et À propos, Jeton d’accès"
+    },
+    "webhook": {
+      "url": "https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/"
+    },
+    "bookstack": {
+      "url": "https://www.bookstackapp.com/docs/admin/api/",
+      "en": "Your profile in BookStack, API Tokens",
+      "fr": "Votre profil dans BookStack, API Tokens"
+    },
+    "outline": {
+      "url": "https://www.getoutline.com/developers",
+      "en": "Settings, API, create a key",
+      "fr": "Paramètres, API, créer une clé"
+    },
+    "loki": {
+      "url": "https://grafana.com/docs/loki/latest/reference/loki-http-api/"
+    },
+    "s3.field.preset": {
+      "en": "Sets the address format of the service; \"other\" for any S3-compatible server.",
+      "fr": "Fixe le format d’adresse du service ; « other » pour tout serveur compatible S3."
+    },
+    "s3.field.endpoint": {
+      "en": "Address of the S3 API, not of the web console. MinIO: https://minio.example.com (API port, 9000 by default); AWS: https://s3.<region>.amazonaws.com; R2: https://<account id>.r2.cloudflarestorage.com (account id on the R2 overview page).",
+      "fr": "Adresse de l’API S3, pas de la console web. MinIO : https://minio.example.com (port de l’API, 9000 par défaut) ; AWS : https://s3.<région>.amazonaws.com ; R2 : https://<id du compte>.r2.cloudflarestorage.com (id du compte sur la page d’accueil de R2).",
+      "url": "https://min.io/docs/minio/linux/integrations/aws-cli-with-minio.html"
+    },
+    "s3.field.region": {
+      "en": "MinIO: us-east-1 unless changed; Garage: s3_region of garage.toml (often garage); R2: auto; AWS: the region of the bucket.",
+      "fr": "MinIO : us-east-1 sauf réglage ; Garage : s3_region de garage.toml (souvent garage) ; R2 : auto ; AWS : la région du bucket."
+    },
+    "s3.field.bucket": {
+      "en": "Create it first: MinIO console, Buckets, Create Bucket; AWS: S3, Create bucket; R2: Create bucket. Corral writes only under the folder below.",
+      "fr": "Créez-le d’abord : console MinIO, Buckets, Create Bucket ; AWS : S3, Créer un compartiment ; R2 : Create bucket. Corral n’écrit que sous le dossier ci-dessous."
+    },
+    "s3.field.prefix": {
+      "en": "Folder inside the bucket where Corral writes (ends with /).",
+      "fr": "Dossier dans le bucket où Corral écrit (finit par /)."
+    },
+    "s3.field.pathStyle": {
+      "en": "yes for MinIO, Garage, Ceph and SeaweedFS (bucket in the path); no for AWS and R2.",
+      "fr": "yes pour MinIO, Garage, Ceph et SeaweedFS (bucket dans le chemin) ; no pour AWS et R2."
+    },
+    "s3.field.accessKey": {
+      "en": "MinIO console: Access Keys, Create access key (limit it to the bucket with a policy). AWS: IAM user, Security credentials, Create access key.",
+      "fr": "Console MinIO : Access Keys, Create access key (limitez-la au bucket par une politique). AWS : utilisateur IAM, Identifiants de sécurité, Créer une clé d’accès.",
+      "url": "https://min.io/docs/minio/linux/administration/identity-access-management/minio-user-management.html#access-keys"
+    },
+    "s3.field.secretKey": {
+      "en": "Shown once, with the access key. Kept in VS Code, never in a file.",
+      "fr": "Affichée une seule fois, avec la clé d’accès. Gardée dans VS Code, jamais dans un fichier."
+    },
+    "webdav.field.url": {
+      "en": "Nextcloud: Files, Files settings (bottom left), WebDAV: copy the address and add the folder (create it first), e.g. …/remote.php/dav/files/ana/Corral.",
+      "fr": "Nextcloud : Fichiers, Paramètres des fichiers (en bas à gauche), WebDAV : copiez l’adresse et ajoutez le dossier (créez-le d’abord), par ex. …/remote.php/dav/files/ana/Corral.",
+      "url": "https://docs.nextcloud.com/server/latest/user_manual/en/files/access_webdav.html"
+    },
+    "webdav.field.user": {
+      "en": "The login name (Nextcloud: Settings, Personal info; not always the email).",
+      "fr": "L’identifiant de connexion (Nextcloud : Paramètres, Informations personnelles ; pas toujours l’e-mail)."
+    },
+    "webdav.field.password": {
+      "en": "An app password, not your password: Nextcloud: Settings, Security, Devices & sessions, Create new app password.",
+      "fr": "Un mot de passe d’application, pas votre mot de passe : Nextcloud : Paramètres, Sécurité, Appareils et sessions, Créer un mot de passe d’application.",
+      "url": "https://docs.nextcloud.com/server/latest/user_manual/en/session_management.html"
+    },
+    "chat.field.service": {
+      "en": "The chat tool; Matrix uses the three Matrix fields instead of a webhook.",
+      "fr": "L’outil de discussion ; Matrix utilise les trois champs Matrix au lieu d’un webhook."
+    },
+    "chat.field.webhook": {
+      "en": "Incoming webhook of the channel: Mattermost: Integrations, Incoming Webhooks; Slack: an app with Incoming Webhooks; Discord: Channel settings, Integrations, Webhooks; Teams: Workflows, Post to a channel when a webhook request is received.",
+      "fr": "Webhook entrant du canal : Mattermost : Intégrations, Webhooks entrants ; Slack : une app avec Incoming Webhooks ; Discord : Paramètres du salon, Intégrations, Webhooks ; Teams : Workflows, Publier dans un canal à la réception d’une requête webhook."
+    },
+    "chat.field.homeserver": {
+      "en": "Address of the Matrix server, e.g. https://matrix.org or https://matrix.example.com.",
+      "fr": "Adresse du serveur Matrix, par ex. https://matrix.org ou https://matrix.example.com."
+    },
+    "chat.field.room": {
+      "en": "Element: Room settings, Advanced, Internal room ID (starts with !). Invite the bot account to the room first.",
+      "fr": "Element : Paramètres du salon, Avancé, Identifiant interne du salon (commence par !). Invitez d’abord le compte robot dans le salon."
+    },
+    "chat.field.token": {
+      "en": "Token of a dedicated bot account. Element: Settings, Help & About, Access Token (Advanced section).",
+      "fr": "Jeton d’un compte robot dédié. Element : Paramètres, Aide et À propos, Jeton d’accès (section Avancé).",
+      "url": "https://spec.matrix.org/latest/client-server-api/#using-access-tokens"
+    },
+    "webhook.field.url": {
+      "en": "n8n: Webhook node, Production URL (the workflow must be active); Node-RED: an http in node (POST); Activepieces: the Webhook trigger.",
+      "fr": "n8n : nœud Webhook, Production URL (le workflow doit être actif) ; Node-RED : un nœud http in (POST) ; Activepieces : le déclencheur Webhook.",
+      "url": "https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/"
+    },
+    "webhook.field.secret": {
+      "en": "Any long random value. Corral then signs the body with HMAC SHA-256 in the header x-corral-signature (sha256=…): check it on the receiving side.",
+      "fr": "Une valeur aléatoire longue. Corral signe alors le corps en HMAC SHA-256 dans l’en-tête x-corral-signature (sha256=…) : vérifiez-le à la réception."
+    },
+    "bookstack.field.url": {
+      "en": "Base address of BookStack, without /api.",
+      "fr": "Adresse de base de BookStack, sans /api."
+    },
+    "bookstack.field.book": {
+      "en": "Number of the book: listed at <BookStack>/api/books (open it while signed in, with the role permission \"Access system API\").",
+      "fr": "Numéro du livre : listé à <BookStack>/api/books (ouvrez-le connecté, avec la permission de rôle « Access system API »).",
+      "url": "https://demo.bookstackapp.com/api/docs"
+    },
+    "bookstack.field.tokenId": {
+      "en": "Your profile, Edit profile, API Tokens, Create token. Your role needs \"Access system API\".",
+      "fr": "Votre profil, Modifier le profil, Jetons d’API, Créer un jeton. Votre rôle doit avoir « Access system API ».",
+      "url": "https://demo.bookstackapp.com/api/docs#authentication"
+    },
+    "bookstack.field.tokenSecret": {
+      "en": "Shown once, next to the token id.",
+      "fr": "Affiché une seule fois, à côté de l’identifiant du jeton."
+    },
+    "outline.field.url": {
+      "en": "https://app.getoutline.com, or the address of your server.",
+      "fr": "https://app.getoutline.com, ou l’adresse de votre serveur."
+    },
+    "outline.field.collection": {
+      "en": "The collection id (a UUID): returned by POST <Outline>/api/collections.list with the token, field id.",
+      "fr": "L’identifiant de la collection (un UUID) : renvoyé par POST <Outline>/api/collections.list avec le jeton, champ id.",
+      "url": "https://www.getoutline.com/developers#tag/collections/POST/collections.list"
+    },
+    "outline.field.token": {
+      "en": "Settings, API (or API & Apps), New API key; scope documents.create is enough.",
+      "fr": "Paramètres, API (ou API & Apps), Nouvelle clé d’API ; la portée documents.create suffit.",
+      "url": "https://www.getoutline.com/developers#section/Authentication"
+    },
+    "loki.field.url": {
+      "en": "Base address of Loki: Corral posts to /loki/api/v1/push. Grafana Cloud: My account, Loki, Details, URL.",
+      "fr": "Adresse de base de Loki : Corral envoie vers /loki/api/v1/push. Grafana Cloud : My account, Loki, Details, URL.",
+      "url": "https://grafana.com/docs/loki/latest/reference/loki-http-api/#ingest-logs"
+    },
+    "loki.field.user": {
+      "en": "Only with basic authentication. Grafana Cloud: the numeric User of the Loki details.",
+      "fr": "Seulement avec une authentification basique. Grafana Cloud : le User numérique des détails de Loki."
+    },
+    "loki.field.password": {
+      "en": "Grafana Cloud: an access policy token with the scope logs:write.",
+      "fr": "Grafana Cloud : un jeton de politique d’accès avec la portée logs:write.",
+      "url": "https://grafana.com/docs/grafana-cloud/account-management/authentication-and-permissions/access-policies/"
+    }
+  },
+  "plugins": {
+    "vault-targets.openbao": {
+      "url": "https://openbao.org/docs/concepts/tokens/"
+    },
+    "vault-targets.infisical": {
+      "url": "https://infisical.com/docs/documentation/platform/identities/machine-identities"
+    },
+    "vault-targets.woodpecker": {
+      "url": "https://woodpecker-ci.org/docs/usage/api"
+    },
+    "vault-targets.coolify": {
+      "url": "https://coolify.io/docs/api-reference/authorization"
+    },
+    "oss-tools.glitchtip": {
+      "url": "https://glitchtip.com/documentation/integrations",
+      "en": "Profile, Auth Tokens, Create New Token with project:read and project:releases (Sentry: Settings, Auth Tokens). The organization and project slugs are in the address of the project.",
+      "fr": "Profil, Auth Tokens, Create New Token avec project:read et project:releases (Sentry : Settings, Auth Tokens). Les slugs d’organisation et de projet sont dans l’adresse du projet."
+    },
+    "oss-tools.uptime-kuma": {
+      "url": "https://github.com/louislam/uptime-kuma/wiki",
+      "en": "Status Pages, New Status Page: its slug ends the address (/status/<slug>). Add the monitors of the repositories to it.",
+      "fr": "Status Pages, New Status Page : son slug termine l’adresse (/status/<slug>). Ajoutez-y les monitors des dépôts."
+    },
+    "oss-tools.sonarqube": {
+      "url": "https://docs.sonarsource.com/sonarqube-server/user-guide/managing-tokens/",
+      "en": "My Account, Security, Generate Tokens (type User token). The project key is in Project Information.",
+      "fr": "My Account, Security, Generate Tokens (type User token). La clé du projet est dans Project Information."
+    },
+    "oss-tools.woodpecker": {
+      "url": "https://woodpecker-ci.org/docs/usage/api",
+      "en": "User settings, Personal Access Token.",
+      "fr": "Paramètres utilisateur, Personal Access Token."
+    },
+    "vault-cloud.supabase": {
+      "url": "https://supabase.com/dashboard/account/tokens",
+      "en": "Account, Access Tokens, Generate new token. The project ref is in Project Settings, General.",
+      "fr": "Compte, Access Tokens, Generate new token. Le project ref est dans Project Settings, General."
+    },
+    "vault-cloud.cloudflare-workers": {
+      "url": "https://dash.cloudflare.com/profile/api-tokens",
+      "en": "My Profile, API Tokens, Create Token, template Edit Cloudflare Workers. The account id is on the Workers & Pages overview.",
+      "fr": "My Profile, API Tokens, Create Token, modèle Edit Cloudflare Workers. L’id du compte est sur l’accueil de Workers & Pages."
+    },
+    "vault-cloud.cloudflare-pages": {
+      "url": "https://dash.cloudflare.com/profile/api-tokens",
+      "en": "Create Token with the permission Account, Cloudflare Pages, Edit.",
+      "fr": "Create Token avec la permission Account, Cloudflare Pages, Edit."
+    },
+    "vault-cloud.vercel": {
+      "url": "https://vercel.com/account/settings/tokens",
+      "en": "Account Settings, Tokens, Create (scoped to the team of the project).",
+      "fr": "Account Settings, Tokens, Create (limité à l’équipe du projet)."
+    },
+    "vault-cloud.netlify": {
+      "url": "https://app.netlify.com/user/applications#personal-access-tokens",
+      "en": "User settings, Applications, Personal access tokens, New access token. The site id is in Site configuration, General.",
+      "fr": "User settings, Applications, Personal access tokens, New access token. Le site id est dans Site configuration, General."
+    },
+    "vault-cloud.render": {
+      "url": "https://dashboard.render.com/u/settings#api-keys",
+      "en": "Account Settings, API Keys, Create API Key. The service id (srv-…) is in the address of the service.",
+      "fr": "Account Settings, API Keys, Create API Key. L’id du service (srv-…) est dans l’adresse du service."
+    },
+    "vault-cloud.fly": {
+      "url": "https://fly.io/docs/security/tokens/",
+      "en": "fly tokens create deploy -a <app> (limited to one app), or Dashboard, Tokens.",
+      "fr": "fly tokens create deploy -a <app> (limité à une app), ou Dashboard, Tokens."
+    },
+    "vault-cloud.railway": {
+      "url": "https://railway.com/account/tokens",
+      "en": "Account Settings, Tokens, Create (choose the team). Project, environment and service ids: Settings of each, or Cmd K, Copy ID.",
+      "fr": "Account Settings, Tokens, Create (choisissez l’équipe). Ids du projet, de l’environnement et du service : Settings de chacun, ou Cmd K, Copy ID."
+    },
+    "vault-cloud.doppler": {
+      "url": "https://docs.doppler.com/docs/service-tokens",
+      "en": "Project, config, Access, Generate a service token with write access (or a personal token).",
+      "fr": "Projet, config, Access, Generate un service token en écriture (ou un jeton personnel)."
+    },
+    "vault-cloud.heroku": {
+      "url": "https://dashboard.heroku.com/account",
+      "en": "Account settings, API Key, Reveal (or heroku authorizations:create).",
+      "fr": "Account settings, API Key, Reveal (ou heroku authorizations:create)."
+    },
+    "vault-cloud.expo": {
+      "url": "https://docs.expo.dev/eas/environment-variables/manage/",
+      "en": "Installs EAS CLI (npm install -g eas-cli) and signs in (eas login): the variables go to the EAS project of the repository folder.",
+      "fr": "Installe EAS CLI (npm install -g eas-cli) et connecte (eas login) : les variables vont au projet EAS du dossier du dépôt."
+    }
+  },
+  "ci": {
+    "OVSX_PAT": {
+      "url": "https://open-vsx.org/user-settings/tokens",
+      "en": "Open VSX: sign in with GitHub, sign the publisher agreement, Settings, Access Tokens, Generate New Token; then npx ovsx create-namespace <publisher> -p <token> once. Store it as the secret OVSX_PAT of the delivery environment.",
+      "fr": "Open VSX : connectez-vous avec GitHub, signez l’accord de publication, Settings, Access Tokens, Generate New Token ; puis npx ovsx create-namespace <publisher> -p <jeton> une fois. Enregistrez-le comme secret OVSX_PAT de l’environnement de livraison."
+    },
+    "vscode-marketplace": {
+      "url": "https://marketplace.visualstudio.com/manage",
+      "en": "Free: create the publisher named in package.json, then Trusted Publishing, Create: owner, repository, workflow release.yml (and the environment if the delivery uses one). No token to store.",
+      "fr": "Gratuit : créez le publisher nommé dans package.json, puis Trusted Publishing, Create : propriétaire, dépôt, workflow release.yml (et l’environnement si la livraison en utilise un). Aucun jeton à garder."
+    },
+    "VSCE_PAT": {
+      "url": "https://code.visualstudio.com/api/working-with-extensions/publishing-extension#get-a-personal-access-token",
+      "en": "Only where Trusted Publishing is not available (GitLab): a token with the scope Marketplace, Manage. Global tokens of Azure DevOps were retired on 1 December 2026.",
+      "fr": "Seulement là où Trusted Publishing n’existe pas (GitLab) : un jeton de portée Marketplace, Manage. Les jetons globaux d’Azure DevOps ont été retirés le 1er décembre 2026."
+    }
+  }
+}

@@ -1,6 +1,12 @@
 test/**
 .vscode/**
 *.vsix
+*.log
+**/*.pdf
+**/*-internal*.html
+**/*-internal*.md
 .github/**
 scripts/**
 data/ci-lib/strix/**
+media/screens/**
+documentation/**

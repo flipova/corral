@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Design tokens of a local assets pack, written by Corral.
+  A neutral starting point: replace the colors and fonts with those of your organization.
+  Read by Corral for the documents (HTML, PDF, sites): color ramps (50 to 900) and font families.
+-->
+<tokens register="tokens">
+    <items>
+        <token id="family" kind="font">
+            <values>
+                <value id="sans"><web>system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif</web></value>
+                <value id="mono"><web>ui-monospace, SFMono-Regular, Menlo, Consolas, monospace</web></value>
+                <value id="serif"><web>Georgia, Cambria, "Times New Roman", serif</web></value>
+            </values>
+        </token>
+        <token id="radius" kind="scale" unit="px">
+            <values>
+                <value id="sm">4</value>
+                <value id="md">6</value>
+                <value id="lg">10</value>
+            </values>
+        </token>
+        <token id="color" kind="color">
+            <values>
+                <value id="white">#FFFFFF</value>
+                <value id="black">#000000</value>
+                <value id="primary.50">#EEF5F6</value>
+                <value id="primary.100">#D5E7EA</value>
+                <value id="primary.200">#AFD0D6</value>
+                <value id="primary.300">#7FB2BB</value>
+                <value id="primary.400">#4E8F9A</value>
+                <value id="primary.500">#2F727E</value>
+                <value id="primary.600">#245B65</value>
+                <value id="primary.700">#1F4A53</value>
+                <value id="primary.800">#1B3D44</value>
+                <value id="primary.900">#16313A</value>
+                <value id="neutral.50">#F7F8F9</value>
+                <value id="neutral.100">#EEF0F2</value>
+                <value id="neutral.200">#DDE1E5</value>
+                <value id="neutral.300">#C3C9D0</value>
+                <value id="neutral.400">#98A1AB</value>
+                <value id="neutral.500">#6E7883</value>
+                <value id="neutral.600">#535C66</value>
+                <value id="neutral.700">#3E464F</value>
+                <value id="neutral.800">#2A3038</value>
+                <value id="neutral.900">#181C21</value>
+                <value id="success.50">#EEF7F0</value>
+                <value id="success.100">#D3EBD9</value>
+                <value id="success.200">#A9D6B5</value>
+                <value id="success.300">#77BC8B</value>
+                <value id="success.400">#4C9F66</value>
+                <value id="success.500">#36834F</value>
+                <value id="success.600">#2B6940</value>
+                <value id="success.700">#245435</value>
+                <value id="success.800">#1E432C</value>
+                <value id="success.900">#163322</value>
+                <value id="warning.50">#FDF6E8</value>
+                <value id="warning.100">#FAE8C2</value>
+                <value id="warning.200">#F4D28C</value>
+                <value id="warning.300">#ECB653</value>
+                <value id="warning.400">#DE9A2A</value>
+                <value id="warning.500">#BD7C17</value>
+                <value id="warning.600">#965F13</value>
+                <value id="warning.700">#734813</value>
+                <value id="warning.800">#573712</value>
+                <value id="warning.900">#3D270D</value>
+                <value id="error.50">#FCEFEE</value>
+                <value id="error.100">#F8D6D3</value>
+                <value id="error.200">#F0AEA8</value>
+                <value id="error.300">#E57F76</value>
+                <value id="error.400">#D4564C</value>
+                <value id="error.500">#B83C33</value>
+                <value id="error.600">#962F28</value>
+                <value id="error.700">#762722</value>
+                <value id="error.800">#5A201C</value>
+                <value id="error.900">#3F1714</value>
+                <value id="info.50">#EEF3FB</value>
+                <value id="info.100">#D6E2F5</value>
+                <value id="info.200">#AFC6EB</value>
+                <value id="info.300">#7FA3DC</value>
+                <value id="info.400">#5482C9</value>
+                <value id="info.500">#3B67AF</value>
+                <value id="info.600">#30538E</value>
+                <value id="info.700">#294471</value>
+                <value id="info.800">#223758</value>
+                <value id="info.900">#19283F</value>
+            </values>
+        </token>
+    </items>
+</tokens>

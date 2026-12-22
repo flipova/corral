@@ -4,6 +4,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { createGit } = require('./core/git.cjs');
+const githubCli = require('./core/github-cli.cjs');
+const config = require('./core/config.cjs');
+const {studio} = require('./core/studio.cjs');
 const project = require('./core/project.cjs');
 const migration = require('./core/migration.cjs');
 const remote = require('./core/remote.cjs');
@@ -18,14 +21,18 @@ const { githubProtection, protectGithubChannels, runnerRouting, routingValue, gi
 const { confirmApprovals } = require('./core/approvals.cjs');
 const { configureForgejoRunner, installRunner, runnerCommands, runnerPlatform } = require('./core/runner-install.cjs');
 const { TARGETS, translationPlan, generateTranslations } = require('./core/translate.cjs');
+const { createHost } = require('./host.cjs');
+const { createSidebar } = require('./sidebar.cjs');
 function activate(context) {
-  let panel;
+  let panel, host, pendingScreen;
   const auditFor = root => createAudit(path.join(context.globalStorageUri.fsPath, 'audit',
     crypto.createHash('sha256').update(root).digest('hex')));
   const cfg = () => vscode.workspace.getConfiguration('corral');
-  const git = () => createGit({ git: cfg().get('gitPath'), gh: cfg().get('githubCliPath') });
+  const ghPath = () => githubCli.executable(cfg().get('githubCliPath'));
+  const git = () => createGit({ git: cfg().get('gitPath'), gh: ghPath() });
   let engine = git();
   let repositories = new Map(), busy = false;
+  const legacyQueue = require('./core/queue.cjs').createQueue();
   const selections = new WeakMap();
   async function discover() {
     const roots = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
@@ -38,18 +45,32 @@ function activate(context) {
         try { await fs.stat(path.join(dir, '.git')); const real = await fs.realpath(dir); next.set(real, { id: real, name: path.basename(real) }); } catch {}
       }
     }
-    repositories = next;
+    // the clones of repos.txt, even when their folders are not open in VS Code
+    const where = host?.where();
+    if (where) {
+      const text = await fs.readFile(where.repos, 'utf8').catch(() => '');
+      for (const r of require('./core/starter.cjs').repos(text)) {
+        const dir = path.join(where.workspace, r.name);
+        try { await fs.stat(path.join(dir, '.git')); const real = await fs.realpath(dir); next.set(real, { id: real, name: r.name }); } catch {}
+      }
+    }
+    // the starter folder is git-managed, but it is the fleet's own folder, not one of its repositories
+    if (where) { const real = await fs.realpath(where.starter).catch(() => where.starter); next.delete(real); }
+    repositories = new Map([...next].sort((a, b) => a[1].name.localeCompare(b[1].name)));
 
   }
+  const graph = require('./media/graph.js');
+  const getFlow = dir => context.workspaceState.get('corral:flow:' + dir, { revision: 0, nodes: null });
   async function send(view, message) { await view.postMessage(message); }
   async function refresh(view) {
     await discover();
-    const previous = selections.get(view);
+    const previous = selections.get(view) ?? (repositories.size === 1 ? repositories.keys().next().value : '');
     const selected = repositories.has(previous) ? previous : '';
     selections.set(view, selected);
     let state = null, error = '';
     if (selected) try { state = await engine.status(selected); } catch (e) { error = e.message; }
-    await send(view, { type: 'state', repositories: [...repositories.values()], selected, state, error });
+    const configs = selected ? await config.scan(selected,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en') : [];
+    await send(view, { type: 'state', configs, repositories: [...repositories.values()], selected, state, error, flow: getFlow(selected) });
   }
   async function writeActivity(root, operation) {
     const key = 'corral:activity';
@@ -73,6 +94,8 @@ function activate(context) {
     const ancestors = [...(vscode.workspace.workspaceFolders || [])
       .filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath), cfg().get('workspaceRoot')];
     const roots = [root];
+    const starterDir = host?.where()?.starter;
+    if (starterDir && !roots.includes(starterDir)) roots.push(starterDir);
     for (const entry of ancestors.filter(Boolean)) {
       const base = await fs.realpath(entry).catch(() => undefined);
       if (!base) continue;
@@ -171,56 +194,97 @@ function activate(context) {
   const monitorTimer = setInterval(() => { monitorOnce().catch(() => {}); }, 5 * 60 * 1000);
   monitorTimer.unref();
   context.subscriptions.push({ dispose: () => clearInterval(monitorTimer) });
+  /**
+   * Writes generated files where they belong, directly (no untitled document to save by hand). A file that changed since
+   * the plan, that has unsaved edits in VS Code or uncommitted changes in git is a conflict: overwriting it is asked
+   * first (all of them, or only the others). Returns { written, skipped }.
+   */
   async function applyGeneratedFiles(root, files, operation) {
     if (operation) await authorize(root, operation, files.map(file => [file.path, file.content]), 'Apply changes to ' + files.map(file => file.path).join(', '));
-    const edit = new vscode.WorkspaceEdit();
-    const documents = [];
+    const plan = [];
     for (const file of files) {
       const target = await migration.safeDestination(root, file.path);
-      const uri = vscode.Uri.file(target);
-      if (file.current === null) {
-        try {
-          await fs.lstat(target);
-          throw Error(file.path + ' was created since the preview.');
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-        }
-        edit.createFile(uri, { overwrite: false, ignoreIfExists: false });
-        edit.insert(uri, new vscode.Position(0, 0), file.content);
-        continue;
+      const onDisk = await fs.readFile(target, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+      if (onDisk === file.content) continue;
+      const open = vscode.workspace.textDocuments.find(doc => doc.uri.scheme === 'file' && doc.uri.fsPath === target);
+      const reasons = [];
+      if (file.current !== undefined && onDisk !== file.current) reasons.push(onDisk === null ? 'removed since' : file.current === null ? 'created since' : 'changed since');
+      if (open?.isDirty) reasons.push('unsaved edits');
+      if (onDisk !== null) {
+        const status = await new Promise(resolve => require('node:child_process').execFile(cfg().get('gitPath') || 'git', ['status', '--porcelain', '--', path.relative(root, target)], { cwd: root, windowsHide: true }, (e, out) => resolve(e ? '' : String(out).trim())));
+        if (status && !status.startsWith('??')) reasons.push('uncommitted changes');
       }
-      const doc = await vscode.workspace.openTextDocument(uri);
-      if (doc.isDirty || doc.getText() !== file.current) throw Error(file.path + ' changed since the preview.');
-      documents.push({ doc, version: doc.version });
-      edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(file.current.length)), file.content);
+      plan.push({ file, target, open, reasons });
     }
-    if (documents.some(({ doc, version }) => doc.version !== version || doc.isDirty)) {
-      throw Error('A file changed during preparation. Generate a new preview.');
+    const conflicts = plan.filter(p => p.reasons.length);
+    let skip = new Set();
+    if (conflicts.length) {
+      const fr = String(vscode.env.language || '').startsWith('fr');
+      const all = fr ? 'Tout écraser' : 'Overwrite all', others = fr ? 'Écrire seulement les autres' : 'Write only the others';
+      const choice = await vscode.window.showWarningMessage(
+        (fr ? conflicts.length + ' fichier(s) ont des modifications locales. Les écraser ?' : conflicts.length + ' file(s) have local changes. Overwrite them?'),
+        { modal: true, detail: conflicts.map(c => c.file.path + ' : ' + c.reasons.join(', ')).join('\n') }, all, ...(plan.length > conflicts.length ? [others] : []));
+      if (!choice) return { written: [], skipped: plan.map(p => p.file.path) };
+      if (choice === others) skip = new Set(conflicts.map(c => c.file.path));
     }
-    if (!await vscode.workspace.applyEdit(edit)) throw Error('VS Code could not apply all generated changes. Review the working tree.');
-    await vscode.window.showInformationMessage('Generated changes are open in the workspace. Review and save the files in VS Code.');
+    const written = [];
+    for (const p of plan) {
+      if (skip.has(p.file.path)) continue;
+      if (p.open?.isDirty) await p.open.save().catch(() => {}); // the edits are replaced by the file below, as confirmed
+      await fs.mkdir(path.dirname(p.target), { recursive: true });
+      const tmp = p.target + '.' + process.pid + '.tmp';
+      await fs.writeFile(tmp, p.file.content);
+      await fs.rename(tmp, p.target);
+      written.push(p.file.path);
+    }
+    if (written.length) void vscode.window.showInformationMessage((String(vscode.env.language || '').startsWith('fr') ? 'Écrit : ' : 'Written: ') + written.join(', '));
+    return { written, skipped: [...skip] };
   }
   function bind(view) {
     view.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
     const nonce = crypto.randomBytes(24).toString('base64');
     const uri = name => view.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
-    view.html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+view.cspSource+'; script-src \'nonce-'+nonce+'\';"><link rel="stylesheet" href="'+uri('style.css')+'"></head><body><main id="app"></main><script nonce="'+nonce+'" src="'+uri('app.js')+'"></script></body></html>';
-    return view.onDidReceiveMessage(async m => {
+    view.html = '<!doctype html><html lang="'+(String(vscode.env.language||'').startsWith('fr')?'fr':'en')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src '+view.cspSource+' data:; font-src '+view.cspSource+' data:; style-src '+view.cspSource+' \'unsafe-inline\'; script-src \'nonce-'+nonce+'\';"><link rel="stylesheet" href="'+uri('corral.css')+'"></head><body><div id="shell"></div>'+['icons.js','i18n.js','graph.js','markdown-it.min.js','vendor/mermaid.min.js','editor.js','repo.js','corral.js'].map(f=>'<script nonce="'+nonce+'" src="'+uri(f)+'"></script>').join('')+'</body></html>';
+    host.attach(view);
+    const saved = vscode.workspace.onDidSaveTextDocument(async doc => {
+      const dir = selections.get(view);
+      if (!dir || !vscode.workspace.isTrusted || path.dirname(doc.uri.fsPath)!==dir || !config.pattern.test(path.basename(doc.uri.fsPath))) return;
+      try { await send(view,{type:'configs',dir,configs:await config.scan(dir,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en')}); }
+      catch (e) { await send(view,{type:'error',message:e.message}); }
+    });
+    const messages = view.onDidReceiveMessage(async m => {
       if (!m || typeof m.type !== 'string') return;
-      if (busy) { await send(view, {type:'error',message:'Another operation is running. Try again.'}); await send(view,{type:'idle'}); return; }
+      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public):/.test(m.type)) {
+        if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
+        if (m.type === 'fleet:refresh' && pendingScreen && view === panel?.webview) { const screen = pendingScreen; pendingScreen = undefined; await send(view, { type: 'navigate', screen }); }
+        try { await host.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); }
+        return;
+      }
       if (!vscode.workspace.isTrusted) { await send(view,{type:'error',message:'Trust this workspace before using Corral.'}); await send(view,{type:'idle'}); return; }
-      busy = true;
+      // requests of one repository wait their turn; the same request sent twice runs once
+      await legacyQueue.run('repo:' + (selections.get(view) || ''), async () => {
       try {
+        if (m.type === 'ready' || m.type === 'ghCheck' || m.type === 'ghLogin') {
+          engine = git();
+          const bin = ghPath();
+          const info = await githubCli.check(bin,m.type === 'ghCheck');
+          await send(view,{type:'ghStatus',info});
+          if (m.type === 'ghLogin' && info.state !== 'missing') {
+            vscode.window.createTerminal({name:'Corral · GitHub',shellPath:bin,
+              shellArgs:['auth','login','--hostname','github.com','--web']}).show();
+          }
+          if (m.type !== 'ready') return;
+        }
+        if (m.type === 'ghInstall') { await vscode.env.openExternal(vscode.Uri.parse('https://cli.github.com/')); return; }
         if (m.type === 'ready' || m.type === 'refresh') { await refresh(view); return; }
         if (m.type === 'select') { selections.set(view, repositories.has(m.id) ? m.id : ''); await refresh(view); return; }
-        if (m.type === 'settings') { await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:flipova.corral'); return; }
-        if (m.type === 'open') { open(); return; }
+        if (m.type === 'settings') { await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:Flipova.corral'); return; }
         if (m.type === 'importSettings') {
           const file = (await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Corral environment': ['env'] } }))?.[0];
           if (!file || file.scheme !== 'file') return;
           const entries = migration.readLegacySettings(await fs.readFile(file.fsPath, 'utf8'), file.fsPath);
           if (!entries.length) {
-            await vscode.window.showInformationMessage('No supported Corral settings in this file.');
+            void vscode.window.showInformationMessage('No supported Corral settings in this file.');
             return;
           }
           const chosen = await vscode.window.showQuickPick(entries.map(entry => ({
@@ -257,9 +321,9 @@ function activate(context) {
           }
           const existing=new Set((vscode.workspace.workspaceFolders||[]).map(f=>f.uri.fsPath));
           const added=found.filter(f=>!existing.has(f.uri.fsPath));
-          if (!found.length) await vscode.window.showInformationMessage('No repositories from the list were found in that folder.');
+          if (!found.length) void vscode.window.showInformationMessage('No repositories from the list were found in that folder.');
           if(added.length && await vscode.window.showInformationMessage('Add '+added.length+' existing repositories to this workspace?',{modal:true},'Add')==='Add') {
-            vscode.workspace.updateWorkspaceFolders((vscode.workspace.workspaceFolders||[]).length,0,...added);
+            await (host?.updateFolders ? host.updateFolders('end', 0, ...added) : vscode.workspace.updateWorkspaceFolders((vscode.workspace.workspaceFolders||[]).length,0,...added));
           }
           await refresh(view); return;
         }
@@ -297,7 +361,7 @@ function activate(context) {
           }, 'Restore') !== 'Restore') return;
           const root = await engine.restoreBackup(source.fsPath, destination.fsPath, name, format !== 'Working copy');
           if (format === 'Working copy') await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(root), true);
-          else await vscode.window.showInformationMessage('Bare mirror restored in ' + root);
+          else void vscode.window.showInformationMessage('Bare mirror restored in ' + root);
           return;
         }
         if (m.type === 'initializeProject') {
@@ -315,8 +379,7 @@ function activate(context) {
           await engine.initialize(root);
           const files = await migration.projectStarter(root);
           await applyGeneratedFiles(root, files);
-          const existing = vscode.workspace.workspaceFolders || [];
-          vscode.workspace.updateWorkspaceFolders(existing.length, 0, { uri: vscode.Uri.file(root) });
+          await (host?.updateFolders ? host.updateFolders('end', 0, { uri: vscode.Uri.file(root) }) : vscode.workspace.updateWorkspaceFolders((vscode.workspace.workspaceFolders || []).length, 0, { uri: vscode.Uri.file(root) }));
           await refresh(view);
           return;
         }
@@ -333,10 +396,20 @@ function activate(context) {
         }
         const dir = selections.get(view);
         if (!dir || !repositories.has(dir)) throw new Error('Choose a repository first.');
+        if (await studio(dir,m,context.secrets,message=>send(view,message))) return;
+        if (m.type === 'saveFlow') {
+          if (dir !== m.repo || m.revision !== getFlow(dir).revision)
+            throw Error('Flow changed in another view. Reload before saving.');
+          graph.normalize(m.nodes);
+          const flow = { revision: m.revision + 1, nodes: m.nodes };
+          await context.workspaceState.update('corral:flow:' + dir, flow);
+          await send(view, { type: 'flowSaved', flow });
+          return;
+        }
         if (m.type === 'projectStarter') {
           const candidates = await migration.projectStarter(dir);
           if (!candidates.length) {
-            await vscode.window.showInformationMessage('This project already has a README, CI contract and Git ignore file.');
+            void vscode.window.showInformationMessage('This project already has a README, CI contract and Git ignore file.');
             return;
           }
           const chosen = await vscode.window.showQuickPick(candidates.map(file => ({ label: file.path, file })), {
@@ -347,7 +420,19 @@ function activate(context) {
         }
         if (m.type === 'inventory' || m.type === 'inspectCI') {
           const data=await project[m.type](dir);
-          await send(view,{type:'results',section:m.type,data:data.map(x=>({...x,ok:x.ok??x.exists}))}); return;
+          if (m.type === 'inventory') {
+            const configs = await config.scan(dir,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en');
+            const files = data.filter(x => !config.pattern.test(x.name)).map(x => ({
+              name: x.name, ok: x.exists ? true : x.detail ? false : undefined,
+              detail: x.detail || (x.exists ? '' : 'Absent')
+            }));
+            for (const row of configs) files.push({
+              name: row.name, ok: row.missing ? undefined : !row.issues.length,
+              detail: row.missing ? 'Optional' : row.issues.join(' · ')
+            });
+            await send(view,{type:'results',section:m.type,data:files});
+          } else await send(view,{type:'results',section:m.type,data});
+          return;
         }
         if (m.type === 'generateWorkflow') {
           const forge = await vscode.window.showQuickPick([
@@ -368,11 +453,7 @@ function activate(context) {
           const files = await migration.workflowPlan(dir, forge.id, { routeRunners });
           const chosen = await vscode.window.showQuickPick(files.map(file => ({
             label: file.path, description: file.state, file,
-          })), { canPickMany: true, placeHolder: 'Choose generated files to preview' });
-          for (const item of chosen || []) {
-            const doc = await vscode.workspace.openTextDocument({ language: 'yaml', content: item.file.content });
-            await vscode.window.showTextDocument(doc, { preview: false });
-          }
+          picked: true })), { canPickMany: true, placeHolder: 'Choose the generated files to write' });
           const eligible = (chosen || []).map(item => item.file).filter(file => !['current', 'modified', 'unmanaged'].includes(file.state));
           if (eligible.length && await vscode.window.showInformationMessage(
             'Apply ' + eligible.length + ' generated CI files to the workspace?', { modal: true }, 'Apply') === 'Apply') {
@@ -381,17 +462,12 @@ function activate(context) {
           return;
         }
         if (m.type === 'syncManifests') {
-          const tag = await vscode.window.showInputBox({ prompt: 'Version to synchronize in the local manifests' });
+          const tag = await vscode.window.showInputBox({ prompt: 'Version to synchronize in the local manifests', value: project.splitTag(m.tag) ? m.tag : '' });
           if (!tag) return;
           const plan = await migration.manifestPlan(dir, tag.trim());
           const chosen = await vscode.window.showQuickPick(plan.changes.map(change => ({
             label: change.path, description: change.from + ' → ' + change.to, change,
-          })), { canPickMany: true, placeHolder: 'Select manifest changes to preview' });
-          for (const item of chosen || []) {
-            const previous = await vscode.window.showTextDocument(vscode.Uri.file(await project.inside(dir, item.change.path)));
-            const generated = await vscode.workspace.openTextDocument({ language: previous.languageId, content: item.change.content });
-            await vscode.commands.executeCommand('vscode.diff', previous.uri, generated.uri, 'Version changes · ' + item.change.path);
-          }
+          picked: true })), { canPickMany: true, placeHolder: 'Choose the manifests to bring to this version' });
           if (chosen?.length && await vscode.window.showInformationMessage(
             'Apply the version changes to ' + chosen.length + ' files?', { modal: true }, 'Apply') === 'Apply') {
             await applyGeneratedFiles(dir, chosen.map(item => item.change), m.type);
@@ -520,7 +596,7 @@ function activate(context) {
           }, 'Enable monitoring') !== 'Enable monitoring') return;
           await authorize(dir, 'runnerFallback', [io.origin, preferred, hosted], 'Enable runner monitoring', true);
           await context.workspaceState.update(monitorKey, { ...monitors(), [dir]: { origin: io.origin, preferred, hosted } });
-          await vscode.window.showInformationMessage('Runner monitoring enabled for this workspace.');
+          void vscode.window.showInformationMessage('Runner monitoring enabled for this workspace.');
           return;
         }
         if (m.type === 'runnerService') {
@@ -617,7 +693,7 @@ function activate(context) {
             const registration = await api('/actions/runners/registration-token', { body: {} });
             if (!registration?.token) throw Error('GitHub did not return a registration token.');
             await vscode.env.clipboard.writeText(registration.token);
-            await vscode.window.showInformationMessage('Registration token copied. Follow the runner setup instructions on GitHub.');
+            void vscode.window.showInformationMessage('Registration token copied. Follow the runner setup instructions on GitHub.');
             return;
           }
           if (action === 'Add GitHub runner labels' || action === 'Remove GitHub runner') {
@@ -693,7 +769,7 @@ function activate(context) {
             if (taskRoot === dir) tasks.push({ label: task.name, description: task.source, task });
           }
           if (!tasks.length) {
-            await vscode.window.showInformationMessage('No VS Code tasks are available for this repository. Open it as a workspace folder to use its tasks.');
+            void vscode.window.showInformationMessage('No VS Code tasks are available for this repository. Open it as a workspace folder to use its tasks.');
             return;
           }
           const choice = await vscode.window.showQuickPick(tasks, { placeHolder: 'Run a task in ' + repositories.get(dir).name });
@@ -741,7 +817,7 @@ function activate(context) {
           const target = await vscode.window.showQuickPick(Object.keys(TARGETS).filter(code => code !== source), { placeHolder: 'Target language' });
           if (!target) return;
           const plan = await translationPlan(dir, sources, source, target);
-          if (!plan.items.length) { await vscode.window.showInformationMessage('The translation cache is up to date.'); return; }
+          if (!plan.items.length) { void vscode.window.showInformationMessage('The translation cache is up to date.'); return; }
           const apiKey = await vscode.window.showInputBox({ prompt: 'DeepL API key', password: true, ignoreFocusOut: true });
           if (!apiKey) return;
           if (await vscode.window.showWarningMessage('Send ' + plan.items.length + ' public text segments to DeepL?', {
@@ -914,13 +990,13 @@ function activate(context) {
             records.push([path.basename(file), await fs.readFile(file, 'utf8')]);
           }
           const plan = parseLegacyAudit(records, origin.host + '/' + origin.org + '/' + origin.repo);
-          if (!plan.rows.length) { await vscode.window.showInformationMessage('No verified audit records matched this repository.'); return; }
+          if (!plan.rows.length) { void vscode.window.showInformationMessage('No verified audit records matched this repository.'); return; }
           if (await vscode.window.showWarningMessage('Import ' + plan.rows.length + ' verified audit records?', {
             modal: true, detail: plan.truncated ? 'The earliest selected record references an archive that was not selected.' : 'The selected chain starts at genesis.',
           }, 'Import') !== 'Import') return;
           await authorize(dir, m.type, plan.rows.map(row => row.id), 'Import the legacy audit journal');
           const added = await auditFor(dir).importLegacy(plan.rows);
-          await vscode.window.showInformationMessage(added + ' audit records imported.');
+          void vscode.window.showInformationMessage(added + ' audit records imported.');
           return;
         }
         if (m.type === 'publishAudit') {
@@ -934,7 +1010,7 @@ function activate(context) {
           }, 'Send journal') !== 'Send journal') return;
           await authorize(dir, m.type, [url.href], 'Send activity journal to ' + url.hostname);
           const count = await auditFor(dir).publish(url.href, token);
-          await vscode.window.showInformationMessage(count + ' audit records sent.');
+          void vscode.window.showInformationMessage(count + ' audit records sent.');
           return;
         }
         if (m.type === 'activity') {
@@ -960,7 +1036,6 @@ function activate(context) {
         }
         if (m.type === 'forgeToken') {
           const { host } = remote.parseOrigin(await engine.origin(dir));
-          if (host === 'github.com') throw Error('Authenticate GitHub CLI to access this repository.');
           const token = await vscode.window.showInputBox({ prompt: 'Access token for ' + host, password: true, ignoreFocusOut: true });
           if (token?.trim()) await context.secrets.store('corral:forge-token:' + host, token.trim());
           return;
@@ -981,7 +1056,7 @@ function activate(context) {
             imported += await vault.importEnvironment(context.secrets, dir, environment,
               vault.environmentEntries(payload, repository, environment));
           }
-          await vscode.window.showInformationMessage('Imported ' + imported + ' environment entries into VS Code SecretStorage.');
+          void vscode.window.showInformationMessage('Imported ' + imported + ' environment entries into VS Code SecretStorage.');
           return;
         }
         if (m.type === 'syncSecret') {
@@ -1002,7 +1077,7 @@ function activate(context) {
           }, 'Set secret') !== 'Set secret') return;
           await authorize(dir, m.type, [name, scope, environment, entries.get(name).value], 'Set ' + name + ' on ' + target);
           await engine.setGithubSecret(dir, name, entries.get(name).value, scope === 'Environment' ? environment : undefined);
-          await vscode.window.showInformationMessage('GitHub secret updated.');
+          void vscode.window.showInformationMessage('GitHub secret updated.');
           return;
         }
         if (m.type === 'secret') {
@@ -1013,7 +1088,7 @@ function activate(context) {
           return;
         }
         if (m.type === 'recoverRelease') {
-          const tag = await vscode.window.showInputBox({ prompt: 'Existing SemVer tag on origin' });
+          const tag = await vscode.window.showInputBox({ prompt: 'Existing SemVer tag on origin', value: project.splitTag(m.tag) ? m.tag : '' });
           if (!tag) return;
           const notes = await vscode.window.showInputBox({ prompt: 'Notes for a missing release draft' });
           if (notes === undefined || await vscode.window.showWarningMessage(
@@ -1071,7 +1146,7 @@ function activate(context) {
             const chosen = await vscode.window.showQuickPick(workflows.map(w=>({label:w.name,description:w.state,id:w.id})));
             if (!chosen) return; args=[chosen.id];
           } else {
-            const title = await vscode.window.showInputBox({prompt:m.type==='createRelease'?'SemVer tag (e.g. v1.2.0)':'Issue title'});
+            const title = await vscode.window.showInputBox({prompt:m.type==='createRelease'?'Release tag (e.g. v1.2.0 or app@1.2.0)':'Issue title', value: m.type==='createRelease' && project.splitTag(m.tag) ? m.tag : ''});
             if (!title) return;
             const body = await vscode.window.showInputBox({prompt:'Description / notes'});
             if (body === undefined) return; args=[title,body];
@@ -1100,22 +1175,114 @@ function activate(context) {
         const description = { sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request' };
         await writeActivity(dir, description[m.type]);
         await refresh(view);
-      } catch (e) { await send(view, { type: 'error', message: e.message }); }
-      finally { busy = false; await send(view, { type: 'idle' }); }
+      } catch (e) {
+        if (['GH_LOGIN','GH_MISSING'].includes(e.code))
+          await send(view,{type:'ghStatus',info:{state:e.code==='GH_LOGIN'?'login':'missing',detail:e.message}});
+        await send(view, { type: 'error', message: e.message });
+      }
+      finally { await send(view, { type: 'idle' }); }
+      }, { id: JSON.stringify(m) });
     });
+    return vscode.Disposable.from(saved, messages, { dispose: () => host.detach(view) });
   }
-  function open() {
-    if (panel) { panel.reveal(); return; }
-    panel = vscode.window.createWebviewPanel('corral.workspace', 'Corral', vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
-    const subscription = bind(panel.webview);
-    panel.onDidDispose(() => { subscription.dispose(); panel = undefined; });
+  /** The Corral panel, in the editor area; `screen` opens one of its screens. */
+  async function open(screen) {
+    const wanted = typeof screen === 'string' && screen ? screen : undefined;
+    if (!panel) {
+      pendingScreen = wanted;
+      panel = vscode.window.createWebviewPanel('corral.workspace', 'Corral', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+      panel.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-dark.svg') };
+      const subscription = bind(panel.webview);
+      panel.onDidDispose(() => { subscription.dispose(); panel = undefined; });
+      return;
+    }
+    panel.reveal(panel.viewColumn);
+    if (wanted) Promise.resolve(panel.webview.postMessage({ type: 'navigate', screen: wanted })).catch(() => undefined);
   }
+  host = createHost(context, {
+    engine: () => engine,
+    ghPath,
+    gitPath: () => cfg().get('gitPath') || 'git',
+    openPanel: open,
+    authorize: (dir, operation, parameters, detail) => authorize(dir, operation, parameters, detail),
+    record: async operation => {
+      const key = 'corral:activity';
+      const current = context.workspaceState.get(key, []);
+      await context.workspaceState.update(key, [{ root: host.where()?.starter || '', operation, at: new Date().toISOString() }, ...current].slice(0, 100));
+    },
+    onSelectRepo: async (dir, screen) => {
+      await open(screen || 'source');
+      if (!panel) return;
+      await discover();
+      const real = await fs.realpath(dir).catch(() => dir);
+      selections.set(panel.webview, repositories.has(real) ? real : '');
+      await refresh(panel.webview);
+    },
+  });
+  const sidebar = createSidebar(context, host, open);
+  const launcher = vscode.window.createStatusBarItem('corral.open', vscode.StatusBarAlignment.Left, 20);
+  launcher.name = 'Corral';
+  launcher.text = '$(corral-mark) Corral';
+  launcher.tooltip = 'Corral';
+  launcher.command = 'corral.open';
+  launcher.show();
+  host.onDidChange(state => {
+    const missing = state.repos.filter(r => r.enabled && !r.cloned).length;
+    const fr = String(vscode.env.language || '').startsWith('fr');
+    launcher.text = '$(corral-mark) Corral' + (missing ? ' · ' + missing + (fr ? ' à cloner' : ' to clone') : '');
+    launcher.tooltip = state.where ? state.where.starter + (state.vault.unlocked ? (fr ? ' · coffre ouvert' : ' · vault open') : '') : (fr ? 'Ouvrir Corral' : 'Open Corral');
+    vscode.commands.executeCommand('setContext', 'corral.hasStarter', !!state.where);
+    vscode.commands.executeCommand('setContext', 'corral.vaultOpen', !!state.vault.unlocked);
+  });
+  const run = line => host.execute(line, (text, tone) => (tone === 'bad' ? vscode.window.showErrorMessage(text) : undefined));
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('corral.home', { resolveWebviewView(view) { const sub = bind(view.webview); view.onDidDispose(() => sub.dispose()); } }),
-    vscode.commands.registerCommand('corral.open', open),
-    vscode.commands.registerCommand('corral.refresh', () => panel ? refresh(panel.webview) : open()),
-    vscode.commands.registerCommand('corral.settings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:flipova.corral')),
-    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral')) engine = git(); })
+    launcher, sidebar, host,
+    vscode.window.registerTerminalProfileProvider('corral.terminal', { provideTerminalProfile: () => new vscode.TerminalProfile({ name: 'Corral', pty: host.pseudoterminal(), iconPath: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral.svg') }) }),
+    vscode.commands.registerCommand('corral.open', screen => open(typeof screen === 'string' ? screen : 'home')),
+    vscode.commands.registerCommand('corral.fleet', () => open('fleet')),
+    vscode.commands.registerCommand('corral.detach', async () => {
+      await open();
+      try { await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }
+      catch { vscode.window.showWarningMessage(String(vscode.env.language || '').startsWith('fr') ? 'Cette version de VS Code ne sait pas ouvrir un onglet dans une fenêtre à part (VS Code 1.86 ou plus récent).' : 'This VS Code cannot move a tab into its own window (VS Code 1.86 or later).'); }
+    }),
+    vscode.commands.registerCommand('corral.attach', async () => {
+      await open();
+      for (const id of ['workbench.action.moveEditorToMainWindow', 'workbench.action.restoreEditorsToMainWindow']) {
+        try { await vscode.commands.executeCommand(id); return; } catch { /* next */ }
+      }
+    }),
+    vscode.commands.registerCommand('corral.initWorkspace', () => host.initWorkspace().catch(e => vscode.window.showErrorMessage(e.message))),
+    vscode.commands.registerCommand('corral.public', () => run('public')),
+    vscode.commands.registerCommand('corral.forge', () => run('forge login')),
+    vscode.commands.registerCommand('corral.docs', async () => {
+      const fr = String(vscode.env.language || '').startsWith('fr');
+      const docs = [['README.md', fr ? 'Vue d’ensemble' : 'Overview'], ['docs/demarrage.md', fr ? 'Prise en main' : 'Getting started'], ['docs/forges.md', fr ? 'Les forges' : 'Forges'], ['docs/flotte.md', fr ? 'La flotte et repos.txt' : 'The fleet and repos.txt'], ['docs/conformite.md', fr ? 'Conformité' : 'Conformity'], ['docs/environnement.md', 'corral.env'], ['docs/coffre.md', fr ? 'Le coffre' : 'The vault'], ['docs/terminal.md', fr ? 'Terminal et commandes' : 'Terminal and commands'], ['docs/scripts.md', 'Scripts'], ['docs/depot.md', fr ? 'Écrans du dépôt' : 'Repository screens'], ['docs/documents.md', fr ? 'Documents et pack d’assets' : 'Documents and assets pack'], ['docs/migration.md', fr ? 'Venir de l’ancienne CLI' : 'Coming from the CLI'], ['docs/securite.md', fr ? 'Principes de sécurité' : 'Security principles']];
+      const pick = await vscode.window.showQuickPick(docs.map(([file, label]) => ({ label, description: file, file })), { title: fr ? 'Documentation Corral (en français)' : 'Corral documentation (in French)' });
+      if (pick) await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.joinPath(context.extensionUri, ...pick.file.split('/')));
+    }),
+    vscode.commands.registerCommand('corral.conformity', () => open('conformity')),
+    vscode.commands.registerCommand('corral.environment', () => open('env')),
+    vscode.commands.registerCommand('corral.vault', () => open('vault')),
+    vscode.commands.registerCommand('corral.commands', () => open('commands')),
+    vscode.commands.registerCommand('corral.terminal', () => host.openTerminal()),
+    vscode.commands.registerCommand('corral.miniTerminal', () => open('terminal')),
+    vscode.commands.registerCommand('corral.cloneAll', () => run('bootstrap')),
+    vscode.commands.registerCommand('corral.fetchAll', () => run('fetch')),
+    vscode.commands.registerCommand('corral.pullAll', () => run('pull')),
+    vscode.commands.registerCommand('corral.doctor', () => open('conformity').then(() => panel?.webview.postMessage({ type: 'run:doctor' }))),
+    vscode.commands.registerCommand('corral.vaultUnlock', () => host.handle(panel?.webview || { postMessage: async () => true }, { type: 'vault:unlock' })),
+    vscode.commands.registerCommand('corral.vaultLock', () => run('vault lock')),
+    vscode.commands.registerCommand('corral.editRepos', () => run('repos edit')),
+    vscode.commands.registerCommand('corral.editEnv', () => run('env edit')),
+    vscode.commands.registerCommand('corral.addRepo', async () => {
+      const name = await vscode.window.showInputBox({ prompt: String(vscode.env.language || '').startsWith('fr') ? 'Nom du dépôt à ajouter à repos.txt' : 'Name of the repository to add to repos.txt' });
+      if (name) await run('repos add ' + JSON.stringify(name));
+    }),
+    vscode.commands.registerCommand('corral.guide', () => vscode.commands.executeCommand('workbench.action.openWalkthrough', 'Flipova.corral#corral.start', false)),
+    vscode.commands.registerCommand('corral.refresh', () => { host.push(); return panel ? refresh(panel.webview) : open('home'); }),
+    vscode.commands.registerCommand('corral.settings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:Flipova.corral')),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral')) { engine = git(); host.push(); } })
   );
+  host.push().catch(() => undefined);
 }
 module.exports = { activate };

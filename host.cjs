@@ -1,0 +1,2442 @@
+'use strict';
+/**
+ * The host of the fleet features: repos.txt, corral.env, corral.vault, conformity, scripts, the guided setup and the
+ * `corral …` command line. The panel, the sidebar and the « Corral » terminal all go through it, so a change made in
+ * one place shows everywhere at once (one state, pushed to every view).
+ *
+ * Safety rules:
+ *  - a write is announced, previewed when it changes a file of a repository, and confirmed;
+ *  - the vault passphrase stays in memory for the session (locked again after `corral.vault.lockMinutes`), unless the
+ *    person chooses ~/.corral/key, the CLI's own place; values are shown only on an explicit « Reveal »;
+ *  - git runs without prompts (GIT_TERMINAL_PROMPT=0); a clone has a long timeout and can be cancelled.
+ */
+const vscode = require('vscode');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
+const starter = require('./core/starter.cjs');
+const envfile = require('./core/envfile.cjs');
+const vaultfile = require('./core/vaultfile.cjs');
+const conformity = require('./core/conformity.cjs');
+const cli = require('./core/cli.cjs');
+const { createFleetForge } = require('./core/fleetforge.cjs');
+const { createQueue, withFileLock, retryGitLock, staleGitLock } = require('./core/queue.cjs');
+const envseed = require('./core/envseed.cjs');
+const schemas = require('./core/schemas.cjs');
+const plugins = require('./core/plugins.cjs');
+const assistant = require('./core/assistant.cjs');
+const skills = require('./core/skills.cjs');
+const connectors = require('./core/connectors.cjs');
+const { whereToGet } = require('./core/sources.cjs');
+const { execFile } = require('node:child_process');
+const CORRAL_VERSION = require('./package.json').version;
+const { appearance } = require('./core/appearance.cjs');
+const { createRepoTools } = require('./core/repotools.cjs');
+const documents = require('./core/documents.cjs');
+const config = require('./core/config.cjs');
+const migration = require('./core/migration.cjs');
+const publicExport = require('./core/public.cjs');
+const outputs = require('./core/consolidate.cjs');
+const { commandEnvironment } = require('./core/git.cjs');
+const textdiff = require('./core/textdiff.cjs');
+
+const fr = () => String(vscode.env.language || '').startsWith('fr');
+const t = (en, frText) => (fr() ? frText : en);
+
+/** Runs a program, collects its output; `token` cancels it. Never a shell. */
+/** Runs a program; git is retried while another git holds .git/index.lock (VS Code refreshes often). */
+function runProcess(bin, args, options = {}) {
+  const once = () => runOnce(bin, args, options);
+  return /(^|[\\/])git(\.exe)?$/i.test(String(bin)) && !options.token?.isCancellationRequested ? retryGitLock(once) : once();
+}
+
+function runOnce(bin, args, { cwd, env, input, timeout = 120000, token, onLine } = {}) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(bin, args, { cwd, env: env || commandEnvironment(), windowsHide: true });
+    } catch (e) { reject(e); return; }
+    let out = '', err = '', done = false;
+    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); sub?.dispose(); fn(v); };
+    const timer = setTimeout(() => { child.kill(); finish(reject, Error(t('Timed out.', 'Délai dépassé.'))); }, timeout);
+    const sub = token?.onCancellationRequested(() => { child.kill(); finish(reject, Object.assign(Error(t('Cancelled.', 'Annulé.')), { code: 'CANCELLED' })); });
+    const lines = (chunk, tone) => { if (onLine) for (const l of String(chunk).split(/\r?\n|\r/)) if (l.trim()) onLine(l, tone); };
+    child.stdout.on('data', d => { out += d; lines(d); });
+    child.stderr.on('data', d => { err += d; lines(d, 'dim'); });
+    child.on('error', e => finish(reject, e.code === 'ENOENT' ? Object.assign(Error(t('Program not found: ', 'Programme introuvable : ') + bin), { code: 'ENOENT' }) : e));
+    child.on('close', code => (code === 0 ? finish(resolve, out.trimEnd()) : finish(reject, Object.assign(Error((err || out).trim() || 'exit ' + code), { exitCode: code }))));
+    if (input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(input); } else child.stdin.end();
+  });
+}
+
+/** At most `n` tasks at a time. */
+async function pool(items, n, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; results[i] = await task(items[i], i); }
+  }));
+  return results;
+}
+
+function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel, record, authorize }) {
+  const views = new Set();
+  const cfg = () => vscode.workspace.getConfiguration('corral');
+  let where = null;
+  let envText = '';
+  let fleet = [];
+  const forge = createFleetForge({
+    env: () => envfile.parse(envText),
+    forgeTypes: () => vscode.workspace.getConfiguration('corral').get('forgeTypes') || {},
+    secrets: context.secrets,
+    starterOrigin: async () => (where ? (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: where.starter, timeout: 15000 })).trim() : ''),
+    gh: args => runProcess(ghPath(), args, { timeout: 15000 }),
+  });
+  let strays = [];
+  let conformityCache = new Map();
+  let session = null; // { passphrase, payload, timer }
+  const changed = new vscode.EventEmitter();
+
+  // ---- state --------------------------------------------------------------------------------------------------------
+
+  const mode = () => cfg().get('mode') || '';
+  /**
+   * Simple mode: no file of Corral in the repositories nor next to them. The repositories are the git folders open in
+   * VS Code (or the git folders inside an open folder); repos.txt and corral.env are kept in the storage of VS Code,
+   * the organization comes from the origin of the first repository.
+   */
+  async function locateSimple(folders) {
+    const home = path.join(context.globalStorageUri.fsPath, 'simple');
+    await fs.mkdir(home, { recursive: true });
+    const found = [];
+    for (const f of folders) {
+      if (await starter.exists(path.join(f, '.git'))) { found.push(f); continue; }
+      for (const e of await fs.readdir(f, { withFileTypes: true }).catch(() => [])) if (e.isDirectory() && !e.name.startsWith('.') && await starter.exists(path.join(f, e.name, '.git'))) found.push(path.join(f, e.name));
+    }
+    if (!found.length) { where = null; envText = ''; return null; }
+    // the parent of most repositories is the workspace: repositories elsewhere are left out (said in the fleet screen)
+    const parents = {}; for (const d of found) parents[path.dirname(d)] = (parents[path.dirname(d)] || 0) + 1;
+    const root = Object.entries(parents).sort((a, b) => b[1] - a[1])[0][0];
+    const envFile = path.join(home, starter.FILES.env);
+    envText = (await starter.readText(envFile)) || '';
+    let env = envfile.parse(envText);
+    if (!env.CORRAL_ORG) {
+      const origin = (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: found[0], timeout: 15000 }).catch(() => '')).trim();
+      const r = origin ? forge.parseRemote(origin) : null;
+      if (r?.org) {
+        envText = (envText ? envText.replace(/\n?$/, '\n') : '# Settings of the simple mode of Corral (kept by VS Code, outside the repositories)\n') + 'CORRAL_ORG=' + r.org + '\n' + (r.host && r.host !== 'github.com' ? 'CORRAL_HOST=' + r.host + '\n' : '');
+        await fs.writeFile(envFile, envText);
+        env = envfile.parse(envText);
+      }
+    }
+    const listFile = path.join(home, starter.FILES.repos);
+    const before = starter.repos((await starter.readText(listFile)) || '');
+    const names = found.filter(d => path.dirname(d) === root).map(d => path.basename(d));
+    const rows = [...before.filter(r => names.includes(r.name)), ...names.filter(n => !before.some(r => r.name === n)).map(n => ({ name: n, enabled: true }))];
+    const text = '# Repositories open in VS Code (simple mode of Corral)\n' + rows.map(r => (r.enabled ? '' : '# ') + r.name).join('\n') + '\n';
+    if (text !== await starter.readText(listFile)) await fs.writeFile(listFile, text);
+    where = { ...starter.layout(home, { ...env, CORRAL_WORKSPACE: root }), simple: true, outside: found.filter(d => path.dirname(d) !== root) };
+    where.workspaceFile = path.join(home, 'simple.code-workspace');
+    return where;
+  }
+  async function locate() {
+    const folders = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
+    if (mode() === 'simple') return locateSimple(folders);
+    const hint = forcedStarter || cfg().get('starter') || '';
+    const found = await starter.findStarter(folders, hint ? path.resolve(folders[0] || os.homedir(), hint) : '');
+    if (!found) { where = null; envText = ''; return null; }
+    envText = (await starter.readText(path.join(found, starter.FILES.env))) || '';
+    where = starter.layout(found, envfile.parse(envText));
+    return where;
+  }
+
+  async function gitStatus(dir) {
+    try {
+      const s = await engine().status(dir);
+      return { branch: s.branch, changes: s.files.length, ahead: s.ahead, behind: s.behind, upstream: s.upstream, conflict: s.conflict };
+    } catch (e) { return { error: e.message }; }
+  }
+
+  async function scanFleet() {
+    if (!where) { fleet = []; strays = []; return; }
+    const text = (await starter.readText(where.repos)) || '';
+    const rows = starter.repos(text);
+    fleet = await pool(rows, 6, async r => {
+      const dir = path.join(where.workspace, r.name);
+      const cloned = await starter.exists(path.join(dir, '.git'));
+      const folder = cloned || await starter.exists(dir);
+      return { name: r.name, enabled: r.enabled, dir, cloned, folder, ...(cloned ? await gitStatus(dir) : {}) };
+    });
+    strays = await starter.compareWorkspace(where, rows);
+  }
+
+  async function vaultState() {
+    if (!where) return { exists: false };
+    const exists = await starter.exists(where.vault);
+    const known = await vaultfile.knownPassphrase();
+    return { exists, unlocked: !!session, source: session?.source || known?.source || '', inventory: session ? vaultfile.inventory(session.payload) : null };
+  }
+
+  let forgeCache = { at: 0, value: { state: 'unknown' } };
+  /** gh runs as the terminal's own program: no shell quoting to get wrong (PowerShell refuses a quoted path followed by arguments). */
+  function ghSignIn(host) {
+    const term = vscode.window.createTerminal({ name: 'GitHub CLI', shellPath: ghPath(), shellArgs: ['auth', 'login', '--hostname', host, '--web'] });
+    term.show();
+    const done = vscode.window.onDidCloseTerminal(closed => { if (closed === term) { done.dispose(); forgeCache.at = 0; push(false).catch(() => {}); } });
+    context.subscriptions.push(done);
+  }
+  async function snapshot(full = true) {
+    await locate();
+    if (full) await scanFleet();
+    if (Date.now() - forgeCache.at > 60000) forgeCache = { at: Date.now(), value: await forge.status() };
+    const env = where ? envfile.readiness(envText, process.env) : null;
+    return {
+      type: 'fleet',
+      language: fr() ? 'fr' : 'en',
+      where: where && { starter: where.starter, workspace: where.workspace, repos: where.repos, env: where.env, vault: where.vault, simple: !!where.simple, outside: where.outside || [] },
+      mode: mode(),
+      hasEnv: !!where && await starter.exists(where.env),
+      env,
+      forge: forgeCache.value,
+      vault: await vaultState(),
+      repos: fleet,
+      strays,
+      conformity: Object.fromEntries([...conformityCache].map(([k, v]) => [k, conformity.score(v)])),
+      guide: guide(),
+      folders: (vscode.workspace.workspaceFolders || []).length,
+      appearance: await appearanceState(),
+    };
+  }
+
+  /** The guided setup: each step, done or not, and the action that does it. */
+  function guide() {
+    const cloned = fleet.filter(r => r.enabled && r.cloned).length;
+    const enabled = fleet.filter(r => r.enabled).length;
+    const checked = [...conformityCache.values()];
+    const conform = checked.length && checked.every(rows => conformity.score(rows).ok === conformity.score(rows).total);
+    return [
+      { id: 'starter', done: !!where, action: 'starter:create' },
+      { id: 'forge', done: forgeCache.value.state === 'connected', action: 'forge:login', detail: forgeCache.value.label ? forgeCache.value.label + ' · ' + forgeCache.value.host + (forgeCache.value.login ? ' · ' + forgeCache.value.login : '') : '' },
+      { id: 'env', done: !!where && !!envfile.parse(envText).CORRAL_ORG, action: 'env:init' },
+      { id: 'vault', done: !!where && session !== null, action: 'vault:open' },
+      { id: 'clone', done: enabled > 0 && cloned === enabled, action: 'fleet:cloneAll', detail: cloned + '/' + enabled },
+      { id: 'conformity', done: !!conform, action: 'conform:all' },
+      { id: 'ci', done: false, action: 'open:ci' },
+      { id: 'release', done: false, action: 'open:releases' },
+    ];
+  }
+
+  // ---- the workspace file follows the fleet and the folders opened in VS Code --------------------------------------------
+  const keyOf = p => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  let lastWanted = null;
+  /**
+   * The open Corral workspace is changed through VS Code (which writes its own file), only by what changed in the
+   * fleet since the last time: a folder the person removed by hand is not put back. Otherwise the file is merged on
+   * disk (settings, names, order and other folders kept); it is created only when asked.
+   */
+  /**
+   * VS Code takes one change of the workspace folders at a time: a second call before onDidChangeWorkspaceFolders
+   * fires fails ("Unable to write into the file"). Every change goes through this queue and waits for the event.
+   * `start` 'end' is the number of folders when the change runs.
+   */
+  let folderQueue = Promise.resolve();
+  function updateFolders(start, deleteCount, ...adds) {
+    const step = () => new Promise(resolve => {
+      let timer = null;
+      const sub = vscode.workspace.onDidChangeWorkspaceFolders(() => { sub.dispose(); clearTimeout(timer); resolve(true); });
+      timer = setTimeout(() => { sub.dispose(); resolve(false); }, 2500);
+      const at = start === 'end' ? (vscode.workspace.workspaceFolders || []).length : start;
+      let ok = false;
+      try { ok = vscode.workspace.updateWorkspaceFolders(at, deleteCount, ...adds); } catch { ok = false; }
+      if (!ok) { sub.dispose(); clearTimeout(timer); resolve(false); }
+    });
+    const checked = async () => {
+      const ok = await step();
+      const file = vscode.workspace.workspaceFile;
+      if (!ok && file?.scheme === 'file') {
+        // VS Code refuses to edit a workspace file it cannot read: say where the problem is instead of failing silently
+        const text = await fs.readFile(file.fsPath, 'utf8').catch(() => null);
+        let problem = '';
+        try { if (text !== null) JSON.parse(text.replace(/\/\*[\s\S]*?\*\/|(^|[^:"])\/\/.*$/gm, '$1').replace(/,(\s*[}\]])/g, '$1')); } catch (e) { problem = e.message; }
+        if (problem) post({ type: 'toast', tone: 'bad', text: t('The workspace file cannot be read by VS Code: ', 'Le fichier d’espace de travail n’est pas lisible par VS Code : ') + path.basename(file.fsPath) + ' (' + problem + ')' });
+      }
+      return ok;
+    };
+    folderQueue = folderQueue.then(checked, checked);
+    return folderQueue;
+  }
+  let syncQueue = Promise.resolve();
+  function syncWorkspace(opts) { const run = () => syncWorkspaceNow(opts); syncQueue = syncQueue.then(run, run); return syncQueue; }
+  async function syncWorkspaceNow({ create = false, added = [] } = {}) {
+    if (!where || where.simple) return 'none';
+    // enabled repositories whose folder is there, and the assets pack found (local or cloned, listed or not)
+    const pack = await assetsPack().then(p => p.dir, () => null);
+    const packDir = pack && await starter.exists(path.join(pack, 'docs', 'metadata.json')) ? pack : null;
+    const wanted = [...new Set([...fleet.filter(r => r.enabled && (r.cloned || r.folder)).map(r => path.join(where.workspace, r.name)), ...(packDir ? [packDir] : [])])];
+    const wantedKeys = new Set(wanted.map(keyOf));
+    const previous = lastWanted;
+    lastWanted = wantedKeys;
+    const open = vscode.workspace.workspaceFile;
+    if (open?.scheme === 'file' && keyOf(open.fsPath) === keyOf(where.workspaceFile)) {
+      const folders = vscode.workspace.workspaceFolders || [];
+      if (!previous) {
+        // first look at the open workspace: only the assets pack, if it is missing
+        if (packDir && !folders.some(f => keyOf(f.uri.fsPath) === keyOf(packDir))) { await updateFolders('end', 0, { uri: vscode.Uri.file(packDir) }); return 'live'; }
+        return 'same';
+      }
+      const removeAt = folders.map((f, i) => ({ k: keyOf(f.uri.fsPath), i })).filter(x => previous.has(x.k) && !wantedKeys.has(x.k)).map(x => x.i).sort((a, b) => b - a);
+      const openKeys = new Set(folders.map(f => keyOf(f.uri.fsPath)));
+      const add = wanted.filter(d => (!previous.has(keyOf(d)) || (packDir && keyOf(d) === keyOf(packDir))) && !openKeys.has(keyOf(d)));
+      if (!removeAt.length && !add.length) return 'same';
+      // removals from the last index, one at a time; the first folder is never removed (VS Code would restart the extensions)
+      for (const i of removeAt) if (i > 0) await updateFolders(i, 1);
+      if (add.length) await updateFolders('end', 0, ...add.map(d => ({ uri: vscode.Uri.file(d) })));
+      return 'live';
+    }
+    const current = await starter.readText(where.workspaceFile);
+    if (current === null && !create) return 'none';
+    const merged = starter.mergeWorkspace(where, current, fleet, added, packDir ? [packDir] : []);
+    if (!merged) return 'unreadable';
+    if (merged.text === current) return 'same';
+    await withFileLock(where.workspaceFile, () => starter.writeAtomic(where.workspaceFile, merged.text));
+    return 'written';
+  }
+  let syncTimer;
+  const syncLater = (options) => { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncWorkspace(options).catch(() => undefined), 500); };
+
+  async function push(full = true) {
+    if (full) { await locate(); await autoSeed(); }
+    const state = await snapshot(full);
+    if (full) syncLater();
+    for (const v of views) v.postMessage(state).then(undefined, () => views.delete(v));
+    changed.fire(state);
+    return state;
+  }
+  const post = message => { for (const v of views) v.postMessage(message).then(undefined, () => views.delete(v)); };
+
+  // ---- helpers ------------------------------------------------------------------------------------------------------
+
+  const A1 = (_, flags = {}) => ({ _: [].concat(_ ?? []).filter(x => x !== undefined && x !== ''), flags, rest: [] });
+  const needStarter = () => { if (!where) throw Error(t('No repos.txt found. Open the folder that holds it (or create one from the Home screen).', 'Aucun repos.txt trouvé. Ouvrez le dossier qui le contient (ou créez-en un depuis l’Accueil).')); return where; };
+  const confirm = async (message, detail, button) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, button)) === button;
+  const repoDir = name => { starter.assertName(name); return path.join(needStarter().workspace, name); };
+  const findRepo = name => fleet.find(r => r.name.toLowerCase() === String(name || '').toLowerCase());
+
+  const NO_ORG = () => Error(t('Set CORRAL_ORG in corral.env (Environment screen) so Corral knows where to clone from.', 'Définissez CORRAL_ORG dans corral.env (écran Environnement) pour savoir d’où cloner.'));
+  async function forgeUrl(name) {
+    const fw = await forge.describe();
+    if (!fw.org) throw NO_ORG();
+    return forge.cloneUrl(fw, name);
+  }
+
+  /** Changes repos.txt from its current text (read again under the lock shared with the CLI). */
+  async function writeRepos(fn) {
+    const w = needStarter();
+    return withFileLock(w.repos, async () => {
+      const text = (await starter.readText(w.repos)) || '';
+      const r = fn(text);
+      if (r.changed) await starter.writeAtomic(w.repos, r.text);
+      return r.changed;
+    });
+  }
+
+  /** Changes corral.env: `change` is the new text, or a function of the current text (read again under the lock). */
+  async function writeEnv(change) {
+    const w = needStarter();
+    await withFileLock(w.env, async () => {
+      const current = (await starter.readText(w.env)) ?? envText;
+      const next = typeof change === 'function' ? change(current || '') : change;
+      await starter.writeAtomic(w.env, next, 0o600);
+      envText = next;
+    });
+  }
+
+  async function envFacts() {
+    const w = needStarter();
+    const origin = await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: w.starter, timeout: 15000 }).then(s => s.trim(), () => '');
+    const login = forgeCache.value?.state === 'connected' ? forgeCache.value.login || '' : '';
+    const pack = await assetsPack().then(p => p.dir, () => null);
+    return { starter: w.starter, origin, login, pack };
+  }
+  /** Writes what can be detected: a new corral.env, or the keys the current one does not set. */
+  async function seedEnv() {
+    const w = needStarter();
+    const entries = await envseed.detect(await envFacts());
+    const exists = await starter.exists(w.env);
+    let added = exists ? envseed.missing(envText, entries) : entries;
+    if (!added.length) return { created: false, entries: [] };
+    await writeEnv(text => {
+      if (!exists) return envseed.render(added);
+      added = envseed.missing(text, entries); // read again under the lock
+      return added.reduce((t2, e) => envfile.set(t2, e.key, e.value), text);
+    });
+    if (added.length) await locate();
+    return { created: !exists && !!added.length, entries: added };
+  }
+  const seeded = new Set();
+  /** Once per starter: a starter without corral.env gets one as soon as something can be detected. */
+  async function autoSeed() {
+    if (!where || seeded.has(where.starter)) return;
+    seeded.add(where.starter);
+    if (await starter.exists(where.env)) return;
+    const r = await seedEnv().catch(() => null);
+    if (r?.created) post({ type: 'toast', tone: 'ok', text: t('corral.env created with ', 'corral.env créé avec ') + r.entries.length + t(' detected value(s): ', ' valeur(s) détectée(s) : ') + r.entries.map(e => e.key).join(', ') });
+  }
+
+  /** Theme and style of the tab: the settings, then the organization's assets pack (read again at most every 10 s). */
+  let lookCache = { at: 0, key: '', value: null };
+  async function appearanceState() {
+    const key = cfg().get('theme') + '|' + cfg().get('style');
+    if (lookCache.value && lookCache.key === key && Date.now() - lookCache.at < 10000) return lookCache.value;
+    const pack = cfg().get('style') === 'corral' ? null : await assetsPack().then(p => p.dir, () => null);
+    lookCache = { at: Date.now(), key, value: await appearance({ theme: cfg().get('theme'), style: cfg().get('style'), pack }).catch(() => ({ theme: 'auto', style: 'corral', brand: null })) };
+    return lookCache.value;
+  }
+
+  /** A new Corral file: every key, its explanation, and what is already known (the signed-in account as first admin). */
+  function newFileText(kind) {
+    const data = schemas.template(kind, fr() ? 'fr' : 'en');
+    const login = forgeCache.value?.state === 'connected' ? forgeCache.value.login : '';
+    if (kind === 'policy' && login && !data.roles.admin.length) data.roles.admin = [login];
+    if (kind === 'organization' && where) { const org = envfile.parse(envText).CORRAL_ORG; if (org && !data.name) data.name = org.split('/').pop(); }
+    return JSON.stringify(data, null, 2) + '\n';
+  }
+  /** Where a Corral file lives: `scope` "starter" or the folder of a repository of the fleet. */
+  async function configFile(scopeDir, file) {
+    const kind = schemas.kindOfFile(file);
+    if (!kind) throw Error(t('Not a Corral file: ', 'Pas un fichier Corral : ') + file);
+    const root = scopeDir === 'starter' ? needStarter().starter : await repoOf(scopeDir);
+    return { kind, file: await migration.safeDestination(root, schemas.SCHEMAS[kind].file === file ? file : 'corral.' + kind + '.json') };
+  }
+
+  /** The organization's name for documents: product.organization.json, else the pack, else CORRAL_ORG. */
+  async function orgName() {
+    const sheet = where ? await fs.readFile(path.join(where.starter, 'product.organization.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
+    return (typeof sheet?.name === 'string' && sheet.name.trim()) || '';
+  }
+
+  // ---- plugins ---------------------------------------------------------------------------------------------------------
+  const inWorkspace = p => { const w = needStarter(); const full = path.resolve(w.workspace, String(p || '')); const rel = path.relative(w.workspace, full); if (rel.startsWith('..') || path.isAbsolute(rel)) throw Error(t('Outside the workspace: ', 'Hors de l’espace de travail : ') + p); return full; };
+  const pluginList = () => plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION });
+  async function findPlugin(id) { const p = (await pluginList()).find(x => x.id === id); if (!p) throw Error(t('Unknown plugin: ', 'Plugin inconnu : ') + id); return p; }
+  /** The text of ci/ci.yml for an edited model (always version 3), and what the parser says of it. */
+  async function ciRenderModel(repo, model) {
+    starter.assertName(repo);
+    if (!model || !Array.isArray(model.stages) || !model.stages.length) return { text: '', problems: ['model: { stages: [...] }'] };
+    const ci = await import('./services/ci-contract.mjs');
+    const top = model.top || {};
+    let text;
+    try { text = ci.writeContract({}, { ...top, stages: model.stages, version: 3 }); } catch (e) { return { text: '', problems: [e.message] }; }
+    try { ci.parseContract(text); return { text, problems: [] }; } catch (e) { return { text, problems: (e.problems || [e.message]).map(String) }; }
+  }
+  /** What a plugin may ask Corral (each call is checked against the permissions the plugin declared). */
+  function pluginHost(plugin, out) {
+    const name = plugin.manifest.name;
+    const SAFE = /^[\w@%+=:,./\\-]*$/;
+    return {
+      out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
+      fleet: async () => { await scanFleet(); return fleet.map(r => ({ name: r.name, dir: r.dir, cloned: r.cloned, enabled: r.enabled })); },
+      env: ({ key }) => (envfile.isSecret(key) ? null : envfile.parse(envText)[key] ?? process.env[key] ?? null),
+      pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many }); return r ? JSON.parse(JSON.stringify(r)) : null; },
+      input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password })) ?? null,
+      confirm: async ({ message, detail }) => (await vscode.window.showWarningMessage(name + ' · ' + String(message), { modal: true, detail: detail ? String(detail).slice(0, 4000) : undefined }, t('Continue', 'Continuer'))) === t('Continue', 'Continuer'),
+      exec: ({ program, args = [], cwd, timeout = 60000 }) => new Promise(resolve => {
+        if (!/^[\w.+-]+$/.test(String(program)) && !path.isAbsolute(String(program))) throw Error('exec: a program name, without shell syntax');
+        const list = [].concat(args).map(String);
+        const shell = process.platform === 'win32' && !path.isAbsolute(program); // .cmd and .bat programs on Windows
+        if (shell && !list.every(a => SAFE.test(a))) throw Error('exec: an argument holds shell characters');
+        execFile(String(program), list, { cwd: cwd ? inWorkspace(cwd) : (where?.workspace || os.homedir()), timeout: Math.min(+timeout || 60000, 10 * 60000), maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || '').slice(0, 200000), stderr: String(stderr || '').slice(0, 200000) }));
+      }),
+      terminal: ({ name: title, lines }) => { const term = vscode.window.createTerminal({ name: String(title || name).slice(0, 60) }); term.show(); for (const l of [].concat(lines || []).slice(0, 50)) term.sendText(String(l)); return true; },
+      fetchJson: async ({ url }) => {
+        const u = new URL(String(url));
+        if (u.protocol !== 'https:') throw Error('fetchJson: https only');
+        const res = await fetch(u, { signal: AbortSignal.timeout(15000), headers: { accept: 'application/json', 'user-agent': 'corral/' + CORRAL_VERSION } });
+        if (!res.ok) throw Error('HTTP ' + res.status);
+        const text = await res.text();
+        if (text.length > 2 * 1024 * 1024) throw Error('fetchJson: answer too large');
+        return JSON.parse(text);
+      },
+      ciContract: async ({ repo }) => {
+        starter.assertName(String(repo));
+        const file = path.join(repoDir(String(repo)), 'ci', 'ci.yml');
+        const text = await fs.readFile(file, 'utf8').catch(() => null);
+        const { STEPS } = await import('./services/ci/steps.mjs');
+        const steps = STEPS.map(x => ({ id: x.id, stage: x.stage, label: x.label, blocking: !!x.blocking, optional: !!x.optional, proposeUse: x.proposeUse || '' }));
+        const lib = await import('./services/ci-lib.mjs');
+        const libs = lib.catalog().map(m => ({ id: m.id, title: m.title, description: m.description, step: m.step, inputs: m.inputs || {}, needs: m.needs || '', example: m.example || {}, forges: m.forges || [] }));
+        if (text === null) return { repo, file: null, contract: null, steps, libs, problems: [] };
+        const ci = await import('./services/ci-contract.mjs');
+        try { const c = ci.parseContract(text); delete c.text; return { repo, file: path.relative(where.workspace, file), contract: JSON.parse(JSON.stringify(c)), steps, libs, problems: [] }; }
+        catch (e) { return { repo, file: path.relative(where.workspace, file), contract: null, steps, libs, problems: e.problems || [e.message] }; }
+      },
+      ciRender: async ({ repo, model }) => ciRenderModel(String(repo), model),
+      ciWrite: async ({ repo, model }) => {
+        const r = await ciRenderModel(String(repo), model);
+        if (r.problems.length) return { written: false, problems: r.problems };
+        const file = path.join(repoDir(String(repo)), 'ci', 'ci.yml');
+        const before = await fs.readFile(file, 'utf8').catch(() => '');
+        if (before.replace(/\r\n/g, '\n') === r.text) return { written: true, problems: [] };
+        const lines = textdiff.unified(before.replace(/\r\n/g, '\n'), r.text, 1).split('\n').slice(0, 40);
+        if (!await confirm(name + t(' wants to write ci/ci.yml of ', ' veut écrire ci/ci.yml de ') + repo, lines.join('\n') + (before && !/^version: 3$/m.test(before) ? t('\n\nThe file goes to version 3 (tracks).', '\n\nLe fichier passe en version 3 (pistes).') : '') + t('\n\nComments of the file are replaced by the standard header. Generate the pipeline after.', '\n\nLes commentaires du fichier sont remplacés par l’en-tête standard. Générez le pipeline ensuite.'), t('Write', 'Écrire'))) return { written: false, problems: [] };
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, r.text);
+        await record?.('ci/ci.yml of ' + repo + ' written from the graph');
+        return { written: true, problems: [] };
+      },
+      readFile: async ({ file }) => { const f = inWorkspace(file); const st = await fs.stat(f); if (st.size > 2 * 1024 * 1024) throw Error('readFile: file too large'); return fs.readFile(f, 'utf8'); },
+      list: async ({ dir }) => (await fs.readdir(inWorkspace(dir), { withFileTypes: true })).map(e => e.name + (e.isDirectory() ? '/' : '')).map(n => n.replace(/\/$/, '')),
+      writeFile: async ({ file, text }) => { const f = inWorkspace(file); if (!await confirm(name + t(' wants to write ', ' veut écrire ') + path.relative(where.workspace, f), String(text).slice(0, 600), t('Write', 'Écrire'))) return false; await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, String(text)); return true; },
+      connector: async ({ id, action, args }) => connectorRun(String(id), String(action), args || {}, x => out(x, 'dim')),
+      whereToGet: ({ kind, key }) => whereToGet(String(kind), String(key), { lang: lang(), host: forgeCache.value?.host }),
+      offerLink: ({ url, label }) => { const u = String(url || ''); if (!/^https:\/\//.test(u)) return false; void vscode.window.showInformationMessage(name + ' · ' + String(label || u), t('Open', 'Ouvrir')).then(x => { if (x) void vscode.env.openExternal(vscode.Uri.parse(u)); }); return true; },
+      fetchRaw: async ({ url, method = 'GET', headers = {}, body }) => {
+        const u = new URL(String(url));
+        if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) throw Error('fetchRaw: https only (or http on localhost)');
+        if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD)$/.test(String(method))) throw Error('fetchRaw: unknown method');
+        const res = await fetch(u, { method, headers: Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k), String(v)])), body: body === undefined ? undefined : String(body), signal: AbortSignal.timeout(30000) });
+        const text = (await res.text()).slice(0, 2 * 1024 * 1024);
+        return { status: res.status, ok: res.ok, text };
+      },
+      secretGet: async ({ key }) => (await context.secrets.get('corral.plugin.' + plugin.id + '.' + String(key))) || null,
+      secretSet: async ({ key, value }) => { const k = 'corral.plugin.' + plugin.id + '.' + String(key); if (value === null || value === undefined || value === '') await context.secrets.delete(k); else await context.secrets.store(k, String(value)); return true; },
+      vaultResolve: async ({ repo, env, purpose }) => {
+        if (!['dev', 'staging', 'prod'].includes(env)) throw Error('vault.resolve: env dev, staging or prod');
+        starter.assertName(repo);
+        const rows = vaultfile.resolve(await unlock(), repo, env);
+        if (!rows.length) return [];
+        if (!await confirm(name + t(' wants to read ', ' veut lire ') + rows.length + t(' value(s) of the vault ', ' valeur(s) du coffre ') + '(' + repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + rows.map(r => r.key + (r.secret ? ' (secret)' : '')).join(', '), t('Allow', 'Autoriser'))) throw Error(t('The user refused to give the values of the vault.', 'L’utilisateur a refusé de donner les valeurs du coffre.'));
+        await record?.('Vault: ' + rows.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
+        return rows.map(r => ({ key: r.key, value: r.value, secret: !!r.secret }));
+      },
+      run: async ({ line }) => { const lines = []; await executeNow(String(line), (x, tone) => { lines.push(x); out(x, tone); }); return lines; },
+      storageGet: async ({ key }) => { const data = await fs.readFile(path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'), 'utf8').then(JSON.parse).catch(() => ({})); return data[key] ?? null; },
+      storageSet: async ({ key, value }) => { const file = path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'); const data = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => ({})); data[key] = value; await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(data, null, 2)); return true; },
+    };
+  }
+  /** What the Plugins screen shows, in the language of VS Code when the manifest has it ("l10n": { "fr": { name, description, commands: { id: { title, description, args: { id: label } } } } }). */
+  const pluginView = p => {
+    const l = (fr() ? p.manifest?.l10n?.fr : p.manifest?.l10n?.en) || {};
+    const commands = (p.manifest?.contributes?.commands || []).map(c => { const lc = l.commands?.[c.id] || {}; return { ...c, title: lc.title || c.title, description: lc.description || c.description, args: (c.args || []).map(a => ({ ...a, label: lc.args?.[a.id] || a.label })) }; });
+    const actions = p.state === 'enabled' ? (p.manifest?.contributes?.actions || []).map(a => ({ ...a, title: l.actions?.[a.id] || a.title, command: commands.find(c => c.id === a.command) || null })).filter(a => a.command) : [];
+    return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
+  };
+  async function postPlugins() { post({ type: 'plugins', items: (await pluginList()).map(pluginView), lock: !!where }); }
+  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code') });
+
+  // ---- the public repository of the plugins (corral.plugins) -----------------------------------------------------------
+  /** A repository of the forge, looked up by name when the forge is connected (exists: null when it cannot be checked). */
+  async function forgeLookup(name) {
+    const out = { exists: null, url: '', label: '', org: '', private: false };
+    try {
+      const fw = await forge.describe();
+      out.label = fw.label; out.org = fw.org;
+      if (forgeCache.value?.state === 'connected' && fw.org) {
+        const hit = (await forge.listRepos(fw)).find(r => r.name.toLowerCase() === name.toLowerCase());
+        out.exists = !!hit; out.url = hit?.url || ''; out.private = !!hit?.private;
+      }
+    } catch (e) { out.error = e.message; }
+    return out;
+  }
+  const pluginsRepoName = () => envfile.parse(envText).CORRAL_PLUGINS_REPO || 'corral.plugins';
+  /** The plugins to publish (built-in and of the starter, valid ones), the clone, the forge and what would change. */
+  async function pluginsRepoState() {
+    needStarter();
+    const name = pluginsRepoName();
+    await scanFleet();
+    const row = fleet.find(r => r.name === name);
+    const list = (await pluginList()).filter(p => p.state !== 'invalid' && p.manifest);
+    const dir = repoDir(name);
+    const plan = row?.cloned ? await plugins.publishPlan(list, dir) : null;
+    const published = Object.fromEntries((plan?.previous?.plugins || []).map(x => [x.id, x.version]));
+    return { name, listed: !!row, cloned: !!row?.cloned, forge: await forgeLookup(name), plugins: list.map(p => ({ id: p.id, version: p.manifest.version, origin: p.origin, published: published[p.id] || '' })), changes: plan ? plan.add.length + plan.update.length + plan.remove.length : null, stale: plan?.stale || [], updated: plan?.previous?.updated || '' };
+  }
+
+  // ---- the public version of Corral -------------------------------------------------------------------------------------
+  /** Where the public version stands: its source in the starter, its clone, the forge, and whether it is up to date. */
+  async function publicState() {
+    const w = needStarter();
+    const env = envfile.parse(envText);
+    const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
+    const name = env.CORRAL_PUBLIC_REPO || 'corral';
+    const pkg = await fs.readFile(path.join(w.starter, prefix, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
+    const commit = pkg ? (await runProcess(gitPath(), ['log', '-1', '--format=%h', '--', prefix], { cwd: w.starter, timeout: 15000 }).catch(() => '')).trim() : '';
+    await scanFleet();
+    const row = fleet.find(r => r.name === name);
+    const dir = path.join(w.workspace, name);
+    const manifest = await fs.readFile(path.join(dir, publicExport.MANIFEST), 'utf8').then(JSON.parse).catch(() => null);
+    const origin = row?.cloned ? (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() : '';
+    const out = { source: { prefix, present: !!pkg, version: pkg?.version || '', commit }, target: { name, listed: !!row, enabled: !!row?.enabled, cloned: !!row?.cloned, origin, exported: manifest ? manifest.version + ' (' + manifest.commit + ')' : '', exportedCommit: manifest?.commit || '' }, forge: { exists: null, url: '', label: '', org: '' } };
+    out.upToDate = !!(commit && manifest?.commit && commit.startsWith(String(manifest.commit).slice(0, 7)));
+    try {
+      const fw = await forge.describe();
+      out.forge.label = fw.label; out.forge.org = fw.org;
+      if (forgeCache.value?.state === 'connected' && fw.org) {
+        const list = await forge.listRepos(fw);
+        const hit = list.find(r => r.name.toLowerCase() === name.toLowerCase());
+        out.forge.exists = !!hit; out.forge.url = hit?.url || ''; out.forge.private = !!hit?.private;
+      }
+    } catch (e) { out.forge.error = e.message; }
+    return out;
+  }
+
+  // ---- where to get a key ---------------------------------------------------------------------------------------------
+  const lang = () => (fr() ? 'fr' : 'en');
+  /** The keys of corral.env with the place where to get each one (data/where-to-get.json). */
+  function envRows() {
+    const fw = forgeCache.value || {};
+    return envfile.state(envText, process.env).map(r => {
+      let get = whereToGet('env', r.key, { lang: lang() });
+      if (get?.forge) get = whereToGet('forge', fw.kind || 'github', { host: fw.host, lang: lang() });
+      return { ...r, get };
+    });
+  }
+
+  // ---- connectors ------------------------------------------------------------------------------------------------------
+  const CONNECTORS = 'corral.connectors.json';
+  async function connectorConfig() { return where ? await fs.readFile(path.join(where.starter, CONNECTORS), 'utf8').then(JSON.parse).catch(() => ({ connectors: {} })) : { connectors: {} }; }
+  async function connectorSecrets(c) { const out = {}; for (const f of c.fields.filter(x => x.secret)) out[f.id] = (await context.secrets.get('corral.connector.' + c.id + '.' + f.id)) || ''; return out; }
+  const L10 = x => (x && typeof x === 'object' ? (fr() ? x.fr : x.en) || x.en : x);
+  async function postConnectors() {
+    const conf = (await connectorConfig()).connectors || {};
+    const items = [];
+    for (const c of connectors.CATALOG) {
+      const cfg = conf[c.id] || null;
+      const sec = await connectorSecrets(c);
+      items.push({ id: c.id, kind: c.kind, category: c.category, name: L10(c.name), hosting: c.hosting, url: c.url, about: L10(c.about), configured: c.kind === 'forge' ? forgeCache.value?.state === 'connected' : !!cfg, cfg: cfg || {}, secrets: Object.fromEntries(Object.entries(sec).map(([k, v]) => [k, !!v])),
+        get: whereToGet('connectors', c.id, { lang: lang() }), links: Object.fromEntries(Object.keys(require('./core/sources.cjs').DATA.connectors || {}).filter(k => k.startsWith(c.id + '.')).map(k => [k.slice(c.id.length + 1), whereToGet('connectors', k, { lang: lang() })])), guide: c.guide ? (c.guide[lang()] || c.guide.en) : [], fields: c.fields.map(f => ({ ...f, label: L10(f.label), help: whereToGet('connectors', c.id + '.field.' + f.id, { lang: lang() }) })), actions: (c.actions || []).map(a => ({ ...a, label: L10(a.label), args: (a.args || []).map(x => ({ ...x, label: L10(x.label) })) })), forge: c.kind === 'forge' ? forgeCache.value : undefined });
+    }
+    post({ type: 'connectors', items, more: connectors.MORE, presets: connectors.S3_PRESETS, repos: fleet.filter(r => r.cloned).map(r => r.name) });
+  }
+  async function connectorRun(id, action, args, out) {
+    const c = connectors.CATALOG.find(x => x.id === id);
+    if (!c) throw Error('?');
+    const cfg = (await connectorConfig()).connectors?.[id];
+    if (!cfg) throw Error(L10(c.name) + t(': configure it first.', ' : configurez-le d’abord.'));
+    const history = action === 'push-history' ? context.workspaceState.get('corral:activity', []).slice(0, 500).map(r => ({ at: new Date(r.at).toISOString(), text: path.basename(r.root || '') + ' ' + r.operation })) : [];
+    return connectors.run(id, action, { cfg, secret: await connectorSecrets(c), outRoot: needStarter().out, args, history, workspace: path.basename(where.workspace), out });
+  }
+
+  // ---- the assistant -------------------------------------------------------------------------------------------------
+  let aiThread = [];
+  let aiView = [];
+  let aiRunning = false;
+  async function aiSettings() {
+    const ai = where ? await fs.readFile(path.join(where.starter, 'corral.ai.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
+    return assistant.settings({ env: envfile.parse(envText), ai, secret: async provider => (await context.secrets.get('corral.ai.' + provider)) || '' });
+  }
+  async function skillRoots(repoDirSel) {
+    const roots = [];
+    if (where) roots.push({ dir: where.starter, scope: path.basename(where.starter) });
+    await scanFleet();
+    for (const r of fleet.filter(x => x.cloned)) roots.push({ dir: r.dir, scope: r.name });
+    if (repoDirSel && !roots.some(r => r.dir === repoDirSel)) roots.push({ dir: repoDirSel, scope: path.basename(repoDirSel) });
+    return roots;
+  }
+  async function aiState() {
+    const s = await aiSettings();
+    return { type: 'ai:state', keyGet: whereToGet('ai', s.provider, { lang: lang() }), provider: s.provider, label: s.label, model: s.model, models: s.models, hasKey: !!s.key, keySource: s.keySource, keyName: s.keyName, providers: Object.entries(assistant.PROVIDERS).map(([id, p]) => ({ id, label: p.label })), skills: (await skills.discover(await skillRoots(), cfg().get('skillFolders') || [])).map(x => ({ name: x.name, description: x.description, scope: x.scope, file: x.file })), view: aiView, running: aiRunning };
+  }
+  function systemPrompt({ repo, withContext, skillList }) {
+    const lines = [
+      t('You are the assistant of Corral, a VS Code extension that manages a fleet of git repositories (repos.txt), their configuration (corral.env), secrets (vault), conformity, branches, pipelines, releases and documents.', 'Tu es l’assistant de Corral, une extension VS Code qui gère une flotte de dépôts git (repos.txt), leur configuration (corral.env), leurs secrets (coffre), leur conformité, branches, pipelines, versions et documents.'),
+      t('Answer in the language of the user. Act through the tools: run Corral commands rather than describing them; read files before stating what they contain. A command that changes something is confirmed by the user: say what you are about to do and why. Never ask for a secret value and never write one in a command.', 'Réponds dans la langue de l’utilisateur. Agis avec les outils : lance les commandes Corral plutôt que de les décrire ; lis les fichiers avant d’affirmer ce qu’ils contiennent. Une commande qui modifie quelque chose est confirmée par l’utilisateur : dis ce que tu vas faire et pourquoi. Ne demande jamais une valeur secrète et n’en écris jamais dans une commande.'),
+    ];
+    if (withContext && where) {
+      lines.push('', '# Workspace', 'starter: ' + where.starter, 'workspace: ' + where.workspace, 'repositories (' + fleet.length + '): ' + fleet.map(r => r.name + (r.enabled ? '' : ' (disabled)') + (r.cloned ? ' [' + (r.branch || '?') + (r.changes ? ', ' + r.changes + ' changes' : '') + (r.behind ? ', behind ' + r.behind : '') + ']' : ' (not cloned)')).join('; '));
+      if (repo) lines.push('current repository: ' + path.basename(repo));
+      lines.push('', '# Corral commands (tool corral, without the word corral)', ...cli.COMMANDS.map(c => c.words.join(' ') + (c.use ? ' ' + c.use : '') + ': ' + c.en));
+    }
+    if (skillList.length) lines.push('', '# Skills (load one with use_skill before doing what it covers)', ...skillList.map(x => '- ' + x.name + ' (' + x.scope + '): ' + x.description));
+    return lines.join('\n');
+  }
+  async function aiTools(repoDirSel, out) {
+    const list = await skills.discover(await skillRoots(repoDirSel), cfg().get('skillFolders') || []);
+    const repoOfName = name => { const r = fleet.find(x => x.name === name || x.dir === name); if (!r?.cloned) throw Error(t('Unknown or not cloned repository: ', 'Dépôt inconnu ou non cloné : ') + name); return r.dir; };
+    return {
+      list,
+      tools: {
+        corral: async ({ line }) => {
+          const l = String(line || '').trim().replace(/^corral\s+/, '');
+          if (!assistant.readOnly(l) && !await confirm(t('The assistant wants to run: corral ', 'L’assistant veut lancer : corral ') + l, t('Run it only if it is what you asked for.', 'Ne la lancez que si c’est ce que vous avez demandé.'), t('Run', 'Lancer'))) return t('The user refused this command.', 'L’utilisateur a refusé cette commande.');
+          const lines = [];
+          await executeNow(l, (x, tone) => { lines.push((tone === 'bad' ? '[error] ' : '') + x); out?.(x, tone); });
+          return lines.join('\n') || '(no output)';
+        },
+        read_file: async ({ path: p }) => { const f = inWorkspace(p); const st = await fs.stat(f); if (st.size > 200 * 1024) throw Error('file larger than 200 KB'); return fs.readFile(f, 'utf8'); },
+        list_files: async ({ repo, folder }) => (await runProcess(gitPath(), ['ls-files', '--', ...(folder ? [folder] : [])], { cwd: repoOfName(repo), timeout: 30000 })).split('\n').slice(0, 800).join('\n'),
+        search: async ({ repo, text }) => (await runProcess(gitPath(), ['grep', '-n', '-I', '-F', '-e', String(text), '--'], { cwd: repoOfName(repo), timeout: 30000 }).catch(e => (/exit code 1|status 1/i.test(e.message) ? '' : Promise.reject(e)))).split('\n').slice(0, 300).join('\n') || '(nothing found)',
+        use_skill: async ({ name }) => { const sk = list.find(x => x.name === name); if (!sk) throw Error('Unknown skill: ' + name); return fs.readFile(sk.file, 'utf8'); },
+      },
+    };
+  }
+  /** One question: attachments read now (text, at most 200 KB each), the turn run, the screen kept up to date. */
+  async function aiSend({ text, attachments = [], repo, withContext = true }) {
+    if (aiRunning) throw Error(t('The assistant is still answering.', 'L’assistant répond encore.'));
+    aiRunning = true;
+    try {
+      const s = await aiSettings();
+      await scanFleet();
+      const parts = [String(text || '').trim()];
+      for (const a of attachments.slice(0, 12)) {
+        const file = path.isAbsolute(a.path) ? a.path : inWorkspace(a.path);
+        const st = await fs.stat(file).catch(() => null);
+        if (!st?.isFile()) continue;
+        const shown = where && !path.relative(where.workspace, file).startsWith('..') ? path.relative(where.workspace, file) : path.basename(file);
+        if (st.size > 200 * 1024) { parts.push(t('Attached (too large, not included): ', 'Joint (trop gros, non inclus) : ') + shown); continue; }
+        const body = await fs.readFile(file, 'utf8');
+        if (/\u0000/.test(body)) { parts.push(t('Attached (binary, not included): ', 'Joint (binaire, non inclus) : ') + shown); continue; }
+        parts.push(t('Attached file ', 'Fichier joint ') + shown + ':\n```\n' + envfileRedact(body) + '\n```');
+      }
+      const user = { role: 'user', text: parts.filter(Boolean).join('\n\n') };
+      aiView.push({ role: 'user', text: String(text || ''), attachments: attachments.map(a => path.basename(a.path)) });
+      post({ type: 'ai:view', view: aiView, running: true });
+      const { tools, list } = await aiTools(repo, null);
+      const system = systemPrompt({ repo, withContext, skillList: list });
+      const added = await assistant.turn({ settings: s, system, thread: [...aiThread, user], tools, on: e => {
+        if (e.type === 'text') aiView.push({ role: 'assistant', text: e.text });
+        if (e.type === 'call') aiView.push({ role: 'tool', id: e.id, name: e.name, args: e.args, state: 'running' });
+        if (e.type === 'result') { const v = aiView.find(x => x.role === 'tool' && x.id === e.id); if (v) { v.state = /^Error:/.test(e.content) ? 'bad' : 'ok'; v.result = e.content; } }
+        post({ type: 'ai:view', view: aiView, running: true });
+      } });
+      aiThread.push(user, ...added);
+      if (aiThread.length > 80) aiThread = aiThread.slice(-80);
+    } catch (e) {
+      aiView.push({ role: 'error', text: e.message });
+      throw e;
+    } finally {
+      aiRunning = false;
+      post({ type: 'ai:view', view: aiView, running: false });
+    }
+  }
+  /** Secrets and e-mails are masked before a file leaves for a provider. */
+  function envfileRedact(text) { return String(text).replace(/\b(?:ghp|gho|ghs|github_pat|xox[baprs]|sk|pk)[-_][A-Za-z0-9_-]{16,}/g, '[redacted]').replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[redacted key]'); }
+
+  // ---- vault session --------------------------------------------------------------------------------------------------
+
+  function arm() {
+    if (!session) return;
+    clearTimeout(session.timer);
+    const minutes = Math.max(1, Number(cfg().get('vault.lockMinutes')) || 15);
+    session.timer = setTimeout(() => { session = null; push(false); }, minutes * 60000);
+  }
+
+  async function askPassphrase(prompt) {
+    return vscode.window.showInputBox({ prompt, password: true, ignoreFocusOut: true, validateInput: v => (v ? null : t('Required.', 'Obligatoire.')) });
+  }
+
+  /** Opens the vault (known passphrase first, else asked). Returns the payload. */
+  async function unlock(interactive = true) {
+    const w = needStarter();
+    if (session) { arm(); return session.payload; }
+    if (!await starter.exists(w.vault)) throw Error(t('No vault yet: create it from the Vault screen (or `corral vault init`).', 'Pas encore de coffre : créez-le depuis l’écran Coffre (ou `corral vault init`).'));
+    const known = await vaultfile.knownPassphrase();
+    if (known) {
+      try { session = { passphrase: known.passphrase, source: known.source, payload: await vaultfile.read(w.vault, known.passphrase) }; arm(); return session.payload; }
+      catch (e) { if (e.code !== 'PASSPHRASE') throw e; }
+    }
+    if (!interactive) throw Error(t('The vault is locked.', 'Le coffre est verrouillé.'));
+    const passphrase = await askPassphrase(t('Passphrase of corral.vault', 'Phrase de passe de corral.vault'));
+    if (!passphrase) throw Object.assign(Error(t('Cancelled.', 'Annulé.')), { code: 'CANCELLED' });
+    session = { passphrase, source: t('typed', 'saisie'), payload: await vaultfile.read(w.vault, passphrase) };
+    arm();
+    return session.payload;
+  }
+
+  async function saveVault(payload) {
+    const w = needStarter();
+    await withFileLock(w.vault, () => vaultfile.write(w.vault, session.passphrase, payload, path.join(w.out, 'backups', 'vault')));
+    session.payload = payload;
+    arm();
+  }
+
+  const scopeOf = args => (args.flags.shared ? 'shared' : args.flags.repo || null);
+  const envsOf = (value, fallback = 'dev') => (value === 'all' ? vaultfile.ENVS : [value || fallback]);
+
+  // ---- the services (one per command; the screens call the same) ----------------------------------------------------
+
+  /** `out(text, tone)` writes to whoever asked (a terminal or the panel). */
+  const api = {
+    async fleetStatus(_a, { out }) {
+      await push();
+      if (!where) return out(t('No repos.txt in this workspace.', 'Aucun repos.txt dans cet espace de travail.'), 'warn');
+      out(t('Starter: ', 'Départ : ') + where.starter, 'dim');
+      for (const r of fleet) {
+        const state = !r.enabled ? t('disabled', 'désactivé') : !r.cloned ? t('not cloned', 'non cloné') : r.error ? r.error : (r.branch || '?') + (r.changes ? ' · ' + r.changes + t(' changed', ' modifiés') : '') + (r.ahead ? ' · ↑' + r.ahead : '') + (r.behind ? ' · ↓' + r.behind : '');
+        out(r.name.padEnd(28) + ' ' + state, !r.enabled ? 'dim' : !r.cloned ? 'warn' : r.changes || r.behind ? 'info' : 'ok');
+      }
+      const missing = fleet.filter(r => r.enabled && !r.cloned).length;
+      out(fleet.length + t(' repositories, ', ' dépôts, ') + missing + t(' to clone', ' à cloner'), 'dim');
+      if (strays.length) out(t('Not in repos.txt: ', 'Absents de repos.txt : ') + strays.join(', '), 'warn');
+    },
+    async reposAdd(a, ctx) {
+      const name = a._[0];
+      starter.assertName(name);
+      await writeRepos(text => starter.edit.add(text, name));
+      ctx.out(t('Added to repos.txt: ', 'Ajouté à repos.txt : ') + name, 'ok');
+      await record?.('Added ' + name + ' to repos.txt');
+      if (!a.flags['no-clone']) await api.clone({ _: [name], flags: {} }, ctx);
+      else await push();
+    },
+    async reposRemove(a, { out }) {
+      const name = a._[0];
+      if (!await confirm(t('Remove ', 'Retirer ') + name + t(' from repos.txt?', ' de repos.txt ?'), t('The folder and its history stay on disk.', 'Le dossier et son historique restent sur le disque.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      out((await writeRepos(text => starter.edit.remove(text, name))) ? t('Removed: ', 'Retiré : ') + name : t('Not listed: ', 'Absent de la liste : ') + name, 'ok');
+      await push();
+    },
+    /**
+     * One action on several repositories: enable, disable, remove (one confirmation, one write of repos.txt), or clone,
+     * fetch, pull, check, add to the VS Code workspace (one after the other, a failure does not stop the others).
+     */
+    async reposBulk(a, ctx) {
+      const { out } = ctx;
+      const action = a._[0];
+      const names = [...new Set(a._.slice(1))].filter(n => starter.REPO_NAME.test(n));
+      if (!names.length) return out(t('No repository selected.', 'Aucun dépôt sélectionné.'), 'dim');
+      if (['on', 'off', 'remove'].includes(action)) {
+        if (action === 'remove' && !await confirm(t('Remove ', 'Retirer ') + names.length + t(' repositories from repos.txt?', ' dépôts de repos.txt ?'), names.join(', ') + '\n' + t('The folders and their history stay on disk.', 'Les dossiers et leur historique restent sur le disque.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+        const changed = await writeRepos(text => {
+          let cur = text; let any = false;
+          for (const n of names) { const r = action === 'remove' ? starter.edit.remove(cur, n) : starter.edit.toggle(cur, n, action === 'on'); if (r.changed) { cur = r.text; any = true; } }
+          return { text: cur, changed: any };
+        });
+        out((changed ? { on: t('Enabled: ', 'Activés : '), off: t('Disabled: ', 'Désactivés : '), remove: t('Removed: ', 'Retirés : ') }[action] + names.join(', ') : t('Nothing to change.', 'Rien à changer.')), 'ok');
+        return void await push();
+      }
+      const one = { clone: n => api.clone(A1(n), ctx), fetch: n => fleetGit(['fetch', '--prune'], A1([], { repo: n }), ctx), pull: n => fleetGit(['pull', '--ff-only'], A1([], { repo: n }), ctx), check: n => api.conform(A1([], { repo: n }), ctx), folder: async n => { const r = findRepo(n); if (r?.cloned && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); } }[action];
+      if (!one) throw Error(t('Unknown action: ', 'Action inconnue : ') + action);
+      let failed = 0;
+      for (const n of names) {
+        if (ctx.token?.isCancellationRequested) break;
+        try { await one(n); } catch (e) { failed++; out(n + ' : ' + e.message, 'bad'); }
+      }
+      out(names.length - failed + '/' + names.length + t(' done', ' faits'), failed ? 'warn' : 'ok');
+      await push();
+    },
+    async reposOn(a, { out }) { out((await writeRepos(x => starter.edit.toggle(x, a._[0], true))) ? t('Enabled: ', 'Activé : ') + a._[0] : t('Nothing to change.', 'Rien à changer.'), 'ok'); await push(); },
+    async reposOff(a, { out }) { out((await writeRepos(x => starter.edit.toggle(x, a._[0], false))) ? t('Disabled: ', 'Désactivé : ') + a._[0] : t('Nothing to change.', 'Rien à changer.'), 'ok'); await push(); },
+    async reposUp(a, { out }) { await writeRepos(x => starter.edit.move(x, a._[0], -1)); out(t('Moved up: ', 'Monté : ') + a._[0], 'dim'); await push(); },
+    async reposDown(a, { out }) { await writeRepos(x => starter.edit.move(x, a._[0], 1)); out(t('Moved down: ', 'Descendu : ') + a._[0], 'dim'); await push(); },
+    async reposEdit() { const w = needStarter(); await vscode.window.showTextDocument(vscode.Uri.file(w.repos)); },
+    async reposStrays(_a, { out }) {
+      await push();
+      if (!strays.length) return out(t('Every clone of the workspace is listed.', 'Chaque clone de l’espace de travail est listé.'), 'ok');
+      for (const s of strays) out(s + t('  (corral repos add ', '  (corral repos add ') + s + ')', 'warn');
+    },
+    async clone(a, { out, token }) {
+      const w = needStarter();
+      const name = a._[0];
+      const dir = repoDir(name);
+      if (await starter.exists(path.join(dir, '.git'))) return out(name + t(' is already cloned.', ' est déjà cloné.'), 'dim');
+      if (await starter.exists(dir)) throw Error(t('A folder named ', 'Un dossier nommé ') + name + t(' exists but is not a clone. Move it away first.', ' existe sans être un clone. Déplacez-le d’abord.'));
+      const url = await forgeUrl(name);
+      out(t('Cloning ', 'Clonage de ') + url + ' …', 'dim');
+      await fs.mkdir(w.workspace, { recursive: true });
+      await runProcess(gitPath(), ['clone', '--progress', '--', url, name], { cwd: w.workspace, timeout: 15 * 60000, token });
+      out(t('Cloned: ', 'Cloné : ') + name, 'ok');
+      await record?.('Cloned ' + name);
+      await push();
+    },
+    async bootstrap(_a, ctx) {
+      needStarter();
+      await scanFleet();
+      const missing = fleet.filter(r => r.enabled && !r.cloned && !r.folder);
+      if (!missing.length) ctx.out(t('Every enabled repository is cloned.', 'Chaque dépôt activé est cloné.'), 'ok');
+      for (const r of missing) {
+        if (ctx.token?.isCancellationRequested) break;
+        try { await api.clone({ _: [r.name], flags: {} }, ctx); } catch (e) { ctx.out(r.name + ' : ' + e.message, 'bad'); }
+      }
+      await api.workspaceFile({}, ctx);
+    },
+    async workspaceFile(_a, { out }) {
+      needStarter();
+      await scanFleet();
+      const r = await syncWorkspace({ create: true });
+      if (r === 'unreadable') return out(t('The workspace file is not valid JSON: left as it is. ', 'Le fichier d’espace de travail n’est pas du JSON valide : laissé tel quel. ') + where.workspaceFile, 'warn');
+      out((r === 'same' ? t('Workspace file up to date: ', 'Fichier d’espace de travail à jour : ') : r === 'live' ? t('Open workspace updated: ', 'Espace de travail ouvert mis à jour : ') : t('Workspace file written: ', 'Fichier d’espace de travail écrit : ')) + where.workspaceFile, r === 'same' ? 'dim' : 'ok');
+    },
+    async fleetFetch(a, ctx) { await fleetGit(['fetch', '--prune'], a, ctx); },
+    async fleetPull(a, ctx) { await fleetGit(['pull', '--ff-only'], a, ctx); },
+    async fleetExec(a, ctx) {
+      const args = a.rest.length ? a.rest : a._;
+      if (!args.length) throw Error(t('Give the git arguments after `--`, e.g. corral exec -- log -1', 'Donnez les arguments git après `--`, par ex. corral exec -- log -1'));
+      const readOnly = ['status', 'log', 'branch', 'diff', 'show', 'remote', 'tag', 'describe', 'rev-parse', 'ls-files', 'grep', 'shortlog', 'fetch'].includes(args[0]);
+      if (!readOnly && !await confirm(t('Run `git ', 'Lancer `git ') + args.join(' ') + t('` in every cloned repository?', '` dans chaque dépôt cloné ?'), t('This command may change the repositories.', 'Cette commande peut modifier les dépôts.'), t('Run', 'Lancer'))) return ctx.out(t('Nothing ran.', 'Rien n’a été lancé.'), 'dim');
+      await fleetGit(args, a, ctx);
+    },
+    async branchList(a, { out }) {
+      const name = a.flags.repo || a._[0]; if (!name) throw Error('--repo <name>');
+      const b = await repotools.branches(repoDir(name));
+      out(name + ' · ' + t('default: ', 'par défaut : ') + b.default, 'head');
+      for (const x of b.local) out((x.current ? '* ' : '  ') + x.name.padEnd(30) + ' ' + (x.upstream ? x.upstream + (x.ahead ? ' ↑' + x.ahead : '') + (x.behind ? ' ↓' + x.behind : '') : t('not published', 'non publiée')) + (x.merged ? t(' · merged', ' · fusionnée') : '') + (x.aheadDefault !== undefined && !x.isDefault ? ' · +' + x.aheadDefault + '/−' + x.behindDefault + ' ' + b.default : ''), x.current ? 'ok' : 'info');
+      for (const r of b.remote) out('  ' + r.ref.padEnd(30) + t(' (forge only)', ' (forge seulement)'), 'dim');
+    },
+    async branchNew(a, { out }) {
+      const name = a.flags.repo; const branch = a._[0]; if (!name || !branch) throw Error('<name> --repo <name>');
+      const dir = repoDir(name); await authorize?.(dir, 'start', [branch, a.flags.from], 'Create branch ' + branch);
+      await repotools.create(dir, branch, a.flags.from || undefined); out(t('On ', 'Sur ') + branch, 'ok');
+    },
+    async branchSwitch(a, { out }) {
+      const name = a.flags.repo; const branch = a._[0]; if (!name || !branch) throw Error('<name> --repo <name>');
+      const dir = repoDir(name); const b = await repotools.branches(dir);
+      await authorize?.(dir, 'switchBranch', [branch], 'Switch to ' + branch);
+      await repotools.switchTo(dir, branch, { remoteOnly: !b.local.some(x => x.name === branch) && b.remote.some(x => x.name === branch) }); out(t('On ', 'Sur ') + branch, 'ok');
+    },
+    async branchDelete(a, ctx) { await handle(null, { type: 'branch:delete', dir: repoDir(a.flags.repo || ''), name: a._[0] }).catch(e => { throw e; }); ctx.out(t('Done.', 'Fait.'), 'dim'); },
+    async branchPrune(a, ctx) { await handle(null, { type: 'branch:prune', dir: repoDir(a.flags.repo || '') }); ctx.out(t('Done.', 'Fait.'), 'dim'); },
+    async releaseInfo(a, { out }) {
+      const name = a.flags.repo || a._[0]; if (!name) throw Error('--repo <name>');
+      const r = await repotools.releaseInfo(repoDir(name));
+      out(name + ' · ' + (r.latest || t('no version yet', 'pas encore de version')) + ' · ' + r.commits + t(' commit(s) since', ' commit(s) depuis'), 'head');
+      for (const [k, list] of Object.entries(r.groups)) out('  ' + k.padEnd(10) + ' ' + list.length + '  ' + list.slice(0, 3).map(c => c.subject).join(' · '), k === 'breaking' ? 'warn' : 'info');
+      if (r.bump) out(t('Advised: ', 'Conseillé : ') + r.bump + ' → ' + r.next[r.bump], 'ok');
+    },
+    async docsList(a, { out }) {
+      const name = a.flags.repo || a._[0]; if (!name) throw Error('--repo <name>');
+      const list = await documents.listDocuments(repoDir(name));
+      if (!list.versions.length) return out(t('No document yet: corral docs new --repo ', 'Aucun document : corral docs new --repo ') + name, 'dim');
+      for (const v of list.versions) { out('documentation/' + v.version, 'head'); for (const d of v.docs) out('  ' + (d.ref || d.file).padEnd(16) + ' ' + d.title + (d.left ? ' · ' + d.left + t(' to fill', ' à remplir') : t(' · complete', ' · complet')), d.left ? 'warn' : 'ok'); }
+    },
+    async docsNew(a, { out }) {
+      const name = a.flags.repo; if (!name) throw Error('--repo <name>');
+      const dir = repoDir(name); const p = await assetsPack();
+      const env = envfile.parse(envText);
+      const ref = String(a.flags.ref || (await documents.refFor(dir, { prefix: env.CORRAL_DOC_PREFIX || '', template: a.flags.template || 'blank', fallback: String(p.org || '').split('/').pop().slice(0, 3) })).ref).toUpperCase();
+      const versionsNow = (await documents.listDocuments(dir)).versions;
+      const made = await documents.createDocument({ repoDir: dir, pack: p.dir, key: String(a.flags.template || (p.status.templates.find(x => x.exists)?.key || 'blank')).padStart(a.flags.template === 'blank' ? 0 : 2, '0'), ref, title: a.flags.title || '', version: versionsNow.at(-1)?.version || 'v0.1', facts: await docFacts(dir) });
+      out(t('Created: ', 'Créé : ') + made.file + ' · ' + made.left + t(' zone(s) to fill (Documents screen)', ' zone(s) à remplir (écran Documents)'), 'ok');
+    },
+    async docsFields(a, { out }) {
+      const name = a.flags.repo; if (!name || !a.flags.ref) throw Error('--repo <name> --ref PREFIX-NNN');
+      const dir = repoDir(name);
+      const doc = (await documents.listDocuments(dir)).versions.flatMap(v => v.docs).filter(d => d.ref === String(a.flags.ref).toUpperCase()).at(-1);
+      if (!doc) throw Error(t('Unknown document: ', 'Document inconnu : ') + a.flags.ref);
+      const f = await documents.readFields(dir, 'documentation/' + doc.version + '/' + doc.file);
+      out(f.title + ' · ' + f.total + t(' zone(s) to fill', ' zone(s) à remplir'), 'head');
+      for (const z of f.zones) out('  ' + String(z.line).padStart(4) + '  ' + (z.section ? '[' + z.section + '] ' : '') + z.hint + (z.kind !== 'text' ? ' (' + z.kind + ')' : ''), 'info');
+    },
+    async docsPack(_a, { out }) {
+      const p = await assetsPack();
+      if (!p.dir) return out(t('No assets pack. Looked for <org>.assets next to the workspace and CORRAL_ASSETS. corral docs pack create', 'Pas de pack d’assets. Cherché : <org>.assets à côté de l’espace de travail et CORRAL_ASSETS. corral docs pack create'), 'warn');
+      const st = p.status;
+      out(p.dir, 'head');
+      out(t('Templates: ', 'Modèles : ') + st.templates.filter(x => x.exists).length + '/' + st.templates.length + ' · ' + t('schemas: ', 'schémas : ') + st.schemas.filter(x => x.md).length + '/' + st.schemas.length, st.ok ? 'ok' : 'warn');
+      for (const [k, ok] of Object.entries(st.images)) out('  ' + k.padEnd(10) + (ok ? t('present', 'présent') : t('missing', 'manquant')), ok ? 'ok' : 'warn');
+      for (const pr of st.problems) out('  ' + pr, 'warn');
+    },
+    async docsPackCreate() { await createPack(); },
+    async docsConsolidate(a, { out }) {
+      const name = a.flags.repo; if (!name) throw Error('--repo <name>');
+      const w = needStarter(); const p = await assetsPack();
+      const r = await outputs.consolidate({ repoDir: repoDir(name), repo: name, outRoot: w.out, pack: p.dir, audience: a.flags.audience || 'internal', pdf: !!a.flags.pdf });
+      out(r.dir, 'head');
+      for (const f of r.files) out('  ' + f, 'ok');
+      if (r.pdfError) out(r.pdfError, 'warn');
+    },
+    async outList(_a, { out }) {
+      const w = needStarter();
+      out(w.out, 'head');
+      for (const k of await outputs.listOutputs(w.out)) out('  ' + k.kind.padEnd(10) + ' ' + k.entries.length + '  ' + k.about, k.entries.length ? 'info' : 'dim');
+    },
+    /** Writes the public version of Corral (from the last commit of the starter) into the clone of the public repository. */
+    async initWorkspace() { await initWorkspace(); },
+    async publicSync(a, { out }) {
+      const w = needStarter();
+      const env = envfile.parse(envText);
+      const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
+      if (!await starter.exists(path.join(w.starter, prefix, 'package.json'))) throw Error(t('No extension folder ', 'Pas de dossier d’extension ') + prefix + t('/ in the starter (CORRAL_PUBLIC_SOURCE).', '/ dans le dossier de départ (CORRAL_PUBLIC_SOURCE).'));
+      const name = a.flags.repo || a._[0] || env.CORRAL_PUBLIC_REPO || 'corral';
+      starter.assertName(name);
+      // the public repository on the forge: found, or created (public) after confirmation
+      const st = await publicState();
+      if (st.forge.exists === false) {
+        if (!await confirm(t('The public repository ', 'Le dépôt public ') + name + t(' does not exist on ', ' n’existe pas sur ') + st.forge.label + ' (' + st.forge.org + ')', t('Create it as a public repository, then add it to repos.txt and clone it?', 'Le créer comme dépôt public, puis l’ajouter à repos.txt et le cloner ?'), t('Create the public repository', 'Créer le dépôt public'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        const fw = await forge.describe();
+        const url = await forge.createRepo(fw, name, { isPrivate: false, description: 'Corral: fleet management for VS Code' });
+        out(t('Created on the forge: ', 'Créé sur la forge : ') + url, 'ok');
+      } else if (st.target.cloned && st.forge.url && st.target.origin && forge.parseRemote(st.target.origin)?.repo !== name) out(t('The clone of ', 'Le clone de ') + name + t(' points to another repository: ', ' pointe vers un autre dépôt : ') + st.target.origin, 'warn');
+      let target = repoDir(name);
+      if (!await starter.exists(path.join(target, '.git'))) {
+        if (!await confirm(t('The public repository ', 'Le dépôt public ') + name + t(' is not cloned. Add it to repos.txt and clone it?', ' n’est pas cloné. L’ajouter à repos.txt et le cloner ?'), t('It is then managed like the other repositories of the fleet.', 'Il est ensuite géré comme les autres dépôts de la flotte.'), t('Add and clone', 'Ajouter et cloner'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        await api.reposAdd({ _: [name], flags: {} }, { out, api });
+        target = repoDir(name);
+        if (!await starter.exists(path.join(target, '.git'))) throw Error(t('Clone failed: ', 'Le clonage a échoué : ') + name);
+      }
+      const dirty = (await runProcess(gitPath(), ['status', '--porcelain', '--', prefix], { cwd: w.starter }).catch(() => '')).trim();
+      if (dirty && !await confirm(t('Uncommitted changes in ', 'Des modifications non commitées dans ') + prefix + '/', t('The public version is made from the last commit: commit first to include them.', 'La version publique part du dernier commit : commitez d’abord pour les inclure.') + '\n' + dirty.split('\n').slice(0, 8).join('\n'), t('Export the last commit', 'Exporter le dernier commit'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      let exported;
+      try { exported = await publicExport.exportTree(w.starter, prefix); }
+      catch (e) {
+        if (e.code !== 'UNCOMMITTED' || !e.present?.length) throw e;
+        // files of the extension never committed: commit them first, or export the working tree (ignored files stay out)
+        const choice = await vscode.window.showWarningMessage(t('Not in the last commit of the starter: ', 'Absents du dernier commit du dossier de départ : ') + e.missing.join(', '), { modal: true, detail: t('The public version is made from the last commit. Commit these files (Changes), or export the files of the working tree: what git ignores (corral.env, the vault, outputs) stays out.', 'La version publique part du dernier commit. Commitez ces fichiers (Modifications), ou exportez les fichiers de travail : ce que git ignore (corral.env, le coffre, les sorties) reste dehors.') }, t('Export the working tree', 'Exporter les fichiers de travail'), t('Open Changes', 'Ouvrir Modifications'));
+        if (choice === t('Open Changes', 'Ouvrir Modifications')) { await openPanel('source'); return out(t('Commit, then write the public version again.', 'Commitez, puis réécrivez la version publique.'), 'info'); }
+        if (choice !== t('Export the working tree', 'Exporter les fichiers de travail')) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        exported = await publicExport.exportTree(w.starter, prefix, { working: true });
+        out(t('Exported from the working tree (not committed): ', 'Exporté depuis les fichiers de travail (non commités) : ') + exported.files.size + t(' files', ' fichiers'), 'warn');
+      }
+      const p = await publicExport.plan(target, exported.files);
+      if (!p.add.length && !p.update.length && !p.remove.length) return out(name + t(' is already the public version ', ' est déjà la version publique ') + exported.version + ' (' + exported.commit + ').', 'ok');
+      if (!await confirm(t('Update ', 'Mettre à jour ') + name + t(' to the public version ', ' vers la version publique ') + exported.version + ' ?', p.add.length + t(' new, ', ' nouveaux, ') + p.update.length + t(' changed, ', ' modifiés, ') + p.remove.length + t(' removed. Files of the repository itself (site, own documents) are not touched. Nothing is committed.', ' retirés. Les fichiers propres au dépôt (site, documents) ne sont pas touchés. Rien n’est commité.'), t('Update', 'Mettre à jour'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const r = await publicExport.syncInto(target, exported);
+      out(name + ' · ' + exported.version + ' (' + exported.commit + ') : ' + r.add.length + t(' new, ', ' nouveaux, ') + r.update.length + t(' changed, ', ' modifiés, ') + r.remove.length + t(' removed', ' retirés'), 'ok');
+      out(t('Review and commit from Changes of ', 'Relisez et commitez depuis Modifications de ') + name + '.', 'info');
+      await record?.('Public version ' + exported.version + ' written into ' + name);
+      await push();
+      post({ type: 'toast', tone: 'ok', text: name + ' · ' + exported.version + t(': public version written, to commit', ' : version publique écrite, à commiter') });
+    },
+    async pluginPublish(a, { out }) {
+      const w = needStarter();
+      const name = a.flags.repo || a._[0] || pluginsRepoName();
+      starter.assertName(name);
+      const look = await forgeLookup(name);
+      if (look.exists === false) {
+        if (!await confirm(t('The repository ', 'Le dépôt ') + name + t(' does not exist on ', ' n’existe pas sur ') + look.label + ' (' + look.org + ')', t('Create it as a public repository for the plugins, then add it to repos.txt and clone it?', 'Le créer comme dépôt public des plugins, puis l’ajouter à repos.txt et le cloner ?'), t('Create the repository', 'Créer le dépôt'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        const url = await forge.createRepo(await forge.describe(), name, { isPrivate: false, description: 'Plugins for Corral' });
+        out(t('Created on the forge: ', 'Créé sur la forge : ') + url, 'ok');
+      } else if (look.exists === null) out(t('Forge not connected: the repository is not checked on the forge (`corral forge login`).', 'Forge non connectée : le dépôt n’est pas vérifié sur la forge (`corral forge login`).'), 'warn');
+      let target = repoDir(name);
+      if (!await starter.exists(path.join(target, '.git'))) {
+        if (!await confirm(name + t(' is not cloned. Add it to repos.txt and clone it?', ' n’est pas cloné. L’ajouter à repos.txt et le cloner ?'), t('It is then managed like the other repositories of the fleet: review, commit, versions.', 'Il est ensuite géré comme les autres dépôts de la flotte : relecture, commit, versions.'), t('Add and clone', 'Ajouter et cloner'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        await api.reposAdd({ _: [name], flags: {} }, { out, api });
+        target = repoDir(name);
+        if (!await starter.exists(path.join(target, '.git'))) throw Error(t('Clone failed: ', 'Le clonage a échoué : ') + name);
+      }
+      let list = (await pluginList()).filter(p => p.state !== 'invalid' && p.manifest);
+      if (a.flags.only) { const only = String(a.flags.only).split(','); list = list.filter(p => only.includes(p.id)); }
+      if (!list.length) return out(t('No plugin to publish.', 'Aucun plugin à publier.'), 'warn');
+      let plan = await plugins.publishPlan(list, target);
+      // a plugin whose files changed keeps a new version: the ones of the starter get their patch version raised
+      if (plan.stale.length) {
+        const mine = list.filter(p => plan.stale.includes(p.id) && p.origin === 'starter');
+        const builtin = plan.stale.filter(id => !mine.some(p => p.id === id));
+        if (builtin.length) out(t('Changed without a new version (built-in, raise it in corral/plugins/<id>/corral-plugin.json): ', 'Modifiés sans nouvelle version (intégrés, à monter dans corral/plugins/<id>/corral-plugin.json) : ') + builtin.join(', '), 'warn');
+        if (mine.length && await confirm(t('Raise the version of ', 'Monter la version de ') + mine.map(p => p.id).join(', ') + ' ?', t('Their files changed since they were published with the same version. The patch version is raised in corral-plugin.json (approve them again after).', 'Leurs fichiers ont changé depuis leur publication avec la même version. La version de correctif est montée dans corral-plugin.json (à réapprouver ensuite).'), t('Raise', 'Monter'))) {
+          for (const p of mine) {
+            const file = path.join(p.dir, 'corral-plugin.json');
+            const m = JSON.parse(await fs.readFile(file, 'utf8'));
+            m.version = m.version.replace(/^(\d+)\.(\d+)\.(\d+).*$/, (_x, x, y, z) => x + '.' + y + '.' + (+z + 1));
+            await fs.writeFile(file, JSON.stringify(m, null, 2) + '\n');
+            out(p.id + ' → ' + m.version, 'ok');
+          }
+          list = (await pluginList()).filter(p => list.some(x => x.id === p.id));
+          plan = await plugins.publishPlan(list, target);
+        }
+      }
+      const versionsMoved = list.filter(p => (plan.previous?.plugins || []).find(x => x.id === p.id)?.version !== p.manifest.version);
+      if (!plan.add.length && !plan.update.length && !plan.remove.length && !versionsMoved.length) return out(name + t(' already holds these plugins.', ' contient déjà ces plugins.'), 'ok');
+      if (!await confirm(t('Write ', 'Écrire ') + list.length + t(' plugin(s) into ', ' plugin(s) dans ') + name + ' ?', list.map(p => '· ' + p.id + ' ' + p.manifest.version + (p.origin === 'builtin' ? t(' (built-in)', ' (intégré)') : '')).join('\n') + '\n\n' + plan.add.length + t(' new, ', ' nouveaux, ') + plan.update.length + t(' changed, ', ' modifiés, ') + plan.remove.length + t(' removed, in plugins/<id>/ and catalog.json. The rest of the repository is not touched. Nothing is committed.', ' retirés, dans plugins/<id>/ et catalog.json. Le reste du dépôt n’est pas touché. Rien n’est commité.'), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const catalog = await plugins.publishInto(list, target, plan, { corralVersion: CORRAL_VERSION });
+      out(name + ' · ' + catalog.plugins.length + t(' plugin(s) in catalog.json', ' plugin(s) dans catalog.json'), 'ok');
+      out(t('Review and commit from Changes of ', 'Relisez et commitez depuis Modifications de ') + name + t('; install one elsewhere with `corral plugin install <url>#plugins/<id>`.', ' ; installation ailleurs avec `corral plugin install <url>#plugins/<id>`.'), 'info');
+      await record?.('Plugins written into ' + name + ': ' + list.map(p => p.id + '@' + p.manifest.version).join(', '));
+      await push();
+      await postPlugins();
+      post({ type: 'plugins:repo', data: await pluginsRepoState().catch(() => null) });
+    },
+    async publicState(_a, { out }) {
+      const s = await publicState();
+      out(t('Source ', 'Source ') + s.source.prefix + '/ · ' + (s.source.version || '?') + ' · ' + (s.source.commit || '?'), 'info');
+      out(t('Public repository ', 'Dépôt public ') + s.target.name + ' · ' + (s.target.cloned ? t('cloned', 'cloné') : s.target.listed ? t('listed, not cloned', 'listé, non cloné') : t('not in repos.txt', 'absent de repos.txt')) + ' · ' + t('forge: ', 'forge : ') + (s.forge.exists === null ? t('not checked', 'non vérifié') : s.forge.exists ? s.forge.url : t('missing', 'absent')), s.forge.exists === false ? 'warn' : 'ok');
+      out(s.upToDate ? t('Up to date.', 'À jour.') : t('To update: exported ', 'À mettre à jour : exporté ') + (s.target.exported || t('never', 'jamais')), s.upToDate ? 'ok' : 'warn');
+    },
+    async unlock(a, { out }) {
+      const name = a.flags.repo || a._[0];
+      if (!name) throw Error('--repo <name>');
+      const lock = await staleGitLock(repoDir(name));
+      if (!lock) return out(t('No git lock in ', 'Aucun verrou git dans ') + name + '.', 'ok');
+      const seconds = Math.round(lock.age / 1000);
+      if (!lock.stale) return out(t('A git command is probably running (lock ', 'Une commande git tourne probablement (verrou de ') + seconds + t(' s old). Wait a moment.', ' s). Patientez un instant.'), 'warn');
+      if (!await confirm(t('Remove the git lock of ', 'Supprimer le verrou git de ') + name + ' ?', lock.path + ' · ' + seconds + ' s · ' + t('Only if no git program is running on this repository.', 'Seulement si aucun programme git ne tourne sur ce dépôt.'), t('Remove', 'Supprimer'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await fs.rm(lock.path, { force: true });
+      out(t('Lock removed: ', 'Verrou supprimé : ') + lock.path, 'ok');
+    },
+    async forgeStatus(_a, { out }) {
+      forgeCache = { at: Date.now(), value: await forge.status() };
+      const f = forgeCache.value;
+      if (f.state === 'error') return out(f.error, 'bad');
+      out(f.label + ' · ' + f.host + ' · ' + (f.org || t('no namespace (CORRAL_ORG)', 'pas d’espace de noms (CORRAL_ORG)')) + ' · ' + t('clone over ', 'clone en ') + f.protocol, 'head');
+      if (f.state === 'connected') out(t('Connected as ', 'Connecté en tant que ') + (f.login || '?') + ' · ' + t('token from ', 'jeton : ') + f.source, 'ok');
+      else if (f.state === 'unreachable') out(t('The API does not answer: ', 'L’API ne répond pas : ') + (f.error || f.host) + t(' (CORRAL_API_URL if it lives elsewhere).', ' (CORRAL_API_URL si elle est ailleurs).'), 'warn');
+      else out(t('Not connected. `corral forge login` stores a token (hidden prompt).', 'Non connecté. `corral forge login` enregistre un jeton (saisie masquée).'), 'warn');
+      await push(false);
+    },
+    async forgeLogin(_a, { out }) {
+      const fw = await forge.describe();
+      const choices = [
+        { label: '$(key) ' + t('Enter a token', 'Saisir un jeton'), id: 'token', description: t('kept in VS Code secret storage', 'gardé dans le stockage secret de VS Code') },
+        { label: '$(link-external) ' + t('Create a token on ', 'Créer un jeton sur ') + fw.label, id: 'page', description: forge.tokenPage(fw).replace(/^https:\/\//, '') },
+        ...(fw.kind === 'github' ? [{ label: '$(github) ' + t('Sign in with GitHub CLI', 'Se connecter avec GitHub CLI'), id: 'gh', description: 'gh auth login' }] : []),
+      ];
+      const pick = await vscode.window.showQuickPick(choices, { title: fw.label + ' · ' + fw.host, placeHolder: t('How should Corral reach the forge?', 'Comment Corral accède-t-il à la forge ?') });
+      if (!pick) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (pick.id === 'page') { await vscode.env.openExternal(vscode.Uri.parse(forge.tokenPage(fw))); out(t('Create the token, then run `corral forge login` again and paste it.', 'Créez le jeton, puis relancez `corral forge login` et collez-le.'), 'info'); return; }
+      if (pick.id === 'gh') { ghSignIn(fw.host); out(t('Finish the sign-in in the terminal, then `corral forge`.', 'Terminez la connexion dans le terminal, puis `corral forge`.'), 'info'); return; }
+      const value = await vscode.window.showInputBox({ prompt: t('Access token for ', 'Jeton d’accès pour ') + fw.label + ' (' + fw.host + ')', password: true, ignoreFocusOut: true, validateInput: v => (/\s/.test(v.trim()) ? t('A token has no spaces.', 'Un jeton ne contient pas d’espace.') : null) });
+      if (!value?.trim()) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await forge.storeToken(fw.host, value.trim());
+      await record?.('Forge token stored for ' + fw.host);
+      await api.forgeStatus({}, { out });
+    },
+    async forgeLogout(_a, { out }) {
+      const fw = await forge.describe();
+      if (!await confirm(t('Forget the stored token for ', 'Oublier le jeton enregistré pour ') + fw.host + ' ?', t('Tokens from the environment, corral.env or GitHub CLI are not touched.', 'Les jetons de l’environnement, de corral.env ou de GitHub CLI ne sont pas touchés.'), t('Forget', 'Oublier'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await forge.forgetToken(fw.host);
+      out(t('Stored token removed for ', 'Jeton enregistré supprimé pour ') + fw.host, 'ok');
+      await api.forgeStatus({}, { out });
+    },
+    async reposRemote(a, { out }) {
+      needStarter();
+      const fw = await forge.describe();
+      if (!fw.org) throw NO_ORG();
+      const listed = new Set(fleet.map(r => r.name));
+      const remote = (await forge.listRepos(fw)).filter(r => !r.archived || a.flags.all);
+      const missing = remote.filter(r => !listed.has(r.name));
+      out(fw.label + ' · ' + fw.org + ' : ' + remote.length + t(' repositories, ', ' dépôts, ') + missing.length + t(' not in repos.txt', ' absents de repos.txt'), 'head');
+      for (const r of missing) out(r.name.padEnd(32) + (r.private ? t('private', 'privé') : 'public') + (r.archived ? t(' · archived', ' · archivé') : ''), 'info');
+      post({ type: 'remote:repos', repos: missing, label: fw.label });
+      if (missing.length) out(t('Add one: corral repos add <name>', 'En ajouter un : corral repos add <nom>'), 'dim');
+    },
+    async initRepo(a, ctx) {
+      needStarter();
+      const name = a._[0];
+      starter.assertName(name);
+      const fw = await forge.describe();
+      if (!fw.org) throw Error(t('Set CORRAL_ORG in corral.env first.', 'Définissez d’abord CORRAL_ORG dans corral.env.'));
+      const org = fw.org;
+      if (!await confirm(t('Create ', 'Créer ') + org + '/' + name + t(' on ', ' sur ') + fw.label + (a.flags.public ? t(' (public)', ' (public)') : t(' (private)', ' (privé)')) + ' ?', fw.host + ' · ' + t('The repository is created on the forge, added to repos.txt, cloned, then its starter files are proposed.', 'Le dépôt est créé sur la forge, ajouté à repos.txt, cloné, puis ses fichiers de base sont proposés.'), t('Create', 'Créer'))) return ctx.out(t('Nothing created.', 'Rien n’a été créé.'), 'dim');
+      const url = await forge.createRepo(fw, name, { isPrivate: !a.flags.public });
+      ctx.out(t('Created on ', 'Créé sur ') + fw.label + ' : ' + url, 'ok');
+      await writeRepos(text => starter.edit.add(text, name));
+      await api.clone({ _: [name], flags: {} }, ctx);
+      await api.conform({ _: [], flags: { repo: name, fix: true } }, ctx);
+    },
+    async setup(a, ctx) {
+      needStarter();
+      ctx.out(t('1. Clones and workspace file', '1. Clones et fichier d’espace de travail'), 'head');
+      await api.bootstrap(a, ctx);
+      ctx.out(t('2. Conformity', '2. Conformité'), 'head');
+      if (a.flags.repo) await api.conform({ _: [], flags: { repo: a.flags.repo, fix: true } }, ctx);
+      else await api.doctor(a, ctx);
+      ctx.out(t('Next: fix what is missing from the Conformity screen, then set up the pipeline (CI).', 'Ensuite : corrigez ce qui manque depuis l’écran Conformité, puis mettez en place le pipeline (CI).'), 'dim');
+    },
+    async doctor(_a, { out }) {
+      needStarter();
+      await scanFleet();
+      for (const r of fleet.filter(x => x.enabled)) {
+        const rows = await conformity.check(r.dir, gitFor(r.dir));
+        conformityCache.set(r.name, rows);
+        const s = conformity.score(rows);
+        const missing = rows.filter(x => x.ok === false).map(x => x.id);
+        out(r.name.padEnd(28) + ' ' + s.ok + '/' + s.total + (missing.length ? '  ' + missing.join(' ') : ''), !r.cloned ? 'warn' : s.ok === s.total ? 'ok' : 'info');
+      }
+      const lines = ['# ' + t('Conformity of the fleet', 'Conformité de la flotte'), '', new Date().toISOString().slice(0, 16).replace('T', ' '), '', '| ' + t('Repository', 'Dépôt') + ' | ' + t('Score', 'Score') + ' | ' + t('Missing', 'Manque') + ' |', '|---|---|---|'];
+      for (const [name, rows] of conformityCache) { const sc = conformity.score(rows); lines.push('| ' + name + ' | ' + sc.ok + '/' + sc.total + ' | ' + rows.filter(x => x.ok === false).map(x => x.id).join(', ') + ' |'); }
+      const report = await outputs.writeReport(where.out, 'conformity-' + new Date().toISOString().slice(0, 10) + '.md', lines.join('\n') + '\n').catch(() => '');
+      if (report) out(t('Report: ', 'Rapport : ') + report, 'dim');
+      await push(false);
+    },
+    async conform(a, ctx) {
+      const name = a.flags.repo || a._[0];
+      if (!name) throw Error(t('Which repository? --repo <name>', 'Quel dépôt ? --repo <nom>'));
+      const dir = repoDir(name);
+      const rows = await conformity.check(dir, gitFor(dir));
+      conformityCache.set(name, rows);
+      const lang = fr() ? 'fr' : 'en';
+      for (const c of conformity.CHECKS) {
+        const r = rows.find(x => x.id === c.id);
+        ctx.out((r.ok ? '✓ ' : r.ok === null ? '· ' : '✗ ') + c.title[lang] + (r.detail && !r.ok ? '  (' + r.detail + ')' : ''), r.ok ? 'ok' : r.ok === null ? 'dim' : 'bad');
+      }
+      await push(false);
+      if (a.flags.fix) await api.fix({ repo: name, ids: rows.filter(r => r.ok === false).map(r => r.id) }, ctx);
+    },
+    /**
+     * Writes what is missing in one repository, each file at its place under its name, without a preview per file:
+     * nothing is committed (the changes show in Changes), an existing file is never overwritten (a .gitignore is
+     * completed), a file that needs a value first (CORRAL_OWNER…) is left out and said so.
+     */
+    async fix({ repo, ids }, { out }) {
+      const dir = repoDir(repo);
+      let vaultDoc;
+      if (ids.includes('environment')) { try { vaultDoc = vaultfile.environmentDoc(await unlock(), repo); } catch { vaultDoc = undefined; } }
+      const kind = await gitFor(dir).forge().catch(() => 'github');
+      const ctx = { repo, env: { ...envfile.parse(envText) }, vaultDoc, holder: await holder(), forge: kind };
+      const written = [], skipped = [];
+      const write = async (rel, text, mode) => {
+        const target = await migration.safeDestination(dir, rel);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await starter.writeAtomic(target, text, mode);
+        if (mode) await fs.chmod(target, mode).catch(() => undefined);
+        written.push(rel);
+      };
+      for (const id of ids) {
+        const check = conformity.CHECKS.find(c => c.id === id);
+        if (check?.fix === 'clone') { skipped.push(repo + t(': clone it first', ' : clonez-le d’abord')); continue; }
+        if (check?.fix === 'untrack') { skipped.push(t('tracked .env files: import them into the vault, then git rm --cached', 'fichiers .env suivis : importez-les dans le coffre, puis git rm --cached')); continue; }
+        if (id === 'contract') {
+          const starterFiles = await migration.projectStarter(dir).catch(() => []);
+          const contract = starterFiles.find(f => f.path === 'ci/ci.yml');
+          if (contract) await write('ci/ci.yml', contract.content); else skipped.push('ci/ci.yml');
+          continue;
+        }
+        if (id === 'pipeline') continue; // after the contract, below
+        const p = await conformity.propose(dir, id, ctx);
+        if (!p) continue;
+        if (p.needs) { skipped.push(p.file + t(' (set ', ' (définissez ') + p.needs + t(' in corral.env first)', ' dans corral.env d’abord)')); continue; }
+        await write(p.file, p.text, p.mode);
+        if (p.note) out(p.note, 'info');
+      }
+      if (ids.includes('pipeline')) {
+        try {
+          const plan = await migration.workflowPlan(dir, kind === 'gitlab' ? 'gitlab' : 'github');
+          const files = plan.filter(f => !['current', 'modified', 'unmanaged'].includes(f.state));
+          for (const f of files) await write(f.path, f.content);
+          if (!files.length) skipped.push(t('pipeline: nothing to generate (hand-edited files are left as they are)', 'pipeline : rien à générer (les fichiers modifiés à la main sont laissés tels quels)'));
+        } catch (e) { skipped.push(t('pipeline: ', 'pipeline : ') + e.message); }
+      }
+      for (const f of written) out(t('Written: ', 'Écrit : ') + f, 'ok');
+      for (const f of skipped) out(t('Left out: ', 'Laissé : ') + f, 'warn');
+      if (written.length) {
+        await record?.('Conformity: wrote ' + written.length + ' file(s) in ' + repo);
+        post({ type: 'toast', tone: 'ok', text: repo + ' · ' + written.length + t(' file(s) written, to commit from Changes', ' fichier(s) écrit(s), à commiter depuis Modifications') + (skipped.length ? ' · ' + skipped.length + t(' left out', ' laissé(s)') : '') });
+      } else post({ type: 'toast', tone: skipped.length ? 'bad' : '', text: skipped.length ? skipped.join(' · ') : t('Nothing to write.', 'Rien à écrire.') });
+      conformityCache.set(repo, await conformity.check(dir, gitFor(dir)));
+      await push(false);
+    },
+
+    // corral.env
+    async envState(_a, { out }) {
+      const w = needStarter();
+      out(w.env + (await starter.exists(w.env) ? '' : t(' (not created yet)', ' (pas encore créé)')), 'dim');
+      for (const r of envfile.state(envText, process.env).filter(x => x.set)) out(r.key.padEnd(26) + ' ' + (r.shown || '""') + '  ' + r.source, r.source === 'process' ? 'info' : 'ok');
+      out(t('Unset keys: Environment screen, or `corral help env`.', 'Clés non définies : écran Environnement, ou `corral help env`.'), 'dim');
+    },
+    async envSet(a, { out }) {
+      const key = a._[0];
+      envfile.assertKey(key);
+      let value = a._.slice(1).join(' ');
+      if (envfile.isSecret(key)) {
+        if (value) out(t('A secret value is never taken from the command line: it is asked instead.', 'Une valeur secrète n’est jamais prise sur la ligne de commande : elle est demandée.'), 'warn');
+        value = await vscode.window.showInputBox({ prompt: key, password: true, ignoreFocusOut: true });
+      } else if (!value) value = await vscode.window.showInputBox({ prompt: key, value: envfile.parse(envText)[key] || '', ignoreFocusOut: true });
+      if (value === undefined) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await writeEnv(text => envfile.set(text, key, value));
+      out(t('Set in corral.env: ', 'Défini dans corral.env : ') + key, 'ok');
+      await push(false);
+    },
+    async envUnset(a, { out }) {
+      await writeEnv(text => envfile.unset(text, a._[0]));
+      out(t('Removed from corral.env: ', 'Retiré de corral.env : ') + a._[0], 'ok');
+      await push(false);
+    },
+    /** Fills corral.env with what can be detected (remote, forge account, legal profile, assets pack); never overwrites. */
+    async envDetect(_a, { out }) {
+      const r = await seedEnv();
+      if (!r.entries.length) return out(t('Nothing more to detect: corral.env already says what Corral can tell.', 'Rien de plus à détecter : corral.env dit déjà ce que Corral peut savoir.'), 'dim');
+      out((r.created ? t('corral.env created: ', 'corral.env créé : ') : t('Added to corral.env: ', 'Ajouté à corral.env : ')) + r.entries.map(e => e.key + '=' + e.value).join(', '), 'ok');
+      await push(false);
+    },
+    async theme(a, { out }) {
+      const value = a._[0];
+      if (!['auto', 'light', 'dark'].includes(value)) return out(t('Theme: ', 'Thème : ') + (cfg().get('theme') || 'auto') + t('  (auto | light | dark)', '  (auto | light | dark)'));
+      await cfg().update('theme', value, vscode.ConfigurationTarget.Global);
+      lookCache.at = 0; out(t('Theme: ', 'Thème : ') + value, 'ok'); await push(false);
+    },
+    async style(a, { out }) {
+      const value = a._[0];
+      if (!['organization', 'corral'].includes(value)) {
+        const look = await appearanceState();
+        return out(t('Style: ', 'Style : ') + look.style + (look.brand ? ' · ' + (look.brand.name || look.brand.source) : '') + '  (organization | corral)');
+      }
+      await cfg().update('style', value, vscode.ConfigurationTarget.Global);
+      lookCache.at = 0; out(t('Style: ', 'Style : ') + value, 'ok'); await push(false);
+    },
+    async pluginList(_a, { out }) {
+      const list = await pluginList();
+      if (!list.length) return out(t('No plugin.', 'Aucun plugin.'), 'dim');
+      for (const p of list) out(p.id.padEnd(16) + (p.manifest?.version || '').padEnd(9) + p.state.padEnd(12) + p.origin.padEnd(9) + (p.manifest?.name || '') + (p.problems.length ? '  · ' + p.problems.join(' · ') : ''), p.state === 'enabled' ? 'ok' : p.state === 'invalid' || p.state === 'approve' ? 'warn' : 'dim');
+    },
+    async pluginEnable(a, { out }) {
+      const w = needStarter();
+      const p = await findPlugin(a._[0]);
+      if (p.state === 'invalid' || p.state === 'incompatible') throw Error(p.id + ' : ' + (p.problems.join(' · ') || t('needs another version of Corral: ', 'demande une autre version de Corral : ') + p.manifest.engines?.corral));
+      const perms = (p.manifest.permissions || []).map(x => '· ' + (PERMISSION_TEXT()[x] || x)).join('\n') || t('· nothing beyond its own output', '· rien d’autre que sa propre sortie');
+      if (!await confirm((p.state === 'approve' ? t('Approve the new files of ', 'Approuver les nouveaux fichiers de ') : t('Enable ', 'Activer ')) + p.manifest.name + ' ' + p.manifest.version + ' ?', t('It may:\n', 'Il pourra :\n') + perms + '\n\n' + t('A plugin is Node code that runs on this computer: enable only plugins you trust. The SHA-256 of its files is recorded in corral.plugins.json: if they change, it stops until approved again.', 'Un plugin est du code Node qui s’exécute sur cet ordinateur : n’activez que des plugins de confiance. Le SHA-256 de ses fichiers est noté dans corral.plugins.json : s’ils changent, il s’arrête jusqu’à une nouvelle approbation.'), p.state === 'approve' ? t('Approve', 'Approuver') : t('Enable', 'Activer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      await plugins.setEnabled(w.starter, p, true);
+      await record?.('Enabled the plugin ' + p.id + ' ' + p.manifest.version);
+      out(t('Enabled: ', 'Activé : ') + p.id + ' (' + p.integrity.slice(0, 19) + '…)', 'ok');
+      await postPlugins();
+    },
+    async pluginRemove(a, { out }) {
+      const w = needStarter();
+      const p = await findPlugin(a._[0]);
+      if (p.origin !== 'starter') throw Error(t('A built-in plugin cannot be removed: disable it.', 'Un plugin intégré ne se retire pas : désactivez-le.'));
+      if (!await confirm(t('Remove the plugin ', 'Retirer le plugin ') + p.manifest.name + ' ?', t('Its folder plugins/', 'Son dossier plugins/') + p.id + t(' goes to the backups of Corral (not deleted), and it leaves corral.plugins.json. Commit the change.', ' part dans les sauvegardes de Corral (pas supprimé), et il quitte corral.plugins.json. Commitez le changement.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      const to = await plugins.remove(w.starter, p, path.join(w.out, 'backups', 'plugins'));
+      await record?.('Removed the plugin ' + p.id);
+      out(t('Removed: ', 'Retiré : ') + p.id + t(' (copy in ', ' (copie dans ') + to + ')', 'ok');
+      await postPlugins();
+    },
+    async pluginDisable(a, { out }) { const w = needStarter(); const p = await findPlugin(a._[0]); await plugins.setEnabled(w.starter, p, false); out(t('Disabled: ', 'Désactivé : ') + p.id, 'ok'); await postPlugins(); },
+    async pluginRun(a, ctx) {
+      const [id, command] = a._;
+      const p = await findPlugin(id);
+      const args = { ...a.flags };
+      ctx.out('▸ ' + p.manifest.name + ' · ' + command, 'info');
+      const value = await plugins.runCommand(p, command, args, pluginHost(p, ctx.out), { token: ctx.token });
+      if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
+      post({ type: 'plugin:result', id, command, value });
+      return value;
+    },
+    async pluginNew(a, { out }) {
+      const w = needStarter();
+      const id = a._[0] || await vscode.window.showInputBox({ prompt: t('Id of the plugin (lowercase, dashes)', 'Identifiant du plugin (minuscules, tirets)'), validateInput: v => (/^[a-z][a-z0-9-]{1,39}$/.test(v) ? null : 'a-z, 0-9, -') });
+      if (!id) return;
+      const dir = await plugins.scaffold(w.starter, { id, name: a.flags.name || id, description: a.flags.description || '' });
+      out(t('Plugin written: ', 'Plugin écrit : ') + dir + t(' (enable it to run it)', ' (activez-le pour le lancer)'), 'ok');
+      void vscode.window.showTextDocument(vscode.Uri.file(path.join(dir, 'index.cjs')));
+      await postPlugins();
+    },
+    async pluginInstall(a, { out }) {
+      const w = needStarter();
+      let source = a._[0];
+      if (!source) {
+        const pick = await vscode.window.showQuickPick([{ label: '$(repo) ' + t('From a Git repository', 'Depuis un dépôt Git'), id: 'git' }, { label: '$(folder) ' + t('From a folder', 'Depuis un dossier'), id: 'folder' }], { title: t('Install a plugin', 'Installer un plugin') });
+        if (!pick) return;
+        if (pick.id === 'git') source = await vscode.window.showInputBox({ prompt: t('URL of the Git repository of the plugin', 'URL du dépôt Git du plugin'), placeHolder: 'https://github.com/org/corral-plugin-x.git' });
+        else source = (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: t('Install', 'Installer') }))?.[0]?.fsPath;
+        if (!source) return;
+      }
+      // <url>#plugins/<id> (or --path): one plugin of a repository of plugins such as corral.plugins
+      let sub = a.flags.path || '';
+      const hash = /^(.*?)#([\w./-]+)$/.exec(source);
+      if (hash) { source = hash[1]; sub = hash[2]; }
+      if (sub && (sub.includes('..') || path.isAbsolute(sub))) throw Error('--path: a folder inside the repository');
+      let from = source, tmp = null, commit = '';
+      if (/^(https:\/\/|git@|ssh:\/\/)/.test(source)) {
+        tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-plugin-'));
+        await runProcess(gitPath(), ['clone', '--depth', '1', '--', source, tmp], { timeout: 120000 });
+        commit = (await runProcess(gitPath(), ['rev-parse', 'HEAD'], { cwd: tmp })).trim();
+        from = tmp;
+      }
+      if (!sub && !await starter.exists(path.join(from, 'corral-plugin.json'))) {
+        const catalog = await fs.readFile(path.join(from, plugins.CATALOG), 'utf8').then(JSON.parse).catch(() => null);
+        if (catalog?.plugins?.length) {
+          const pick = await vscode.window.showQuickPick(catalog.plugins.map(x => ({ label: x.name + ' ' + x.version, description: x.id, detail: x.description, id: x.path })), { title: t('Plugins of ', 'Plugins de ') + path.basename(source) });
+          if (!pick) { if (tmp) await fs.rm(tmp, { recursive: true, force: true }); return; }
+          sub = pick.id;
+        }
+      }
+      if (sub) from = path.join(from, sub);
+      try {
+        const r = await plugins.installFolder(w.starter, from);
+        await plugins.recordSource(w.starter, r.id, tmp ? { git: source, commit, ...(sub ? { path: sub } : {}) } : { folder: path.basename(source) });
+        out(t('Installed: ', 'Installé : ') + r.id + t(' in plugins/ (to commit). Enable it to run it.', ' dans plugins/ (à commiter). Activez-le pour le lancer.'), 'ok');
+      } finally { if (tmp) await fs.rm(tmp, { recursive: true, force: true }); }
+      await postPlugins();
+    },
+    async ai(a, { out }) {
+      const question = [...a._, ...a.rest].join(' ').trim();
+      if (!question) return out(t('Ask a question: corral ai "…"', 'Posez une question : corral ai "…"'), 'dim');
+      const before = aiView.length;
+      await aiSend({ text: question, withContext: true });
+      for (const v of aiView.slice(before + 1)) out(v.role === 'tool' ? '  ⚙ ' + v.name + ' ' + JSON.stringify(v.args).slice(0, 120) : v.text, v.role === 'tool' ? 'dim' : v.role === 'error' ? 'bad' : '');
+    },
+    async skillList(_a, { out }) {
+      const list = await skills.discover(await skillRoots(), cfg().get('skillFolders') || []);
+      if (!list.length) return out(t('No skill yet: corral skill new <name> --repo <repo>', 'Aucun skill pour l’instant : corral skill new <nom> --repo <dépôt>'), 'dim');
+      for (const x of list) out(x.name.padEnd(24) + x.scope.padEnd(20) + x.description.slice(0, 90));
+    },
+    async skillNew(a, { out }) {
+      const w = needStarter();
+      const name = a._[0] || await vscode.window.showInputBox({ prompt: t('Name of the skill (lowercase, dashes)', 'Nom du skill (minuscules, tirets)'), validateInput: v => (/^[a-z0-9][a-z0-9-]{1,63}$/.test(v) ? null : 'a-z, 0-9, -') });
+      if (!name) return;
+      const description = a.flags.description || await vscode.window.showInputBox({ prompt: t('When should a model use it? (one sentence)', 'Quand un modèle doit-il l’utiliser ? (une phrase)') });
+      if (!description) return;
+      const dir = a.flags.repo ? repoDir(a.flags.repo) : w.starter;
+      let place = a.flags.place;
+      if (!place) {
+        const pick = await vscode.window.showQuickPick([
+          { label: '.claude/skills', description: t('suggested: read by Claude Code too', 'suggéré : lu aussi par Claude Code'), place: '.claude/skills' },
+          { label: '.agents/skills', description: t('for other agents', 'pour d’autres agents'), place: '.agents/skills' },
+          { label: 'skills', description: t('a visible folder at the root', 'un dossier visible à la racine'), place: 'skills' },
+          { label: t('Another folder…', 'Un autre dossier…'), place: '' },
+        ], { title: t('Where to keep the skill', 'Où garder le skill') });
+        if (!pick) return;
+        place = pick.place || await vscode.window.showInputBox({ prompt: t('Folder, relative to the repository (e.g. docs/ai/skills)', 'Dossier, relatif au dépôt (par exemple docs/ai/skills)'), validateInput: v => (skills.validPlace(v) ? null : t('A path inside the repository', 'Un chemin dans le dépôt')) });
+        if (!place) return;
+      }
+      const file = await skills.create(dir, { name, description, place });
+      if (!skills.PLACES.includes(place)) { const extra = cfg().get('skillFolders') || []; if (!extra.includes(place)) await cfg().update('skillFolders', [...extra, place], vscode.ConfigurationTarget.Workspace); }
+      out(t('Skill written: ', 'Skill écrit : ') + file, 'ok');
+      void vscode.window.showTextDocument(vscode.Uri.file(file));
+      post(await aiState());
+    },
+    async envEdit() {
+      const w = needStarter();
+      if (!await starter.exists(w.env)) await writeEnv('# Corral configuration: one KEY=value per line (see the Environment screen)\n');
+      await vscode.window.showTextDocument(vscode.Uri.file(w.env));
+    },
+    async envPath(_a, { out }) {
+      const w = needStarter();
+      out(t('starter    ', 'départ     ') + w.starter);
+      out(t('workspace  ', 'clones     ') + w.workspace);
+      out('repos.txt  ' + w.repos);
+      out('corral.env ' + w.env);
+      out(t('vault      ', 'coffre     ') + w.vault);
+      out(t('outputs    ', 'sorties    ') + w.out);
+    },
+
+    // corral.vault
+    async vaultList(_a, { out }) {
+      const payload = await unlock();
+      for (const s of vaultfile.inventory(payload)) {
+        out(s.scope + '  (' + s.keys.length + ')', 'head');
+        for (const k of s.keys) out('  ' + k.key.padEnd(30) + ' ' + k.envs.join('+').padEnd(18) + ' ' + (k.secret ? t('secret', 'secret') : t('plain', 'en clair')), k.secret ? 'info' : 'dim');
+      }
+      await push(false);
+    },
+    async vaultInit(_a, { out }) {
+      const w = needStarter();
+      if (await starter.exists(w.vault)) return out(t('A vault already exists: ', 'Un coffre existe déjà : ') + w.vault, 'warn');
+      const one = await askPassphrase(t('New passphrase (12 characters or more; a sentence is better)', 'Nouvelle phrase de passe (12 caractères ou plus ; une phrase est préférable)'));
+      if (!one) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (one.length < 12) throw Error(t('12 characters at least.', '12 caractères au moins.'));
+      const two = await askPassphrase(t('The same passphrase again', 'La même phrase de passe, encore'));
+      if (one !== two) throw Error(t('The two passphrases differ.', 'Les deux phrases de passe diffèrent.'));
+      await withFileLock(w.vault, () => vaultfile.write(w.vault, one, vaultfile.empty()));
+      session = { passphrase: one, source: t('typed', 'saisie'), payload: vaultfile.empty() };
+      arm();
+      out(t('Vault created: ', 'Coffre créé : ') + w.vault, 'ok');
+      out(t('Keep the passphrase somewhere safe: without it the vault cannot be opened.', 'Gardez la phrase de passe en lieu sûr : sans elle, le coffre ne s’ouvre plus.'), 'warn');
+      await push(false);
+    },
+    async vaultSet(a, { out }) {
+      const key = a._[0];
+      const scope = scopeOf(a) || await pickScope();
+      if (!scope) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (a._.length > 1) out(t('The value is never taken from the command line: it is asked, hidden.', 'La valeur n’est jamais prise sur la ligne de commande : elle est demandée, masquée.'), 'warn');
+      const envs = envsOf(a.flags.env);
+      const payload = await unlock();
+      const value = await vscode.window.showInputBox({ prompt: key + ' · ' + scope + ' · ' + envs.join(', '), password: !a.flags.plain, ignoreFocusOut: true, validateInput: v => (v ? null : t('Required.', 'Obligatoire.')) });
+      if (!value) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await saveVault(vaultfile.setEntry(payload, scope, key, envs, value, a.flags.plain ? false : undefined));
+      out(t('Saved: ', 'Enregistré : ') + key + ' · ' + scope + ' · ' + envs.join(', '), 'ok');
+      await record?.('Vault: set ' + key + ' in ' + scope);
+      await push(false);
+    },
+    async vaultUnset(a, { out }) {
+      const scope = scopeOf(a) || 'shared';
+      const payload = await unlock();
+      if (!await confirm(t('Remove ', 'Retirer ') + a._[0] + ' (' + scope + (a.flags.env ? ', ' + a.flags.env : t(', every environment', ', tous les environnements')) + ') ?', t('A backup of the vault is kept in .corral/out/backups/vault.', 'Une sauvegarde du coffre est gardée dans .corral/out/backups/vault.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      const r = vaultfile.unsetEntry(payload, scope, a._[0], a.flags.env && a.flags.env !== 'all' ? a.flags.env : null);
+      if (!r.changed) return out(a._[0] + t(' is not in ', ' n’est pas dans ') + scope, 'warn');
+      await saveVault(r.payload);
+      out(t('Removed: ', 'Retiré : ') + a._[0], 'ok');
+      await push(false);
+    },
+    async vaultGet(a, { out }) {
+      const scope = scopeOf(a) || 'shared';
+      const env = a.flags.env || 'dev';
+      const value = vaultfile.get(await unlock(), scope, a._[0], env);
+      if (value === undefined) return out(a._[0] + t(' has no value in ', ' n’a pas de valeur en ') + env + ' (' + scope + ')', 'warn');
+      out(a._[0] + ' = ' + (a.flags.reveal ? value : envfile.mask(value)), a.flags.reveal ? 'warn' : 'ok');
+    },
+    async vaultResolve(a, { out }) {
+      const repo = a.flags.repo || a._[0];
+      if (!repo) throw Error('--repo <name>');
+      const env = a.flags.env || 'dev';
+      const rows = vaultfile.resolve(await unlock(), repo, env);
+      out(repo + ' · ' + env + ' · ' + rows.length + t(' key(s)', ' clé(s)'), 'head');
+      for (const r of rows) out('  ' + r.key.padEnd(30) + ' ' + (r.secret ? envfile.mask(r.value) : r.value).padEnd(18) + ' ' + r.origin, 'ok');
+    },
+    async vaultImport(a, { out }) {
+      let file = a._[0];
+      if (!file) {
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, title: t('A .env file to import', 'Un fichier .env à importer') });
+        if (!picked) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        file = picked[0].fsPath;
+      }
+      const scope = scopeOf(a) || await pickScope();
+      if (!scope) return;
+      const env = a.flags.env && a.flags.env !== 'all' ? a.flags.env : 'dev';
+      const text = await fs.readFile(path.resolve(where?.starter || '.', file), 'utf8');
+      const r = vaultfile.importDotenv(await unlock(), scope, env, text, envfile.parse);
+      if (!r.count) return out(t('No key found in ', 'Aucune clé trouvée dans ') + file, 'warn');
+      await saveVault(r.payload);
+      out(r.count + t(' key(s) imported into ', ' clé(s) importée(s) dans ') + scope + ' · ' + env, 'ok');
+      out(t('The file is unchanged: delete it once the repository runs from the vault.', 'Le fichier est intact : supprimez-le une fois que le dépôt tourne avec le coffre.'), 'dim');
+      await push(false);
+    },
+    async vaultExport(a, { out }) {
+      const repo = a.flags.repo || a._[0];
+      if (!repo) throw Error('--repo <name>');
+      const rows = vaultfile.resolve(await unlock(), repo, a.flags.env || 'dev');
+      await vscode.env.clipboard.writeText(vaultfile.exportLines(rows) + '\n');
+      out(rows.length + t(' line(s) copied to the clipboard (values included: paste them where you mean to).', ' ligne(s) copiée(s) dans le presse-papiers (valeurs comprises : collez-les à bon escient).'), 'warn');
+    },
+    async vaultRun(a, { out }) {
+      const repo = a.flags.repo;
+      const env = a.flags.env || 'dev';
+      if (!repo || !a.rest.length) throw Error(t('Usage: corral vault run --env dev --repo <name> -- <command>', 'Usage : corral vault run --env dev --repo <nom> -- <commande>'));
+      const rows = vaultfile.resolve(await unlock(), repo, env);
+      const terminal = vscode.window.createTerminal({ name: repo + ' · ' + env, cwd: repoDir(repo), env: Object.fromEntries(rows.map(r => [r.key, r.value])), iconPath: new vscode.ThemeIcon('lock') });
+      terminal.show();
+      terminal.sendText(a.rest.map(x => (/^[\w./:=@+-]+$/.test(x) ? x : '"' + x.replace(/"/g, '\\"') + '"')).join(' '));
+      out(t('Started in the terminal « ', 'Lancé dans le terminal « ') + repo + ' · ' + env + t(' » with ', ' » avec ') + rows.length + t(' key(s).', ' clé(s).'), 'ok');
+    },
+    async vaultDoc(a, { out }) {
+      const repo = a.flags.repo || a._[0];
+      if (!repo) throw Error('--repo <name>');
+      await api.fix({ repo, ids: ['environment'] }, { out });
+    },
+    async vaultPublish(a, { out }) {
+      const repo = a.flags.repo || a._[0];
+      if (!repo) throw Error('--repo <name>');
+      const env = a.flags.env || 'prod';
+      const rows = vaultfile.resolve(await unlock(), repo, env);
+      if (!rows.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
+      const dir = repoDir(repo);
+      const origin = (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim();
+      const remote = forge.parseRemote(origin);
+      if (!remote) throw Error(t('No usable origin in ', 'Pas d’origine utilisable dans ') + repo + t(' (clone it first).', ' (clonez-le d’abord).'));
+      const fw = await forge.adapter(remote.host, remote.org);
+      const scope = fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env])
+        : fw.kind === 'github' ? (env === 'dev' ? t('repository', 'dépôt') : 'environment ' + ({ staging: 'staging', prod: 'production' }[env]))
+          : t('repository (no environments on ', 'dépôt (pas d’environnements sur ') + fw.label + ')';
+      const picks = await vscode.window.showQuickPick(rows.map(r => ({ label: r.key, description: (r.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' · ' + r.origin, picked: true, r })), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + scope, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
+      if (!picks?.length) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+      if (!await confirm(t('Send ', 'Envoyer ') + picks.length + t(' entr(ies) to ', ' entrée(s) vers ') + fw.label + ' ?', remote.host + ' · ' + remote.org + '/' + remote.repo + ' · ' + scope, t('Send', 'Envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+      const sent = await forge.publish(remote, picks.map(p => p.r), env);
+      for (const r of sent) out((r.kind === 'secret' ? t('secret ', 'secret ') : t('variable ', 'variable ')) + r.key + t(' sent', ' envoyé') + ' · ' + r.scope + (r.note ? ' · ' + r.note : ''), r.note ? 'warn' : 'ok');
+      await record?.('Vault: published ' + picks.length + ' entries of ' + repo + ' (' + env + ')');
+    },
+    async vaultBackup(_a, { out }) {
+      const w = needStarter();
+      const file = await vaultfile.backup(w.vault, path.join(w.out, 'backups', 'vault'));
+      out(t('Backup: ', 'Sauvegarde : ') + file, 'ok');
+    },
+    async vaultRekey(_a, { out }) {
+      const payload = await unlock();
+      const one = await askPassphrase(t('New passphrase (12 characters or more)', 'Nouvelle phrase de passe (12 caractères ou plus)'));
+      if (!one) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (one.length < 12) throw Error(t('12 characters at least.', '12 caractères au moins.'));
+      if (one !== await askPassphrase(t('The same passphrase again', 'La même phrase de passe, encore'))) throw Error(t('The two passphrases differ.', 'Les deux phrases de passe diffèrent.'));
+      session.passphrase = one;
+      await saveVault(payload);
+      const known = await vaultfile.knownPassphrase();
+      if (known?.source === '~/.corral/key') { await vaultfile.writeKeyFile(one); out(t('~/.corral/key updated too.', '~/.corral/key mis à jour aussi.'), 'dim'); }
+      out(t('New passphrase in place (the previous vault is in the backups).', 'Nouvelle phrase de passe en place (l’ancien coffre est dans les sauvegardes).'), 'ok');
+    },
+    async vaultLock(_a, { out }) { if (session) clearTimeout(session.timer); session = null; out(t('Vault locked.', 'Coffre verrouillé.'), 'ok'); await push(false); },
+    async vaultKeyStatus(_a, { out }) {
+      out('CORRAL_VAULT_KEY  ' + (process.env.CORRAL_VAULT_KEY ? t('set', 'définie') : t('not set', 'non définie')), 'dim');
+      out('~/.corral/key     ' + (await starter.exists(vaultfile.keyFile()) ? t('present', 'présent') : t('absent', 'absent')), 'dim');
+      out(t('session           ', 'session           ') + (session ? t('unlocked (', 'déverrouillée (') + session.source + ')' : t('locked', 'verrouillée')), session ? 'ok' : 'dim');
+    },
+    async vaultKeySet(_a, { out }) {
+      await unlock();
+      if (!await confirm(t('Write the passphrase to ~/.corral/key?', 'Écrire la phrase de passe dans ~/.corral/key ?'), t('Anyone who can read your home folder can then open the vault. The CLI reads the same file.', 'Toute personne qui peut lire votre dossier personnel pourra ouvrir le coffre. La CLI lit le même fichier.'), t('Write', 'Écrire'))) return;
+      out(t('Written: ', 'Écrit : ') + await vaultfile.writeKeyFile(session.passphrase), 'ok');
+    },
+    async vaultKeyUnset(_a, { out }) { await vaultfile.removeKeyFile(); out(t('~/.corral/key deleted.', '~/.corral/key supprimé.'), 'ok'); },
+
+    // navigation
+    async open(a, { out }) { const screen = a._[0] || 'home'; await openPanel(screen); out(t('Opened: ', 'Ouvert : ') + screen, 'dim'); },
+    async selectRepo(a, { out }) {
+      const r = findRepo(a._[0]);
+      if (!r?.cloned) throw Error(t('Not a cloned repository of the fleet: ', 'Pas un dépôt cloné de la flotte : ') + a._[0]);
+      await onSelectRepo(r.dir);
+      out(t('Current repository: ', 'Dépôt courant : ') + r.name, 'ok');
+    },
+
+    // scripts (kept in the workspace state; each step is a corral command)
+    async scriptList(_a, { out }) {
+      const all = scripts();
+      if (!Object.keys(all).length) return out(t('No script yet: corral script save <name> -- status; fetch', 'Aucun script : corral script save <nom> -- status; fetch'), 'dim');
+      for (const [name, steps] of Object.entries(all)) out(name.padEnd(20) + ' ' + steps.join(' ; '), 'ok');
+    },
+    async scriptSave(a, { out }) {
+      const name = a._[0];
+      if (!/^[\w.-]{1,40}$/.test(name || '')) throw Error(t('Name: letters, digits, dot, dash.', 'Nom : lettres, chiffres, point, tiret.'));
+      const steps = cli.splitScript(a.rest.join(' '));
+      if (!steps.length) throw Error(t('Give the steps after `--`, separated by `;`.', 'Donnez les étapes après `--`, séparées par `;`.'));
+      await context.workspaceState.update('corral:scripts', { ...scripts(), [name]: steps });
+      out(t('Saved: ', 'Enregistré : ') + name + ' (' + steps.length + t(' step(s))', ' étape(s))'), 'ok');
+      post({ type: 'scripts', scripts: scripts() });
+    },
+    async scriptRun(a, ctx) {
+      const steps = scripts()[a._[0]];
+      if (!steps) throw Error(t('Unknown script: ', 'Script inconnu : ') + a._[0]);
+      for (const [i, step] of steps.entries()) {
+        if (ctx.token?.isCancellationRequested) break;
+        ctx.out('▸ ' + (i + 1) + '/' + steps.length + '  corral ' + step, 'head');
+        if (/^script\s+run\b/.test(step)) { ctx.out(t('A script does not run another script.', 'Un script ne lance pas un autre script.'), 'warn'); continue; }
+        if (!await cli.run(step, ctx)) throw Error(t('Unknown command, script stopped: ', 'Commande inconnue, script arrêté : ') + step);
+      }
+    },
+    async scriptRemove(a, { out }) {
+      const all = { ...scripts() };
+      delete all[a._[0]];
+      await context.workspaceState.update('corral:scripts', all);
+      out(t('Deleted: ', 'Supprimé : ') + a._[0], 'ok');
+      post({ type: 'scripts', scripts: all });
+    },
+    async history(_a, { out }) {
+      const rows = context.workspaceState.get('corral:activity', []);
+      if (!rows.length) return out(t('Nothing recorded yet.', 'Rien d’enregistré pour l’instant.'), 'dim');
+      for (const r of rows.slice(0, 40)) out(new Date(r.at).toLocaleString() + '  ' + path.basename(r.root || '') + '  ' + r.operation, 'dim');
+    },
+    async clear() { post({ type: 'term:clear' }); },
+  };
+
+  const scripts = () => context.workspaceState.get('corral:scripts', {});
+
+  async function holder() {
+    if (!where) return '';
+    try { return JSON.parse(await fs.readFile(path.join(where.starter, 'legal', 'profile.json'), 'utf8')).entity || ''; } catch { return ''; }
+  }
+
+  function gitFor(dir) {
+    return {
+      origin: () => runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }),
+      tracked: async () => (await runProcess(gitPath(), ['ls-files', '-z'], { cwd: dir, timeout: 30000 })).split('\0').filter(Boolean),
+      status: () => engine().status(dir),
+      forge: async () => {
+        const remote = forge.parseRemote((await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim());
+        return remote ? (await forge.adapter(remote.host, remote.org)).kind : (await forge.describe()).kind;
+      },
+    };
+  }
+
+  async function fleetGit(args, a, { out, token }) {
+    needStarter();
+    await scanFleet();
+    const targets = fleet.filter(r => r.enabled && r.cloned && (!a.flags.repo || r.name === a.flags.repo));
+    if (!targets.length) return out(t('No cloned repository to run in.', 'Aucun dépôt cloné où lancer la commande.'), 'warn');
+    await pool(targets, 4, async r => {
+      if (token?.isCancellationRequested) return;
+      try {
+        const text = await runProcess(gitPath(), args, { cwd: r.dir, timeout: 5 * 60000, token });
+        out('▸ ' + r.name + (text ? '' : '  ✓'), 'ok');
+        for (const l of text.split(/\r?\n/).filter(Boolean).slice(0, 40)) out('  ' + l, 'dim');
+      } catch (e) { out('▸ ' + r.name + '  ' + e.message.split('\n')[0], 'bad'); }
+    });
+    await push();
+  }
+
+  async function pickScope() {
+    const items = [{ label: 'shared', description: t('every repository', 'tous les dépôts') }, ...fleet.map(r => ({ label: r.name }))];
+    return (await vscode.window.showQuickPick(items, { title: t('Scope of the key', 'Portée de la clé') }))?.label;
+  }
+
+  // ---- the command line, for a terminal or the panel ------------------------------------------------------------------
+
+  let running = null;
+  const actQueue = createQueue();
+  let busyCount = 0;
+  /** Runs one line; `out(text, tone)` receives the lines. One command at a time. */
+  const termQueue = createQueue();
+  /** Commands run one after the other; the same line typed again while it waits or runs is not run twice. */
+  function execute(line, out) {
+    const id = String(line).trim().replace(/^corral\s+/, '').replace(/\s+/g, ' ');
+    if (termQueue.busy('term')) out(t('Queued after the running command: ', 'En attente de la commande en cours : ') + id, 'dim');
+    return termQueue.run('term', () => executeNow(line, out), { id });
+  }
+  async function executeNow(line, out) {
+    const source = new vscode.CancellationTokenSource();
+    running = source;
+    const ctx = { api, out, token: source.token, language: fr() ? 'fr' : 'en' };
+    try {
+      await cli.run(line, ctx);
+    } catch (e) {
+      if (e.code === 'CANCELLED') out(t('Cancelled.', 'Annulé.'), 'dim');
+      else out(e.message, 'bad');
+    } finally {
+      running = null;
+      source.dispose();
+    }
+  }
+  const cancel = () => running?.cancel();
+
+  // ---- messages from the panel and the sidebar ------------------------------------------------------------------------
+
+  const panelOut = (text, tone) => post({ type: 'term:out', text, tone });
+
+
+  // ---- one repository: branches, releases, documents ------------------------------------------------------------------
+
+  const publishedCache = new Map();
+  const repotools = createRepoTools((dir, args) => runProcess(gitPath(), args, { cwd: dir, timeout: 120000 }));
+
+  /** `dir` must be a clone of the fleet or a git repository inside an open folder: never an arbitrary path. */
+  async function repoOf(dir) {
+    if (typeof dir !== 'string' || !dir) throw Error(t('Choose a repository first.', 'Choisissez d’abord un dépôt.'));
+    const real = await fs.realpath(dir).catch(() => '');
+    if (!real || !await starter.exists(path.join(real, '.git'))) throw Error(t('Not a git repository: ', 'Pas un dépôt git : ') + dir);
+    const roots = [...fleet.map(r => r.dir), ...(vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath)];
+    if (where && real === await fs.realpath(where.starter).catch(() => where.starter)) throw Error(t('The starter folder is the fleet’s own folder, not one of its repositories.', 'Le dossier de départ est le dossier de la flotte, pas l’un de ses dépôts.'));
+    for (const root of roots) {
+      const base = await fs.realpath(root).catch(() => '');
+      const rel = base && path.relative(base, real);
+      if (base && (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)))) return real;
+    }
+    throw Error(t('This repository is outside the workspace.', 'Ce dépôt est hors de l’espace de travail.'));
+  }
+
+  /** What a new document knows by itself: organization, repository, owner, product sheet, recent history, forge pages. */
+  async function docFacts(dir) {
+    const fw = await forge.describe().catch(() => ({}));
+    const sheet = await fs.readFile(path.join(dir, 'corral.product.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+    { const v = await require('./core/versioning.cjs').manifestVersion(dir, (await require('./core/versioning.cjs').truth(dir)).kind).catch(() => null); if (v?.version) sheet.version = v.version; }
+    const owner = (await runProcess(gitPath(), ['config', 'user.name'], { cwd: dir }).catch(() => '')).trim();
+    const log = (await runProcess(gitPath(), ['log', '-n', '15', '--format=%s'], { cwd: dir }).catch(() => '')).split('\n').filter(Boolean);
+    const remote = forge.parseRemote((await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir }).catch(() => '')).trim());
+    const branch = (await runProcess(gitPath(), ['branch', '--show-current'], { cwd: dir }).catch(() => '')).trim();
+    const latest = (await runProcess(gitPath(), ['describe', '--tags', '--abbrev=0'], { cwd: dir }).catch(() => '')).trim();
+    const web = remote ? 'https://' + remote.host + '/' + remote.org + '/' + remote.repo : '';
+    const extra = Object.fromEntries(Object.entries({ 'git.branch': branch, 'git.remote': remote ? remote.host + '/' + remote.org + '/' + remote.repo : '', 'repo.url': web, 'repo.issues': web && (fw.kind === 'gitlab' ? web + '/-/issues' : web + '/issues'), 'forge.name': fw.label || '', 'release.latest': latest }).filter(([, v]) => v));
+    return { org: (remote?.org || fw.org || '').split('/').pop(), repo: path.basename(dir), owner: owner || sheet.owners?.[0] || '', 'product.name': sheet.name, sheet, log, extra };
+  }
+
+  async function postStarterFiles() {
+    if (!where) return post({ type: 'starterFiles', rows: [], extra: [] });
+    const rows = await config.scan(where.starter, 'starter', fr() ? 'fr' : 'en');
+    const extra = [];
+    for (const file of ['product.organization.json', 'legal/profile.json']) {
+      const text = await starter.readText(path.join(where.starter, ...file.split('/')));
+      let keys = [];
+      try { if (text) keys = schemas.missingKeys(schemas.kindOfFile(file), JSON.parse(text), fr() ? 'fr' : 'en'); } catch { /* invalid JSON: shown when opened */ }
+      extra.push({ file, exists: text !== null, keys });
+    }
+    post({ type: 'starterFiles', dir: where.starter, rows, extra });
+  }
+
+  async function assetsPack() {
+    const env = envfile.parse(envText);
+    const fw = await forge.describe().catch(() => ({ org: env.CORRAL_ORG || '' }));
+    const explicit = [process.env.CORRAL_ASSETS, env.CORRAL_ASSETS, vscode.workspace.getConfiguration('corral').get('docsAssets')].filter(Boolean);
+    const workspace = where ? where.workspace : (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir());
+    const dir = await documents.findPack({ explicit: explicit.map(p => (where && !path.isAbsolute(p) ? path.resolve(where.starter, p) : p)), workspace, org: fw.org || env.CORRAL_ORG || '' });
+    return { dir, org: fw.org || env.CORRAL_ORG || '', workspace, status: await documents.packStatus(dir) };
+  }
+
+  async function postPack() {
+    const p = await assetsPack();
+    post({ type: 'pack', dir: p.dir, expected: p.org ? String(p.org).split('/').pop().toLowerCase() + '.assets' : 'assets', expectedLocal: p.org ? String(p.org).split('/').pop().toLowerCase() + '.local.assets' : 'docs.local.assets', status: p.status });
+    return p;
+  }
+
+  /** Creates an assets pack the tool accepts: on the forge then cloned, or as a local folder; listed in repos.txt. */
+  async function createPack() {
+    const p = await assetsPack();
+    if (p.dir && p.status.ok) return panelOut(t('An assets pack exists already: ', 'Un pack d’assets existe déjà : ') + p.dir, 'dim');
+    const org = String(p.org || '').split('/').pop();
+    const base = (org ? org.toLowerCase() : 'docs');
+    const name = base + '.assets';
+    const localName = base + '.local.assets';
+    const pick = await vscode.window.showQuickPick([
+      { id: 'forge', label: '$(cloud-upload) ' + t('Create it on the forge, then clone it', 'Le créer sur la forge, puis le cloner'), description: name, detail: t('Private repository, listed in repos.txt, files ready to commit.', 'Dépôt privé, listé dans repos.txt, fichiers prêts à commiter.') },
+      { id: 'local', label: '$(folder) ' + t('Create a local folder only', 'Créer seulement un dossier local'), description: localName, detail: t('git init, listed in repos.txt; publish it later.', 'git init, listé dans repos.txt ; à publier plus tard.') },
+      { id: 'link', label: '$(link) ' + t('Use an existing folder', 'Utiliser un dossier existant'), detail: t('Written as CORRAL_ASSETS in corral.env.', 'Écrit dans corral.env (CORRAL_ASSETS).') },
+    ], { title: t('Assets pack of the documentation', 'Pack d’assets de la documentation'), placeHolder: t('Templates, schemas, logos and brand guidelines', 'Modèles, schémas, logos et charte') });
+    if (!pick) return;
+    if (pick.id === 'link') {
+      const chosen = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: t('Use this pack', 'Utiliser ce pack') });
+      if (!chosen?.[0]) return;
+      const dir = chosen[0].fsPath;
+      const st = await documents.packStatus(dir);
+      if (!st.metadata && !await confirm(t('No docs/metadata.json in this folder. Use it anyway?', 'Pas de docs/metadata.json dans ce dossier. L’utiliser quand même ?'), dir, t('Use', 'Utiliser'))) return;
+      if (!where) throw Error(t('Create repos.txt first (corral.env lives next to it).', 'Créez d’abord repos.txt (corral.env est à côté).'));
+      await writeEnv(text => envfile.set(text, 'CORRAL_ASSETS', path.relative(where.starter, dir) || '.'));
+      return void await postPack();
+    }
+    const w = needStarter();
+    const dir = path.join(w.workspace, pick.id === 'local' ? localName : name);
+    if (pick.id === 'forge') {
+      if (!await starter.exists(path.join(dir, '.git'))) await api.initRepo({ _: [name], flags: {} }, { out: panelOut, api }).catch(e => { throw e; });
+      if (!await starter.exists(path.join(dir, '.git'))) return;
+    } else {
+      if (await starter.exists(dir) && (await fs.readdir(dir)).length) throw Error(t('The folder exists and is not empty: ', 'Le dossier existe et n’est pas vide : ') + dir);
+      await fs.mkdir(dir, { recursive: true });
+      await runProcess(gitPath(), ['init', '-b', 'main'], { cwd: dir });
+      await writeRepos(text => starter.edit.add(text, localName));
+    }
+    const files = await documents.scaffoldPack(dir, { org, local: pick.id === 'local' });
+    panelOut(t('Assets pack written: ', 'Pack d’assets écrit : ') + dir + ' (' + files.length + t(' files, not committed)', ' fichiers, non commités)'), 'ok');
+    panelOut(t('Neutral colors and generic logos for now: replace them in design/ and visuals/logos/ (see their README), then commit from Changes.', 'Couleurs neutres et logos génériques pour commencer : remplacez-les dans design/ et visuals/logos/ (voir leur README), puis commitez depuis Modifications.'), 'info');
+    await record?.('Created the assets pack ' + path.basename(dir));
+    await push();
+    await postPack();
+  }
+
+  /** Handles a message of the new screens. Returns true when it was one of them. */
+  async function handle(webview, m) {
+    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public):/.test(m.type)) return false;
+    if (webview) views.add(webview);
+    const say = (text, tone) => post({ type: 'term:out', text, tone });
+    const act = (fn, args = { _: [], flags: {}, rest: [] }) => {
+      // the same action asked twice (double click, panel and sidebar) runs once; different actions run side by side
+      const key = (fn.name || 'act') + ' ' + JSON.stringify(m) + ' ' + JSON.stringify(args);
+      return actQueue.run(key, async () => {
+        busyCount++;
+        post({ type: 'busy', busy: true });
+        try { await fn(args, { api, out: say, language: fr() ? 'fr' : 'en' }); }
+        catch (e) { if (e.code !== 'CANCELLED') { post({ type: 'toast', tone: 'bad', text: e.message }); say(e.message, 'bad'); } }
+        finally { busyCount--; post({ type: 'busy', busy: busyCount > 0 }); }
+      }, { id: key });
+    };
+    const A = (_, flags = {}, rest = []) => ({ _: [].concat(_ ?? []).filter(x => x !== undefined && x !== ''), flags, rest });
+    switch (m.type) {
+      case 'fleet:refresh': await push(); break;
+      case 'fleet:add': await act(api.reposAdd, A(m.name, { 'no-clone': !m.clone })); break;
+      case 'fleet:remove': await act(api.reposRemove, A(m.name)); break;
+      case 'fleet:bulk': await act(api.reposBulk, A([m.action, ...(Array.isArray(m.names) ? m.names : [])])); break;
+      case 'fleet:toggle': await act(m.enabled ? api.reposOn : api.reposOff, A(m.name)); break;
+      case 'fleet:move': await act(m.step < 0 ? api.reposUp : api.reposDown, A(m.name)); break;
+      case 'fleet:clone': await act(api.clone, A(m.name)); break;
+      case 'fleet:cloneAll': await act(api.bootstrap); break;
+      case 'fleet:edit': await act(api.reposEdit); break;
+      case 'fleet:workspace': await act(api.workspaceFile); break;
+      case 'fleet:fetch': await act(api.fleetFetch, A([], m.name ? { repo: m.name } : {})); break;
+      case 'fleet:pull': await act(api.fleetPull, A([], m.name ? { repo: m.name } : {})); break;
+      case 'fleet:select': { const r = findRepo(m.name); if (r?.cloned) await onSelectRepo(r.dir, m.screen); break; }
+      case 'fleet:reveal': { const r = findRepo(m.name); if (r) await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.dir)); break; }
+      case 'fleet:openWindow': { const r = findRepo(m.name); if (r) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.dir), { forceNewWindow: true }); break; }
+      case 'fleet:addFolder': { const r = findRepo(m.name); if (r && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); break; }
+      case 'fleet:init': { const name = await vscode.window.showInputBox({ prompt: t('Name of the new repository', 'Nom du nouveau dépôt'), validateInput: v => (starter.REPO_NAME.test(v) ? null : t('Letters, digits, dot, dash, underscore.', 'Lettres, chiffres, point, tiret, tiret bas.')) }); if (name) await act(api.initRepo, A(name, { public: !!m.public })); break; }
+      case 'starter:create': await createStarter(); break;
+      case 'starter:init': await act(initWorkspace); break;
+      case 'fleet:public': await act(api.publicSync, A(m.name)); post({ type: 'public:state', data: await publicState().catch(() => null) }); break;
+      case 'public:state': post({ type: 'public:state', data: await publicState().catch(e => ({ error: e.message })) }); break;
+      // ---- branches
+      case 'branch:list': { const dir = await repoOf(m.dir); const [data, graph] = await Promise.all([repotools.branches(dir), repotools.graph(dir, m.count || 150)]); post({ type: 'branches', dir: m.dir, data, graph }); break; }
+      case 'branch:fetch': await act(async () => { const dir = await repoOf(m.dir); await repotools.fetch(dir); say(t('Fetched: ', 'Fetch : ') + path.basename(dir), 'ok'); post({ type: 'repo:changed', dir: m.dir }); }); break;
+      case 'branch:create': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const name = String(m.name || '').trim();
+        if (!name) throw Error(t('Name the branch.', 'Nommez la branche.'));
+        await authorize?.(dir, 'start', [name, m.base], 'Create branch ' + name);
+        await repotools.create(dir, name, m.base || undefined);
+        say(t('Branch created and checked out: ', 'Branche créée et activée : ') + name, 'ok');
+        await record?.('Created branch ' + name);
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'branch:switch': await act(async () => { const dir = await repoOf(m.dir); await authorize?.(dir, 'switchBranch', [m.name], 'Switch to ' + m.name); await repotools.switchTo(dir, m.name, { remoteOnly: !!m.remoteOnly }); say(t('On ', 'Sur ') + m.name, 'ok'); post({ type: 'repo:changed', dir: m.dir }); }); break;
+      case 'branch:publish': await act(async () => { const dir = await repoOf(m.dir); await authorize?.(dir, 'publish', [m.name], 'Publish ' + m.name); await repotools.publish(dir, m.name); say(t('Published: ', 'Publiée : ') + m.name, 'ok'); await record?.('Published branch ' + m.name); post({ type: 'repo:changed', dir: m.dir }); }); break;
+      case 'branch:rename': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const to = await vscode.window.showInputBox({ prompt: t('New name of ', 'Nouveau nom de ') + m.name, value: m.name, validateInput: v => (/^[\w./-]+$/.test(v) && !v.includes('..') ? null : t('Letters, digits, / . - _', 'Lettres, chiffres, / . - _')) });
+        if (!to || to === m.name) return;
+        await authorize?.(dir, 'renameBranch', [m.name, to], 'Rename ' + m.name);
+        await repotools.rename(dir, m.name, to);
+        say(t('Renamed: ', 'Renommée : ') + m.name + ' → ' + to + t(' (the published branch keeps its old name).', ' (la branche publiée garde son ancien nom).'), 'ok');
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'branch:delete': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const info = await repotools.branches(dir);
+        const b = info.local.find(x => x.name === m.name);
+        if (!b) throw Error(t('Unknown branch: ', 'Branche inconnue : ') + m.name);
+        if (b.current || b.isDefault) throw Error(t('The current or default branch cannot be deleted.', 'La branche courante ou par défaut ne peut pas être supprimée.'));
+        let force = false;
+        if (b.merged) { if (!await confirm(t('Delete the branch ', 'Supprimer la branche ') + m.name + ' ?', t('Its work is merged into ', 'Son travail est fusionné dans ') + info.default + '.', t('Delete', 'Supprimer'))) return; }
+        else {
+          const lost = (await repotools.compare(dir, m.name, info.default)).ahead;
+          if (!await confirm(t('Delete the unmerged branch ', 'Supprimer la branche non fusionnée ') + m.name + ' ?', lost.length + t(' commit(s) exist only there: ', ' commit(s) n’existent que là : ') + lost.slice(0, 5).map(c => c.sha + ' ' + c.subject).join(' · ') + (b.upstream ? t(' They stay on ', ' Ils restent sur ') + b.upstream + '.' : t(' They will be lost.', ' Ils seront perdus.')), t('Delete anyway', 'Supprimer quand même'))) return;
+          force = true;
+        }
+        await authorize?.(dir, 'deleteBranch', [m.name, force], 'Delete branch ' + m.name);
+        await repotools.remove(dir, m.name, force);
+        say(t('Deleted: ', 'Supprimée : ') + m.name, 'ok');
+        await record?.('Deleted branch ' + m.name);
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'branch:deleteRemote': await act(async () => {
+        const dir = await repoOf(m.dir);
+        if (!await confirm(t('Delete ', 'Supprimer ') + (m.remote || 'origin') + '/' + m.name + t(' on the forge?', ' sur la forge ?'), t('Open pull requests from this branch are closed by the forge.', 'Les pull requests ouvertes depuis cette branche sont fermées par la forge.'), t('Delete', 'Supprimer'))) return;
+        await authorize?.(dir, 'deleteRemoteBranch', [m.name], 'Delete remote branch ' + m.name);
+        await repotools.removeRemote(dir, m.name, m.remote || 'origin');
+        say(t('Deleted on the forge: ', 'Supprimée sur la forge : ') + m.name, 'ok');
+        await record?.('Deleted remote branch ' + m.name);
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'branch:compare': { const dir = await repoOf(m.dir); post({ type: 'branch:compared', dir: m.dir, data: await repotools.compare(dir, m.name, m.base) }); break; }
+      case 'branch:prune': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const info = await repotools.branches(dir);
+        const merged = info.local.filter(b => b.merged && !b.current && !b.isDefault);
+        if (!merged.length) return say(t('No merged branch to clean up.', 'Aucune branche fusionnée à nettoyer.'), 'dim');
+        const picks = await vscode.window.showQuickPick(merged.map(b => ({ label: b.name, description: b.last.subject, picked: true })), { canPickMany: true, title: t('Merged into ', 'Fusionnées dans ') + info.default, placeHolder: t('Local branches only; their work is in the default branch.', 'Branches locales seulement ; leur travail est dans la branche par défaut.') });
+        if (!picks?.length) return;
+        for (const p of picks) await repotools.remove(dir, p.label);
+        say(picks.length + t(' branch(es) deleted.', ' branche(s) supprimée(s).'), 'ok');
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      // ---- releases
+      case 'release:info': {
+        const dir = await repoOf(m.dir);
+        const published = Array.isArray(m.published) ? m.published.filter(x => typeof x === 'string').slice(0, 500) : undefined;
+        if (published) publishedCache.set(dir, published);
+        post({ type: 'release:info', dir: m.dir, data: await repotools.releaseInfo(dir, { published: published || publishedCache.get(dir) }) });
+        break;
+      }
+      case 'release:align': await act(async () => {
+        const dir = await repoOf(m.dir);
+        if (await require('./core/versioning.cjs').dropProductCopy(dir)) say(t('corral.product.json: the copy of the version is removed; the version comes from its source of truth.', 'corral.product.json : la copie de la version est retirée ; la version vient de sa source de vérité.'), 'ok');
+        post({ type: 'release:info', dir: m.dir, data: await repotools.releaseInfo(dir, { published: publishedCache.get(dir) }) });
+      }); break;
+      case 'release:fetch': {
+        const dir = await repoOf(m.dir);
+        await actQueue.run('fetch-tags ' + dir, () => runProcess(gitPath(), ['fetch', '--tags', 'origin'], { cwd: dir, timeout: 120000 }));
+        post({ type: 'release:info', dir: m.dir, data: await repotools.releaseInfo(dir, { published: publishedCache.get(dir) }) });
+        post({ type: 'toast', tone: 'ok', text: t('Tags fetched.', 'Tags récupérés.') });
+        break;
+      }
+      // ---- the output folder (.corral/out)
+      case 'out:list': { const w = needStarter(); post({ type: 'outputs', root: w.out, kinds: await outputs.listOutputs(w.out) }); break; }
+      case 'out:open': case 'out:reveal': {
+        const w = needStarter();
+        const real = path.resolve(String(m.path || ''));
+        if (!real.startsWith(path.resolve(w.out) + path.sep)) throw Error(t('Outside the output folder.', 'Hors du dossier des sorties.'));
+        const uri = vscode.Uri.file(real);
+        if (m.type === 'out:reveal') await vscode.commands.executeCommand('revealFileInOS', uri);
+        else if (/\.(html|pdf|png|svg)$/i.test(real)) await vscode.env.openExternal(uri);
+        else await vscode.window.showTextDocument(uri, { preview: false });
+        break;
+      }
+      case 'doc:consolidate': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const w = needStarter();
+        const p = await assetsPack();
+        const r = await outputs.consolidate({ repoDir: dir, repo: path.basename(dir), outRoot: w.out, pack: p.dir, audience: m.audience || 'internal', pdf: !!m.pdf, lang: fr() ? 'fr' : 'en', org: await orgName() });
+        say(t('Consolidated documentation: ', 'Documentation consolidée : ') + r.dir + ' · ' + r.documents + ' document(s)' + (r.left ? ' · ' + r.left + t(' zone(s) still to fill', ' zone(s) encore à remplir') : ''), 'ok');
+        if (r.pdfError) say(r.pdfError, 'warn');
+        await record?.('Consolidated the documentation of ' + path.basename(dir));
+        post({ type: 'toast', tone: 'ok', text: t('Written in .corral/out/docs/', 'Écrite dans .corral/out/docs/') + path.basename(dir) });
+        post({ type: 'outputs', root: w.out, kinds: await outputs.listOutputs(w.out) });
+        if (m.open) void vscode.env.openExternal(vscode.Uri.file(r.main));
+      }); break;
+      // one document, dressed like the consolidated one, written in .corral/out/docs/<repo>/ and opened: no dialog to close
+      case 'doc:export': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const w = needStarter();
+        const parts = String(m.file || '').split('/');
+        if (parts.length !== 3 || parts[0] !== 'documentation') throw Error(t('Not a Corral document: ', 'Pas un document Corral : ') + m.file);
+        const format = ['md', 'html', 'pdf'].includes(m.format) ? m.format : 'html';
+        const audience = m.audience || 'internal';
+        const ref = /^([A-Z][A-Z0-9]{1,7}-[A-Z0-9-]+?)(?:_|\.md$)/.exec(parts[2])?.[1] || 'document';
+        const p = await assetsPack();
+        const r = await outputs.consolidate({ repoDir: dir, repo: path.basename(dir), outRoot: w.out, pack: p.dir, audience, version: parts[1], files: [parts[2]], name: ref + '-' + audience, pdf: format === 'pdf', lang: fr() ? 'fr' : 'en', org: await orgName() });
+        if (r.pdfError) throw Error(r.pdfError);
+        const file = path.join(r.dir, ref + '-' + audience + '.' + format);
+        post({ type: 'toast', tone: 'ok', text: t('Exported: ', 'Exporté : ') + path.relative(w.out, file) });
+        post({ type: 'outputs', root: w.out, kinds: await outputs.listOutputs(w.out) });
+        if (format === 'md') void vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+        else void vscode.env.openExternal(vscode.Uri.file(file));
+      }); break;
+      // ---- the starter folder's own files
+      case 'starter:files': await postStarterFiles(); break;
+      case 'config:keys': {
+        const { kind, file } = await configFile(m.dir, String(m.file || ''));
+        const text = await starter.readText(file);
+        let data = null; try { data = text ? JSON.parse(text) : null; } catch { /* reported by the scan */ }
+        post({ type: 'configKeys', dir: m.dir, file: m.file, kind, about: fr() ? schemas.SCHEMAS[kind].fr : schemas.SCHEMAS[kind].en, keys: data ? schemas.missingKeys(kind, data, fr() ? 'fr' : 'en') : [] });
+        break;
+      }
+      case 'config:fill': {
+        const { kind, file } = await configFile(m.dir, String(m.file || ''));
+        let added = [];
+        await withFileLock(file, async () => {
+          const r = schemas.fill(kind, await starter.readText(file), m.values && typeof m.values === 'object' ? m.values : {}, fr() ? 'fr' : 'en');
+          added = r.added;
+          if (added.length) await starter.writeAtomic(file, r.text);
+        });
+        post({ type: 'toast', tone: added.length ? 'ok' : 'info', text: added.length ? m.file + t(': added ', ' : ajouté ') + added.join(', ') : t('Nothing to add.', 'Rien à ajouter.') });
+        if (added.length) await record?.('Filled ' + added.join(', ') + ' in ' + m.file);
+        if (m.dir === 'starter') await postStarterFiles(); else post({ type: 'configsChanged', dir: m.dir });
+        break;
+      }
+      case 'starter:edit': {
+        const w = needStarter();
+        const name = String(m.name || '');
+        const kind = name.slice(7, -5);
+        if (!config.pattern.test(name) || !config.SCOPES.starter.includes(kind)) throw Error(t('Not a starter file: ', 'Pas un fichier du dossier de départ : ') + name);
+        const file = path.join(w.starter, name);
+        if (!await starter.exists(file)) { await fs.writeFile(file, newFileText(kind), { flag: 'wx' }); await record?.('Created ' + name + ' in the starter'); }
+        await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+        await postStarterFiles();
+        break;
+      }
+      case 'starter:open': { const w = needStarter(); const file = path.join(w.starter, ...String(m.file || '').split('/')); if (!['product.organization.json', 'legal/profile.json'].includes(m.file)) throw Error('?'); if (await starter.exists(file)) await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false }); else { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, newFileText(m.file === 'legal/profile.json' ? 'legal' : 'organization'), { flag: 'wx' }); await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false }); } await postStarterFiles(); break; }
+      // ---- assets pack
+      case 'pack:status': await postPack(); break;
+      case 'pack:create': await act(createPack); break;
+      case 'pack:open': { const p = await assetsPack(); if (p.dir) await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(path.join(p.dir, 'docs', 'metadata.json'))).then(undefined, () => vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'docs', 'metadata.json')))); break; }
+      // ---- documents
+      case 'doc:list': {
+        const dir = await repoOf(m.dir);
+        const p = await assetsPack();
+        const env = envfile.parse(envText);
+        const prefix = env.CORRAL_DOC_PREFIX || (String(p.org || '').split('/').pop().slice(0, 3).toUpperCase() || 'DOC');
+        const refs = await documents.refsFor(dir, p.status.templates.filter(x => x.exists).map(x => x.key), { prefix: env.CORRAL_DOC_PREFIX || '', fallback: prefix });
+        post({ type: 'docs', dir: m.dir, data: await documents.listDocuments(dir), nextRef: refs.blank, refs, prefixSet: !!env.CORRAL_DOC_PREFIX, pack: { dir: p.dir, ok: p.status.ok, templates: p.status.templates, schemas: p.status.schemas.map(x => ({ id: x.id, title: x.title })), problems: p.status.problems, images: p.status.images } });
+        break;
+      }
+      case 'doc:create': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const p = await assetsPack();
+        const made = await documents.createDocument({ repoDir: dir, pack: p.dir, key: m.key || 'blank', ref: String(m.ref || '').trim().toUpperCase(), title: String(m.title || '').trim(), version: m.version || 'v0.1', facts: await docFacts(dir) });
+        const rel = made.file.split(path.sep).join('/');
+        say(t('Document created: ', 'Document créé : ') + rel + ' · ' + made.left + t(' zone(s) to fill', ' zone(s) à remplir'), 'ok');
+        if (made.unknown.length) say(t('Automatic zones without a value (left in place): ', 'Zones automatiques sans valeur (laissées) : ') + made.unknown.join(', '), 'warn');
+        await record?.('Created document ' + path.basename(rel));
+        post({ type: 'doc:created', dir: m.dir, file: rel });
+      }); break;
+      // ---- the document editor (what you see is what is exported)
+      case 'doc:source': { const dir = await repoOf(m.dir); post({ type: 'doc:source', dir: m.dir, data: await documents.readSource(dir, m.file) }); break; }
+      // A document already committed in the latest version is not rewritten in place without asking: the edits can
+      // start the next version (every document copied, the edits applied to the copy), like a release. Each save is
+      // traced in documentation/vX.Y/CHANGES.md with the diff of the changed blocks.
+      case 'doc:save': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const parts = String(m.file || '').split('/');
+        const version = parts[1];
+        const before = await documents.readSource(dir, m.file);
+        const changes = m.changes || {};
+        const tracked = await runProcess(gitPath(), ['ls-files', '--error-unmatch', '--', m.file], { cwd: dir, timeout: 15000 }).then(() => true, () => false);
+        const clean = tracked && !(await runProcess(gitPath(), ['status', '--porcelain', '--', m.file], { cwd: dir, timeout: 15000 }).catch(() => 'x')).trim();
+        const latest = (await documents.listDocuments(dir)).versions.at(-1)?.version === version;
+        let target = m.file, from = '';
+        if (clean && latest && m.where !== 'same') {
+          const next = await documents.nextVersionOf(dir, version);
+          const nextChoice = t('Start ', 'Commencer la ') + next + t(' with these edits', ' avec ces modifications');
+          const pick = await vscode.window.showWarningMessage(t('This document is committed in ', 'Ce document est commité dans ') + version + t('. Where do the edits go?', '. Où vont les modifications ?'), { modal: true, detail: t('A new version copies every document of ', 'Une nouvelle version copie chaque document de ') + version + t(' (dates and version refreshed), then applies your edits to the copy; ', ' (dates et version rafraîchies), puis applique vos modifications à la copie ; ') + version + t(' stays as it was. The changes are traced in CHANGES.md of the version.', ' reste tel quel. Les modifications sont tracées dans CHANGES.md de la version.') }, nextChoice, t('Keep in ', 'Garder dans ') + version);
+          if (!pick) return;
+          if (pick === nextChoice) {
+            const r = await documents.newVersion(dir, version);
+            target = 'documentation/' + r.version + '/' + (r.renamed[parts[2]] || parts[2]);
+            from = version;
+          }
+        }
+        const r = await documents.saveBlocks(dir, target, target === m.file ? m.revision : '', changes);
+        const author = (await runProcess(gitPath(), ['config', 'user.name'], { cwd: dir, timeout: 10000 }).catch(() => '')).trim();
+        const meta = await documents.listDocuments(dir).then(x => x.versions.flatMap(v => v.docs).find(d => 'documentation/' + d.version + '/' + d.file === target));
+        await documents.recordChanges(dir, target.split('/')[1], { ref: meta?.ref || parts[2], title: meta?.title || '', file: target, author, from, changes: Object.entries(changes).filter(([, c]) => typeof c.body === 'string').map(([id, c]) => { const b = before.blocks.find(x => x.id === id); return { id, title: b?.title || b?.caption || id, before: b?.body || '', after: c.body }; }) });
+        if (target !== m.file) {
+          post({ type: 'toast', tone: 'ok', text: t('New version ', 'Nouvelle version ') + target.split('/')[1] + t(': the edits are in the copy.', ' : les modifications sont dans la copie.') });
+          post({ type: 'doc:switched', dir: m.dir, file: target });
+          post({ type: 'repo:changed', dir: m.dir });
+        } else post({ type: 'doc:saved', dir: m.dir, file: m.file, changed: r.changed });
+        post({ type: 'doc:source', dir: m.dir, data: await documents.readSource(dir, target) });
+        post({ type: 'doc:fields', dir: m.dir, data: await documents.readFields(dir, target) });
+      }); break;
+      case 'doc:block': await act(async () => {
+        const dir = await repoOf(m.dir);
+        if (m.remove) { if (!await confirm(t('Remove this block?', 'Retirer ce bloc ?'), m.remove, t('Remove', 'Retirer'))) return; await documents.dropBlock(dir, m.file, m.remove); }
+        else if (m.kind === 'library') {
+          const p = await assetsPack();
+          if (!p.dir) throw Error(t('No assets pack: the schemas come from it.', 'Pas de pack d’assets : les schémas en viennent.'));
+          const schema = await vscode.window.showQuickPick(p.status.schemas.map(x => ({ label: x.title, description: x.id, id: x.id })), { title: t('Schema of the pack', 'Schéma du pack') });
+          if (!schema) return;
+          await documents.insertSchema(dir, m.file, p.dir, schema.id, m.after);
+        } else await documents.addBlock(dir, m.file, m.after, { kind: m.kind === 'schema' ? 'schema' : 'section', title: m.title || '' });
+        post({ type: 'doc:source', dir: m.dir, data: await documents.readSource(dir, m.file) });
+      }); break;
+      case 'doc:image': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { Images: ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'] }, openLabel: t('Insert', 'Insérer') });
+        if (!picked?.[0]) return;
+        const r = await documents.addImage(dir, m.file, picked[0].fsPath);
+        post({ type: 'doc:image', dir: m.dir, file: m.file, token: m.token, rel: r.rel, data: r.data, alt: path.basename(picked[0].fsPath).replace(/\.[^.]+$/, '') });
+      }); break;
+      case 'doc:fields': { const dir = await repoOf(m.dir); post({ type: 'doc:fields', dir: m.dir, data: await documents.readFields(dir, m.file) }); break; }
+      case 'doc:fill': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const r = await documents.fillZones(dir, m.file, m.revision, m.values || {});
+        say(r.filled + t(' zone(s) filled · ', ' zone(s) remplie(s) · ') + r.left + t(' left', ' restante(s)'), r.left ? 'info' : 'ok');
+        post({ type: 'doc:fields', dir: m.dir, data: await documents.readFields(dir, m.file) });
+      }); break;
+      case 'doc:auto': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const F = await import('./services/docs-fields.mjs');
+        const facts = await docFacts(dir);
+        const values = F.autoValues({ org: facts.org, repo: facts.repo, owner: facts.owner, sheet: facts.sheet, log: facts.log, facts: facts.extra });
+        delete values['doc.status']; delete values['doc.title'];
+        if (m.status) values['doc.status'] = m.status;
+        const r = await documents.refreshAuto(dir, m.file, values);
+        say(r.changed + t(' automatic zone(s) updated', ' zone(s) automatique(s) mise(s) à jour') + (r.unknown.length ? ' · ' + t('unknown: ', 'inconnues : ') + r.unknown.join(', ') : ''), 'ok');
+        post({ type: 'doc:fields', dir: m.dir, data: await documents.readFields(dir, m.file) });
+      }); break;
+      case 'doc:open': { const dir = await repoOf(m.dir); const uri = vscode.Uri.file(documents.docPath(dir, m.file)); await vscode.window.showTextDocument(uri, { preview: false }); if (m.preview) await vscode.commands.executeCommand('markdown.showPreviewToSide', uri); break; }
+      case 'doc:version': await act(async () => {
+        const dir = await repoOf(m.dir);
+        if (!await confirm(t('Start a new version from ', 'Commencer une nouvelle version depuis ') + m.from + ' ?', t('Every document is copied to the next version (dates and version refreshed). The current version is kept.', 'Chaque document est copié dans la version suivante (dates et version rafraîchies). La version actuelle est conservée.'), t('Create', 'Créer'))) return;
+        const r = await documents.newVersion(dir, m.from);
+        say(t('Version ', 'Version ') + r.version + ' · ' + r.copied.length + t(' document(s)', ' document(s)'), 'ok');
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'doc:schema': await act(async () => {
+        const dir = await repoOf(m.dir);
+        const p = await assetsPack();
+        if (!p.dir) throw Error(t('No assets pack: the schemas come from it.', 'Pas de pack d’assets : les schémas en viennent.'));
+        const schema = m.schema ? { id: m.schema } : await vscode.window.showQuickPick(p.status.schemas.map(x => ({ label: x.title, description: x.id, id: x.id })), { title: t('Insert a schema', 'Insérer un schéma') });
+        if (!schema) return;
+        const list = await documents.blocks(dir, m.file);
+        const after = m.after ? { id: m.after } : await vscode.window.showQuickPick(list.map(b => ({ label: b.title, description: b.id, id: b.id })), { title: t('Insert after', 'Insérer après') });
+        if (!after) return;
+        const r = await documents.insertSchema(dir, m.file, p.dir, schema.id, after.id);
+        say(t('Schema inserted: ', 'Schéma inséré : ') + r.caption + ' (' + r.id + ')', 'ok');
+        post({ type: 'doc:fields', dir: m.dir, data: await documents.readFields(dir, m.file) });
+      }); break;
+      case 'doc:remove': await act(async () => {
+        const dir = await repoOf(m.dir);
+        if (!await confirm(t('Remove ', 'Retirer ') + path.basename(m.file) + ' ?', t('The file is moved to the Corral backups, not deleted.', 'Le fichier est déplacé dans les sauvegardes Corral, pas supprimé.'), t('Remove', 'Retirer'))) return;
+        const r = await documents.removeDocument(dir, m.file, path.join(where ? where.out : path.join(dir, '..', '.corral'), 'backups', 'docs', path.basename(dir)));
+        say(t('Moved to ', 'Déplacé dans ') + r.backup, 'ok');
+        post({ type: 'repo:changed', dir: m.dir });
+      }); break;
+      case 'forge:login': await act(api.forgeLogin); break;
+      case 'forge:logout': await act(api.forgeLogout); break;
+      case 'forge:check': forgeCache.at = 0; await push(false); break;
+      case 'fleet:remote': await act(api.reposRemote); break;
+      case 'gh:login': { ghSignIn((await forge.describe().catch(() => null))?.host || 'github.com'); forgeCache.at = 0; break; }
+      case 'gh:install': await vscode.env.openExternal(vscode.Uri.parse('https://cli.github.com/')); break;
+      case 'gh:check': forgeCache.at = 0; await push(false); break;
+      case 'env:state': post({ type: 'env', rows: where ? envRows() : [], exists: !!where && await starter.exists(where.env) }); break;
+      case 'env:set': {
+        if (m.value !== undefined && !envfile.isSecret(m.key)) { await act(async () => { await writeEnv(text => envfile.set(text, m.key, String(m.value))); }); }
+        else await act(api.envSet, A(m.key));
+        post({ type: 'env', rows: envRows(), exists: true });
+        await push(false);
+        break;
+      }
+      case 'env:unset': await act(api.envUnset, A(m.key)); post({ type: 'env', rows: envRows(), exists: true }); break;
+      case 'env:edit': await act(api.envEdit); break;
+      case 'plugin:list': await postPlugins(); break;
+      case 'plugin:repo': post({ type: 'plugins:repo', data: await pluginsRepoState().catch(e => ({ error: e.message })) }); break;
+      case 'plugin:publish': await act(api.pluginPublish, A([])); break;
+      case 'connector:list': await scanFleet(); await postConnectors(); break;
+      case 'connector:save': await act(async () => {
+        const w = needStarter();
+        const c = connectors.CATALOG.find(x => x.id === m.id && x.kind !== 'forge');
+        if (!c) throw Error('?');
+        const v = m.values || {};
+        const conf = await connectorConfig();
+        conf.$doc ||= t('Connectors of the fleet: where Corral sends documents, reports, messages and history. No secret here: passwords and tokens stay in VS Code.', 'Connecteurs de la flotte : où Corral envoie documents, rapports, messages et historique. Aucun secret ici : mots de passe et jetons restent dans VS Code.');
+        conf.connectors ||= {};
+        conf.connectors[c.id] = Object.fromEntries(c.fields.filter(f => !f.secret).map(f => [f.id, String(v[f.id] ?? f.value ?? '').trim().slice(0, 300)]));
+        for (const f of c.fields.filter(x => x.secret)) if (typeof v[f.id] === 'string' && v[f.id]) await context.secrets.store('corral.connector.' + c.id + '.' + f.id, v[f.id]);
+        await fs.writeFile(path.join(w.starter, CONNECTORS), JSON.stringify(conf, null, 2) + '\n');
+        post({ type: 'toast', tone: 'ok', text: L10(c.name) + t(': saved (corral.connectors.json, to commit; secrets in VS Code)', ' : enregistré (corral.connectors.json, à commiter ; secrets dans VS Code)') });
+        await postConnectors();
+      }); break;
+      case 'connector:remove': await act(async () => {
+        const w = needStarter();
+        const c = connectors.CATALOG.find(x => x.id === m.id);
+        if (!c || !await confirm(t('Forget the settings of ', 'Oublier les réglages de ') + L10(c.name) + ' ?', t('The secrets stored in VS Code are removed too.', 'Les secrets gardés par VS Code sont retirés aussi.'), t('Forget', 'Oublier'))) return;
+        const conf = await connectorConfig(); delete conf.connectors?.[c.id];
+        await fs.writeFile(path.join(w.starter, CONNECTORS), JSON.stringify(conf, null, 2) + '\n');
+        for (const f of c.fields.filter(x => x.secret)) await context.secrets.delete('corral.connector.' + c.id + '.' + f.id);
+        await postConnectors();
+      }); break;
+      case 'connector:run': await act(async () => {
+        const summary = await connectorRun(m.id, m.action, m.args || {}, x => panelOut(x, 'dim'));
+        post({ type: 'toast', tone: 'ok', text: (L10(connectors.CATALOG.find(x => x.id === m.id)?.name) || m.id) + ' : ' + summary });
+        await record?.('Connector ' + m.id + ' · ' + m.action);
+      }); break;
+      case 'ai:state': post(await aiState()); break;
+      case 'ai:send': aiSend({ text: m.text, attachments: Array.isArray(m.attachments) ? m.attachments.filter(x => typeof x?.path === 'string') : [], repo: m.repo ? await repoOf(m.repo).catch(() => null) : null, withContext: m.context !== false }).catch(e => post({ type: 'toast', tone: 'bad', text: e.message })); break;
+      case 'ai:reset': if (!aiRunning) { aiThread = []; aiView = []; } post(await aiState()); break;
+      case 'ai:key': { const s = await aiSettings(); const key = await vscode.window.showInputBox({ title: s.label, prompt: t('API key (kept by VS Code, never in a file)', 'Clé d’API (gardée par VS Code, jamais dans un fichier)'), password: true, ignoreFocusOut: true }); if (key) { await context.secrets.store('corral.ai.' + s.provider, key.trim()); post({ type: 'toast', tone: 'ok', text: t('Key stored for ', 'Clé enregistrée pour ') + s.label }); } post(await aiState()); break; }
+      case 'ai:model': await act(async () => {
+        const w = needStarter();
+        const file = path.join(w.starter, 'corral.ai.json');
+        const data = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => schemas.template('ai', fr() ? 'fr' : 'en'));
+        const provider = String(m.provider || ''); const model = String(m.model || '').trim() || assistant.PROVIDERS[provider]?.model || '';
+        if (!assistant.PROVIDERS[provider] || !/^[\w./:@-]{1,120}$/.test(model)) throw Error(t('Choose a provider and a model.', 'Choisissez un fournisseur et un modèle.'));
+        data.models = { ...(data.models || {}) }; data.models[provider] = [...new Set([...(data.models[provider] || []), model])];
+        data.selected = { [provider]: model, ...Object.fromEntries(Object.entries(data.selected || {}).filter(([k]) => k !== provider)) };
+        await fs.writeFile(file, JSON.stringify(data, null, 2) + '\n');
+        if (envfile.parse(envText).CORRAL_AI_PROVIDER && envfile.parse(envText).CORRAL_AI_PROVIDER !== provider) await writeEnv(x => envfile.set(x, 'CORRAL_AI_PROVIDER', provider));
+        post(await aiState());
+      }); break;
+      case 'ai:attach': { const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: t('Attach', 'Joindre'), defaultUri: where ? vscode.Uri.file(where.workspace) : undefined }); if (files?.length) post({ type: 'ai:attached', files: files.filter(f => f.scheme === 'file').map(f => ({ path: f.fsPath, name: path.basename(f.fsPath) })) }); break; }
+      case 'ai:reference': {
+        await scanFleet();
+        const r = m.repo ? fleet.find(x => x.dir === m.repo) : null;
+        const repoPick = r || (await vscode.window.showQuickPick(fleet.filter(x => x.cloned).map(x => ({ label: x.name, r: x })), { title: t('Reference: repository', 'Référence : dépôt') }))?.r;
+        if (!repoPick) break;
+        const files = (await runProcess(gitPath(), ['ls-files'], { cwd: repoPick.dir, timeout: 30000 })).split('\n').filter(Boolean).slice(0, 5000);
+        const picked = await vscode.window.showQuickPick(files.map(f => ({ label: f })), { title: t('Reference: files of ', 'Référence : fichiers de ') + repoPick.name, canPickMany: true, matchOnDescription: true });
+        if (picked?.length) post({ type: 'ai:attached', files: picked.map(p => ({ path: path.join(repoPick.dir, p.label), name: repoPick.name + '/' + p.label })) });
+        break;
+      }
+      case 'skill:new': await act(api.skillNew, A([], { ...(m.repo ? { repo: m.repo } : {}), ...(m.place ? { place: m.place } : {}) })); break;
+      case 'skill:open': { const list = await skills.discover(await skillRoots(), cfg().get('skillFolders') || []); const sk = list.find(x => x.file === m.file); if (sk) void vscode.window.showTextDocument(vscode.Uri.file(sk.file)); break; }
+      case 'plugin:enable': await act(api.pluginEnable, A(m.id)); break;
+      case 'plugin:disable': await act(api.pluginDisable, A(m.id)); break;
+      case 'plugin:remove': await act(api.pluginRemove, A(m.id)); break;
+      case 'plugin:new': await act(api.pluginNew, A([])); break;
+      case 'plugin:install': await act(api.pluginInstall, A([])); break;
+      // a view of a plugin calls its plugin back (graph editor): no echo in the terminal, the answer goes to the view
+      case 'plugin:call': {
+        const p = await findPlugin(m.id);
+        const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); })); post({ type: 'plugin:result', id: p.id, command: m.command, value, quiet: true }); }
+        catch (e) { post({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); post({ type: 'plugin:result', id: p.id, command: m.command, value: null, error: e.message, quiet: true }); }
+        break;
+      }
+      case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); break;
+      case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'builtin') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
+      case 'open:workspaceFile': { const f = inWorkspace(String(m.file || '')); void vscode.window.showTextDocument(vscode.Uri.file(f)); break; }
+      case 'mode:set': {
+        const next = m.mode === 'simple' ? 'simple' : 'full';
+        await cfg().update('mode', next, vscode.ConfigurationTarget.Global);
+        await push();
+        if (next === 'full' && !where) post({ type: 'toast', tone: 'info', text: t('Full mode: set up a starter folder (repos.txt) to manage a fleet.', 'Mode complet : mettez en place un dossier de départ (repos.txt) pour gérer une flotte.') });
+        break;
+      }
+      case 'open:url': { const u = String(m.url || ''); if (/^https:\/\/[^\s]+$/.test(u)) void vscode.env.openExternal(vscode.Uri.parse(u)); break; }
+      case 'open:theme': await act(api.theme, A(m.theme)); break;
+      case 'open:style': await act(api.style, A(m.style)); break;
+      case 'look:catalog': { const pk = await assetsPack().then(p => p.dir, () => null); post({ type: 'look:catalog', data: pk ? await require('./core/appearance.cjs').catalog(pk) : null }); break; }
+      case 'look:save': await act(async () => {
+        const pk = (await assetsPack()).dir;
+        if (!pk) throw Error(t('No assets pack: create one from Documents, Templates and brand.', 'Pas de pack d’assets : créez-en un depuis Documents, Modèles et charte.'));
+        const cat = await require('./core/appearance.cjs').catalog(pk);
+        const v = m.values || {};
+        const ref = (x, list) => (typeof x === 'string' && (x === '' || list.includes(x)) ? x : '');
+        const color = x => (typeof x === 'string' && (/^#[0-9a-f]{6}$/i.test(x) || (x.startsWith('token:') && cat.colors.some(c => 'token:' + c.id === x))) ? x : '');
+        const data = {
+          $doc: t('Style of Corral for this organization, written by the Style screen: references to the themes, color tokens, fonts and logos of this pack.', 'Style de Corral pour cette organisation, écrit par l’écran Style : des références aux thèmes, jetons de couleur, polices et logos de ce pack.'),
+          ...(typeof v.name === 'string' && v.name.trim() && v.name.trim() !== cat.brand ? { name: v.name.trim().slice(0, 60) } : {}),
+          theme: { light: ref(v.themeLight, cat.themes.map(x => x.id)) || 'light', dark: ref(v.themeDark, cat.themes.map(x => x.id)) || 'dark' },
+          ...(color(v.accentLight) || color(v.accentDark) ? { accent: { ...(color(v.accentLight) ? { light: color(v.accentLight) } : {}), ...(color(v.accentDark) ? { dark: color(v.accentDark) } : {}) } } : {}),
+          ...(ref(v.font, cat.fonts.map(f => f.ref)) ? { font: v.font } : {}),
+          ...(ref(v.logo, cat.logos.map(l => l.path)) ? { logo: v.logo } : {}),
+          radius: Math.max(0, Math.min(16, Math.round(Number.isFinite(+v.radius) ? +v.radius : 6))),
+          density: v.density === 'compact' ? 'compact' : 'comfortable',
+        };
+        const file = path.join(pk, 'corral', 'theme.json');
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, JSON.stringify(data, null, 2) + '\n');
+        lookCache.at = 0;
+        post({ type: 'toast', tone: 'ok', text: t('Style saved in the pack: ', 'Style enregistré dans le pack : ') + path.basename(pk) + '/corral/theme.json' + t(' (to commit)', ' (à commiter)') });
+        await push(false);
+        post({ type: 'look:catalog', data: { ...await require('./core/appearance.cjs').catalog(pk), saved: new Date().toISOString() } });
+      }); break;
+      case 'env:detect': await act(api.envDetect); post({ type: 'env', rows: envRows(), exists: true }); break;
+      case 'env:init': await openPanel('env'); break;
+      case 'vault:open': case 'vault:unlock': await act(async () => { await unlock(); }); await push(false); break;
+      case 'vault:lock': await act(api.vaultLock); break;
+      case 'vault:init': await act(api.vaultInit); break;
+      case 'vault:set': await act(api.vaultSet, A(m.key, { ...(m.scope === 'shared' ? { shared: true } : { repo: m.scope }), env: m.env || 'all', ...(m.plain ? { plain: true } : {}) })); break;
+      case 'vault:unset': await act(api.vaultUnset, A(m.key, { ...(m.scope === 'shared' ? { shared: true } : { repo: m.scope }), ...(m.env ? { env: m.env } : {}) })); break;
+      case 'vault:reveal': await act(async () => {
+        const value = vaultfile.get(await unlock(), m.scope, m.key, m.env);
+        post({ type: 'vault:value', scope: m.scope, key: m.key, env: m.env, value: value ?? null });
+        setTimeout(() => post({ type: 'vault:value', scope: m.scope, key: m.key, env: m.env, value: undefined }), 20000);
+      }); break;
+      case 'vault:copy': await act(async () => {
+        const value = vaultfile.get(await unlock(), m.scope, m.key, m.env);
+        if (value === undefined) throw Error(t('No value in this environment.', 'Pas de valeur dans cet environnement.'));
+        await vscode.env.clipboard.writeText(value);
+        post({ type: 'toast', tone: 'ok', text: t('Copied (clear the clipboard when done).', 'Copié (videz le presse-papiers ensuite).') });
+      }); break;
+      case 'vault:secret': await act(async () => { await saveVault(vaultfile.setSecret(await unlock(), m.scope, m.key, m.secret)); await push(false); }); break;
+      case 'vault:import': await act(api.vaultImport, A([], m.scope === 'shared' ? { shared: true } : m.scope ? { repo: m.scope } : {})); break;
+      case 'vault:export': await act(api.vaultExport, A([], { repo: m.repo, env: m.env })); break;
+      case 'vault:resolve': await act(async () => { const rows = vaultfile.resolve(await unlock(), m.repo, m.env || 'dev'); post({ type: 'vault:resolved', repo: m.repo, env: m.env, rows: rows.map(r => ({ key: r.key, origin: r.origin, secret: r.secret, shown: r.secret ? envfile.mask(r.value) : r.value })) }); }); break;
+      case 'vault:doc': await act(api.vaultDoc, A(m.repo)); break;
+      case 'vault:publish': await act(api.vaultPublish, A([], { repo: m.repo, env: m.env })); break;
+      case 'vault:run': { const cmd = await vscode.window.showInputBox({ prompt: t('Command to run in ', 'Commande à lancer dans ') + m.repo + ' (' + m.env + ')', value: 'npm start' }); if (cmd) await act(api.vaultRun, A([], { repo: m.repo, env: m.env }, cli.tokenize(cmd))); break; }
+      case 'vault:backup': await act(api.vaultBackup); break;
+      case 'vault:rekey': await act(api.vaultRekey); break;
+      case 'vault:keySet': await act(api.vaultKeySet); await push(false); break;
+      case 'vault:keyUnset': await act(api.vaultKeyUnset); await push(false); break;
+      case 'conform:check': await act(api.conform, A([], { repo: m.repo })); post({ type: 'conformity', repo: m.repo, rows: conformityCache.get(m.repo) || [] }); break;
+      case 'conform:all': await act(api.doctor); post({ type: 'conformity:all', results: Object.fromEntries(conformityCache) }); break;
+      case 'conform:get': post({ type: 'conformity:all', results: Object.fromEntries(conformityCache) }); break;
+      case 'conform:fix': await act(async (_a, ctx) => api.fix({ repo: m.repo, ids: m.ids || [] }, ctx)); post({ type: 'conformity', repo: m.repo, rows: conformityCache.get(m.repo) || [] }); break;
+      case 'term:run': await execute(String(m.line || ''), panelOut); post({ type: 'term:done' }); break;
+      case 'term:cancel': cancel(); break;
+      case 'term:complete': post({ type: 'term:completions', line: m.line, items: cli.complete(String(m.line || ''), fleet.map(r => r.name)) }); break;
+      case 'term:help': post({ type: 'term:commands', commands: cli.COMMANDS.map(c => ({ words: c.words, use: c.use, screen: c.screen, text: fr() ? c.fr : c.en })) }); break;
+      case 'term:open': await openTerminal(); break;
+      case 'script:list': post({ type: 'scripts', scripts: scripts() }); break;
+      case 'script:save': await execute('script save ' + JSON.stringify(m.name) + ' -- ' + (m.steps || []).join(' ; '), panelOut); break;
+      case 'script:run': await execute('script run ' + JSON.stringify(m.name), panelOut); post({ type: 'term:done' }); break;
+      case 'script:remove': await execute('script rm ' + JSON.stringify(m.name), panelOut); break;
+      case 'guide:state': await push(false); break;
+      case 'guide:history': post({ type: 'history', rows: context.workspaceState.get('corral:activity', []).slice(0, 100).map(r => ({ at: r.at, repo: path.basename(r.root || ''), operation: r.operation })) }); break;
+      case 'open:screen': await openPanel(m.screen); break;
+      case 'open:folder': await vscode.commands.executeCommand('vscode.openFolder'); break;
+      case 'open:detach': await vscode.commands.executeCommand('corral.detach'); break;
+      case 'open:attach': await vscode.commands.executeCommand('corral.attach'); break;
+      default: return false;
+    }
+    return true;
+  }
+
+  let forcedStarter = '';
+  /**
+   * Sets up a workspace from nothing, as the CLI expects it:
+   *   <destination>/                the workspace (the clones go here)
+   *   <destination>/<starter>/      the starter repository, cloned from its URL (repos.txt, corral.env…)
+   *   <destination>/<org>.code-workspace
+   * then optionally clones the fleet, and opens the generated workspace.
+   */
+  async function initWorkspace() {
+    const url = (await vscode.window.showInputBox({
+      title: t('New Corral workspace (1/3)', 'Nouvel espace de travail Corral (1/3)'),
+      prompt: t('URL of the starter repository (the one with repos.txt)', 'URL du dépôt de départ (celui qui contient repos.txt)'),
+      placeHolder: 'https://github.com/<org>/corral.git',
+      ignoreFocusOut: true,
+      validateInput: v => (/^(https:\/\/[^\s]+|[\w.-]+@[\w.-]+:[^\s]+|ssh:\/\/[^\s]+)$/.test(v.trim()) ? null : t('An https or ssh git URL', 'Une URL git https ou ssh')),
+    }))?.trim();
+    if (!url) return;
+    const name = (url.replace(/\.git$/, '').split(/[/:]/).pop() || 'starter').replace(/[^\w.-]/g, '');
+    const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, title: t('Folder of the workspace (2/3): the starter and the clones go inside', 'Dossier de l’espace de travail (2/3) : le dossier de départ et les clones vont dedans'), openLabel: t('Use this folder', 'Utiliser ce dossier') });
+    if (!picked?.[0]) return;
+    const ws = picked[0].fsPath;
+    const dir = path.join(ws, name);
+    if (await starter.exists(dir)) throw Error(t('A folder named ', 'Un dossier nommé ') + name + t(' already exists here.', ' existe déjà ici.'));
+    panelOut(t('Cloning the starter ', 'Clonage du dossier de départ ') + url + ' …', 'dim');
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Corral', cancellable: true }, async (progress, token) => {
+      progress.report({ message: t('Cloning ', 'Clonage de ') + name + '…' });
+      await runProcess(gitPath(), ['clone', '--progress', '--', url, name], { cwd: ws, timeout: 15 * 60000, token });
+    });
+    if (!await starter.exists(path.join(dir, starter.FILES.repos))) {
+      if (await confirm(t('This repository has no repos.txt. Create it?', 'Ce dépôt n’a pas de repos.txt. Le créer ?'), dir, t('Create', 'Créer'))) await fs.writeFile(path.join(dir, starter.FILES.repos), '# One repository per line, "# name" to disable it\n');
+      else return;
+    }
+    forcedStarter = dir;
+    await locate();
+    await scanFleet();
+    const missing = fleet.filter(r => r.enabled && !r.cloned).length;
+    const next = await vscode.window.showQuickPick([
+      { id: 'clone', label: '$(repo-clone) ' + t('Clone the ', 'Cloner les ') + missing + t(' repositories, then open the workspace', ' dépôts, puis ouvrir l’espace de travail'), detail: t('They go next to the starter, in ', 'Ils vont à côté du dossier de départ, dans ') + ws },
+      { id: 'open', label: '$(window) ' + t('Open the workspace now', 'Ouvrir l’espace de travail maintenant'), detail: t('Clone later from Repositories.', 'Cloner plus tard depuis Dépôts.') },
+    ], { title: t('New Corral workspace (3/3)', 'Nouvel espace de travail Corral (3/3)'), ignoreFocusOut: true });
+    if (!next) return;
+    if (next.id === 'clone' && missing) {
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Corral', cancellable: true }, async (progress, token) => {
+        let n = 0;
+        for (const r of fleet.filter(x => x.enabled && !x.cloned)) {
+          if (token.isCancellationRequested) break;
+          progress.report({ message: r.name + ' (' + (++n) + '/' + missing + ')', increment: 100 / missing });
+          try { await api.clone({ _: [r.name], flags: {} }, { out: panelOut, token }); } catch (e) { panelOut(r.name + ' : ' + e.message, 'bad'); }
+        }
+      });
+    }
+    await api.workspaceFile({}, { out: panelOut });
+    await record?.('Initialized a workspace from ' + name);
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(where.workspaceFile), { forceNewWindow: !!(vscode.workspace.workspaceFolders || []).length });
+  }
+
+  async function createStarter() {
+    const folders = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file');
+    if (!folders.length) { await vscode.commands.executeCommand('vscode.openFolder'); return; }
+    const pick = folders.length === 1 ? folders[0] : await vscode.window.showWorkspaceFolderPick({ placeHolder: t('Where to create repos.txt (the starter folder)', 'Où créer repos.txt (le dossier de départ)') });
+    if (!pick) return;
+    const file = path.join(pick.uri.fsPath, starter.FILES.repos);
+    if (await starter.exists(file)) { await push(); return; }
+    if (!await confirm(t('Create repos.txt in ', 'Créer repos.txt dans ') + pick.name + ' ?', t('One repository name per line. The clones go next to this folder (CORRAL_WORKSPACE changes it).', 'Un nom de dépôt par ligne. Les clones vont à côté de ce dossier (CORRAL_WORKSPACE le change).'), t('Create', 'Créer'))) return;
+    await starter.writeAtomic(file, t('# repositories of the fleet: one name per line, a leading # disables it\n', '# dépôts de la flotte : un nom par ligne, un # en tête le désactive\n'));
+    const ignore = path.join(pick.uri.fsPath, '.gitignore');
+    const current = (await starter.readText(ignore)) || '';
+    if (!/^corral\.env$/m.test(current) || !/^corral\.vault$/m.test(current))
+      await starter.writeAtomic(ignore, current.replace(/\s*$/, '') + (current ? '\n\n' : '') + '# corral: configuration (may hold a token) and the encrypted vault\ncorral.env\ncorral.vault\n.corral/\n');
+    await vscode.window.showTextDocument(vscode.Uri.file(file));
+    await push();
+  }
+
+  // ---- the « Corral » terminal of VS Code ---------------------------------------------------------------------------
+
+  const TONES = { ok: '\x1b[32m', bad: '\x1b[31m', warn: '\x1b[33m', info: '\x1b[36m', dim: '\x1b[90m', head: '\x1b[1;34m' };
+  function pseudoterminal() {
+    const write = new vscode.EventEmitter();
+    const close = new vscode.EventEmitter();
+    let line = '', cursor = 0, history = context.globalState.get('corral:termHistory', []), at = history.length, busy = false;
+    const prompt = () => write.fire('\x1b[38;2;142;152;255mcorral\x1b[0m \x1b[90m›\x1b[0m ');
+    const redraw = () => { write.fire('\r\x1b[2K'); prompt(); write.fire(line); if (cursor < line.length) write.fire('\x1b[' + (line.length - cursor) + 'D'); };
+    const out = (text, tone) => write.fire((tone ? TONES[tone] || '' : '') + String(text).replace(/\n/g, '\r\n') + (tone ? '\x1b[0m' : '') + '\r\n');
+    return {
+      onDidWrite: write.event,
+      onDidClose: close.event,
+      open() {
+        out('Corral · ' + t('type a command, `help` for the list, Tab to complete, Ctrl+C to cancel.', 'tapez une commande, `help` pour la liste, Tab pour compléter, Ctrl+C pour annuler.'), 'dim');
+        prompt();
+      },
+      close() { cancel(); },
+      async handleInput(data) {
+        if (data === '\x03') { if (busy) cancel(); else { line = ''; cursor = 0; write.fire('^C\r\n'); prompt(); } return; }
+        if (busy) return;
+        if (data === '\r') {
+          write.fire('\r\n');
+          const text = line.trim();
+          line = ''; cursor = 0;
+          if (text) {
+            history = [...history.filter(h => h !== text), text].slice(-200);
+            at = history.length;
+            await context.globalState.update('corral:termHistory', history);
+            if (text === 'exit') { close.fire(); return; }
+            if (text === 'clear') { write.fire('\x1b[2J\x1b[H'); prompt(); return; }
+            busy = true;
+            await execute(text, out);
+            busy = false;
+          }
+          prompt();
+          return;
+        }
+        if (data === '\x7f') { if (cursor > 0) { line = line.slice(0, cursor - 1) + line.slice(cursor); cursor--; redraw(); } return; }
+        if (data === '\t') {
+          const items = cli.complete(line.slice(0, cursor), fleet.map(r => r.name));
+          if (items.length === 1) { const words = line.slice(0, cursor).split(/\s+/); words[words.length - 1] = items[0]; line = words.join(' ') + ' ' + line.slice(cursor); cursor = words.join(' ').length + 1; redraw(); }
+          else if (items.length) { write.fire('\r\n'); out(items.join('  '), 'dim'); redraw(); }
+          return;
+        }
+        if (data === '\x1b[A') { if (at > 0) { line = history[--at]; cursor = line.length; redraw(); } return; }
+        if (data === '\x1b[B') { at = Math.min(history.length, at + 1); line = history[at] || ''; cursor = line.length; redraw(); return; }
+        if (data === '\x1b[D') { if (cursor > 0) { cursor--; write.fire(data); } return; }
+        if (data === '\x1b[C') { if (cursor < line.length) { cursor++; write.fire(data); } return; }
+        if (/^[\x20-\x7e\u00a0-\uffff]+$/.test(data)) { line = line.slice(0, cursor) + data + line.slice(cursor); cursor += data.length; redraw(); }
+      },
+    };
+  }
+
+  async function openTerminal() {
+    const terminal = vscode.window.createTerminal({ name: 'Corral', pty: pseudoterminal(), iconPath: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral.svg') });
+    terminal.show();
+    return terminal;
+  }
+
+  // keep the fleet in step with the files
+  const watch = vscode.workspace.createFileSystemWatcher('**/{repos.txt,corral.env,corral.vault}');
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => push().catch(() => undefined), 400); };
+  watch.onDidChange(later); watch.onDidCreate(later); watch.onDidDelete(later);
+  const folders = vscode.workspace.onDidChangeWorkspaceFolders(e => {
+    later();
+    // Folders opened in another window go into the workspace file too (the open Corral workspace is written by VS Code).
+    const added = (e.added || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
+    if (added.length) setTimeout(() => syncWorkspace({ added }).catch(() => undefined), 600);
+  });
+  const starterWatch = vscode.workspace.createFileSystemWatcher('**/{corral.*.json,product.organization.json,profile.json}');
+  let starterTimer;
+  const starterLater = uri => { if (!where || !uri?.fsPath?.startsWith(where.starter)) return; clearTimeout(starterTimer); starterTimer = setTimeout(() => postStarterFiles().catch(() => undefined), 300); };
+  starterWatch.onDidChange(starterLater); starterWatch.onDidCreate(starterLater); starterWatch.onDidDelete(starterLater);
+
+  return {
+    updateFolders,
+    handle, push, snapshot, execute, cancel, openTerminal, pseudoterminal, api, initWorkspace,
+    onDidChange: changed.event,
+    attach: v => views.add(v), detach: v => views.delete(v),
+    where: () => where,
+    dispose() { watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },
+  };
+}
+
+module.exports = { createHost, runProcess, pool };

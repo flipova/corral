@@ -71,4 +71,15 @@ async function getEnvironment(storage, root, environment) {
   return new Map(JSON.parse((await storage.get(projectKey(root, environment))) || '[]'));
 }
 
-module.exports = { decodeVault, environments, environmentEntries, getEnvironment, importEnvironment };
+async function updateEntry(storage, root, environment, name, value) {
+  if (!environments.includes(environment) || typeof name !== 'string' || !secretName.test(name))
+    throw Error('Invalid environment or variable name.');
+  const entries = await getEnvironment(storage, root, environment);
+  if (value === null) entries.delete(name);
+  else {
+    if (typeof value !== 'string' || !value) throw Error('A value is required.');
+    entries.set(name, {value, secret: entries.get(name)?.secret ?? true});
+  }
+  await storage.store(projectKey(root, environment), JSON.stringify([...entries]));
+}
+module.exports = { updateEntry, decodeVault, environments, environmentEntries, getEnvironment, importEnvironment };

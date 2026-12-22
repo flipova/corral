@@ -2,7 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { inside, semverTag } = require('./project.cjs');
+const { inside, splitTag } = require('./project.cjs');
 const { adoptRunnerRouting } = require('./infrastructure.cjs');
 
 async function readFile(root, name) {
@@ -57,7 +57,8 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
 }
 
 async function manifestPlan(root, tag) {
-  if (!semverTag.test(tag)) throw Error('Enter a SemVer version.');
+  const parts = splitTag(tag);
+  if (!parts) throw Error('Enter a SemVer version.');
   const [versions, ecosystem] = await Promise.all([
     import('../services/version-sync.mjs'),
     import('../services/release-kinds.mjs'),
@@ -66,7 +67,7 @@ async function manifestPlan(root, tag) {
   const reads = new Map();
   const plan = await versions.planVersionSync(
     kind,
-    tag.replace(/^v/, ''),
+    parts.version,
     async name => {
       if (!reads.has(name)) reads.set(name, await readFile(root, name));
       return reads.get(name);

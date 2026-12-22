@@ -1,0 +1,1333 @@
+'use strict';
+/*
+ * The Corral panel: navigation, header, quick search, toasts, floating menus and dialogs (one shared kit), the fleet
+ * screens (home, repositories, conformity, environment, vault, terminal, commands, scripts, history), and the
+ * repository screens of repo.js. State comes from the extension; every action is a message.
+ */
+(() => {
+  const api = acquireVsCodeApi();
+  const { t, lang } = corralI18n;
+  const T = (en, fr) => (lang === 'fr' ? fr : en);
+  const ic = corralIcons.icon;
+  const root = document.getElementById('shell');
+
+  // ---- kit -----------------------------------------------------------------------------------------------------------------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else if (k === 'style') el.style.cssText = v;
+      else if (k === 'value') el.value = v;
+      else if (k === 'checked') el.checked = !!v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return el;
+  }
+  const post = (type, extra = {}) => api.postMessage({ type, ...extra });
+  /** A button. `kind`: primary | quiet | danger. Without a label it is an icon button and `title` names it. */
+  function btn(label, onclick, { icon, kind = '', small, title, disabled, busy, badge } = {}) {
+    const cls = ['btn', kind, small && 'sm', !label && 'icon'].filter(Boolean).join(' ');
+    return h('button', { class: cls, type: 'button', onclick, title: title || undefined, 'aria-label': title || label, disabled: disabled || busy }, busy ? h('span', { class: 'spin' }) : icon ? ic(icon) : null, label ? h('span', null, label) : null, badge ? pluginBadge(badge) : null);
+  }
+  /** What comes from a plugin says so: a small badge with the name of the plugin, on buttons, menu items, rows and views. */
+  function pluginBadge(name) { return h('span', { class: 'plugin-badge', title: T('From the plugin ', 'Du plugin ') + name }, ic('layers'), h('span', null, name)); }
+  const state = (text, tone = '') => h('span', { class: 'state ' + tone }, text);
+  const tag = (text, cls = '') => h('span', { class: 'tag ' + cls }, text);
+  function panel({ title, sub, actions, cls = '' } = {}, ...body) {
+    return h('section', { class: 'panel ' + cls },
+      title || (actions && actions.length) ? h('div', { class: 'panel-h' }, title ? h('h3', null, title) : null, sub ? h('p', null, sub) : null, h('span', { class: 'grow' }), ...(actions || [])) : null,
+      ...body);
+  }
+  const rows = (...kids) => h('div', { class: 'rows' }, ...kids);
+  function row({ icon, title, onTitle, sub, actions, cls = '', onclick, mono } = {}) {
+    const subs = [].concat(sub || []).filter(Boolean);
+    return h('div', { class: 'r ' + cls + (onclick ? ' click' : ''), onclick },
+      icon ? h('span', { class: 'r-ic' }, typeof icon === 'string' ? ic(icon) : icon) : null,
+      h('div', { class: 'r-main' }, onTitle ? h('button', { class: 'link strong' + (mono ? ' mono' : ''), onclick: e => { e.stopPropagation(); onTitle(); } }, title) : h('span', { class: 'strong' + (mono ? ' mono' : '') }, title), subs.length ? h('div', { class: 'r-sub' }, ...subs) : null),
+      actions && actions.filter(Boolean).length ? h('div', { class: 'r-act', onclick: e => e.stopPropagation() }, ...actions) : null);
+  }
+  const empty = (icon, title, text, ...actions) => h('div', { class: 'empty' }, ic(icon), h('h3', null, title), text ? h('p', null, text) : null, actions.filter(Boolean).length ? h('div', { class: 'row', style: 'justify-content:center' }, ...actions) : null);
+  const note = (text, tone = '', ...actions) => h('div', { class: 'note ' + tone }, ic(tone ? 'warn' : 'info'), h('span', null, text), ...actions);
+  function tabs(items, current, onchange) {
+    return h('div', { class: 'tabs', role: 'tablist' }, ...items.map(it => h('button', { class: it.id === current ? 'on' : '', role: 'tab', 'aria-selected': String(it.id === current), onclick: () => onchange(it.id) }, it.label, it.count !== undefined && it.count !== null ? h('b', null, it.count) : null)));
+  }
+  function segmented(items, current, onchange) {
+    return h('div', { class: 'segmented', role: 'tablist' }, ...items.map(it => h('button', { class: it.id === current ? 'on' : '', role: 'tab', 'aria-selected': String(it.id === current), onclick: () => onchange(it.id) }, it.label, it.count !== undefined ? h('b', null, it.count) : null)));
+  }
+  /** A link to where a key is obtained (data/where-to-get.json), opened in the browser by VS Code. */
+  const getLink = (get, label) => (get?.url ? h('button', { class: 'link get-link', type: 'button', title: get.url + (get.text ? '\n' + get.text : ''), onclick: e => { e.preventDefault(); e.stopPropagation(); post('open:url', { url: get.url }); } }, ic('external'), h('span', null, label || T('Where to get it', 'Où l’obtenir'))) : get?.text ? h('span', { class: 'faint small' }, get.text) : null);
+  const field = (label, control, hint) => h('label', { class: 'field' }, h('span', null, label), control, hint ? h('small', { class: 'faint' }, hint) : null);
+  function ago(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(+d)) return '';
+    const s = Math.max(0, (Date.now() - d) / 1000);
+    const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    if (s < 60) return rtf.format(-Math.round(s), 'second');
+    if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+    if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+    if (s < 86400 * 30) return rtf.format(-Math.round(s / 86400), 'day');
+    return d.toLocaleDateString(lang);
+  }
+
+  // ---- floating layers: one at a time, opaque, kept inside the window ------------------------------------------------
+  let floating = null;
+  function closeFloating() { floating?.el.remove(); floating = null; }
+  function place(el, anchor, gap = 4) {
+    const r = anchor.getBoundingClientRect();
+    el.style.visibility = 'hidden'; el.style.left = '0px'; el.style.top = '0px';
+    document.body.append(el);
+    const vw = innerWidth, vh = innerHeight;
+    el.style.maxHeight = Math.min(vh - 16, 520) + 'px';
+    const w = el.offsetWidth, hgt = el.offsetHeight;
+    const left = Math.max(8, Math.min(r.right - w, vw - w - 8));
+    let top = r.bottom + gap;
+    if (top + hgt > vh - 8) top = r.top - hgt - gap >= 8 ? r.top - hgt - gap : Math.max(8, vh - hgt - 8);
+    el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.visibility = '';
+  }
+  /** Opens a menu next to `anchor`. items: [label, icon, fn, kind?, disabled?] or 'sep' (falsy items are skipped). */
+  function openMenu(anchor, items) {
+    if (floating?.anchor === anchor) return closeFloating();
+    closeFloating();
+    const el = h('div', { class: 'floating menu', role: 'menu' });
+    const list = items.filter(Boolean).filter((it, i, all) => it !== 'sep' || (i > 0 && all[i - 1] !== 'sep' && i < all.length - 1));
+    for (const it of list) {
+      if (it === 'sep') { el.append(h('hr')); continue; }
+      const [label, icon, fn, kind, disabled, badge] = it;
+      el.append(h('button', { role: 'menuitem', class: kind || '', disabled, onclick: e => { e.stopPropagation(); closeFloating(); fn(); } }, ic(icon || 'dot'), h('span', null, label), badge ? pluginBadge(badge) : null));
+    }
+    place(el, anchor);
+    floating = { el, anchor };
+    el.querySelector('button:not(:disabled)')?.focus();
+    el.addEventListener('keydown', e => {
+      const all = [...el.querySelectorAll('button:not(:disabled)')];
+      const i = all.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); all[(i + 1) % all.length]?.focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); all[(i - 1 + all.length) % all.length]?.focus(); }
+      if (e.key === 'Escape') { closeFloating(); anchor.focus(); }
+    });
+  }
+  const menuBtn = (items, { title = t('act.more'), icon = 'dots', small = true, label } = {}) => {
+    const b = btn(label || '', e => { e.stopPropagation(); openMenu(b, items); }, { icon, kind: label ? '' : 'quiet', small, title });
+    b.setAttribute('aria-haspopup', 'menu');
+    return b;
+  };
+  document.addEventListener('pointerdown', e => { if (floating && !floating.el.contains(e.target) && !floating.anchor?.contains?.(e.target)) closeFloating(); }, true);
+  window.addEventListener('resize', closeFloating);
+  document.addEventListener('scroll', e => { if (floating && !floating.el.contains(e.target)) closeFloating(); }, true);
+
+  /**
+   * A form in a dialog (webviews have no prompt()). fields: [{ id, label, value, placeholder, hint, type: text|textarea|select,
+   * options, required, pattern, patternHint, mono }]. Resolves with the values, or null when cancelled.
+   */
+  function ask({ title, text, fields: defs = [], confirm = t('save'), danger = false, wide = false }) {
+    return new Promise(resolve => {
+      closeFloating();
+      const controls = {};
+      const error = h('p', { class: 'small', style: 'color:var(--bad);margin:0', role: 'alert' });
+      const body = h('div', { class: 'panel-b stack sm' }, text ? (typeof text === 'string' ? h('p', { class: 'muted', style: 'margin:0' }, text) : text) : null);
+      for (const f of defs) {
+        let c;
+        if (f.type === 'select') c = h('select', { class: 'input' }, ...f.options.map(o => h('option', { value: o.value ?? o, selected: (o.value ?? o) === f.value }, o.label ?? o)));
+        else if (f.type === 'textarea') c = h('textarea', { class: 'input' + (f.mono ? ' mono' : ''), rows: f.rows || 5, placeholder: f.placeholder || '' });
+        else c = h('input', { class: 'input' + (f.mono ? ' mono' : ''), type: f.type === 'password' ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off', spellcheck: 'false' });
+        if (f.value !== undefined && f.type !== 'select') c.value = f.value;
+        controls[f.id] = c;
+        body.append(field(f.label, c, f.hint));
+      }
+      // a field may follow another one (a reference that follows the template chosen, for example)
+      for (const f of defs) if (f.onchange) controls[f.id].addEventListener(f.type === 'select' ? 'change' : 'input', () => f.onchange(controls[f.id].value, controls));
+      body.append(error);
+      let overlay;
+      const done = v => { overlay.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+      const submit = () => {
+        const values = Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.value.trim()]));
+        for (const f of defs) {
+          if (f.required && !values[f.id]) { error.textContent = f.label + ' · ' + T('required', 'obligatoire'); controls[f.id].focus(); return; }
+          if (f.pattern && values[f.id] && !f.pattern.test(values[f.id])) { error.textContent = f.patternHint || (f.label + ' · ' + T('invalid', 'invalide')); controls[f.id].focus(); return; }
+        }
+        done(values);
+      };
+      const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } };
+      document.addEventListener('keydown', onKey, true);
+      const dialog = h('div', { class: 'floating dialog form' + (wide ? ' wide' : ''), role: 'dialog', 'aria-label': title },
+        h('div', { class: 'panel-h' }, h('h3', null, title)), body,
+        h('div', { class: 'panel-f' }, h('span', { class: 'grow' }), btn(t('cancel'), () => done(null)), btn(confirm, submit, { kind: danger ? 'danger' : 'primary' })));
+      overlay = h('div', { class: 'overlay', onpointerdown: e => { if (e.target === overlay) done(null); } }, dialog);
+      document.body.append(overlay);
+      setTimeout(() => (Object.values(controls)[0] || dialog.querySelector('.btn.primary'))?.focus(), 20);
+    });
+  }
+
+  const toastBox = h('div', { class: 'toasts', 'aria-live': 'polite' });
+  function toast(text, tone = '') {
+    const el = h('div', { class: 'floating toast ' + tone }, ic(tone === 'bad' ? 'warn' : tone === 'ok' ? 'check' : 'info'), h('span', null, text), btn('', () => el.remove(), { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+    toastBox.append(el);
+    setTimeout(() => el.remove(), tone === 'bad' ? 9000 : 4500);
+  }
+
+  // ---- screens ----------------------------------------------------------------------------------------------------------
+  const SCREENS = [
+    { id: 'home', group: 'start', icon: 'home' },
+    { id: 'fleet', group: 'fleet', icon: 'fleet' },
+    { id: 'conformity', group: 'fleet', icon: 'shield' },
+    { id: 'env', group: 'config', icon: 'env' },
+    { id: 'vault', group: 'config', icon: 'lock' },
+    { id: 'style', group: 'config', icon: 'palette' },
+    { id: 'files', group: 'config', icon: 'config', repo: true },
+    { id: 'source', group: 'repo', icon: 'source', repo: true },
+    { id: 'branches', group: 'repo', icon: 'branch', repo: true },
+    { id: 'prs', group: 'repo', icon: 'pr', repo: true },
+    { id: 'issues', group: 'repo', icon: 'issue', repo: true },
+    { id: 'ci', group: 'repo', icon: 'ci', repo: true },
+    { id: 'releases', group: 'repo', icon: 'tag', repo: true },
+    { id: 'docs', group: 'repo', icon: 'docs', repo: true },
+    { id: 'flows', group: 'repo', icon: 'flow', repo: true },
+    { id: 'security', group: 'repo', icon: 'key', repo: true },
+    { id: 'projects', group: 'repo', icon: 'tools', repo: true },
+    { id: 'terminal', group: 'tools', icon: 'terminal' },
+    { id: 'commands', group: 'tools', icon: 'command' },
+    { id: 'scripts', group: 'tools', icon: 'script' },
+    { id: 'history', group: 'tools', icon: 'history' },
+    { id: 'assistant', group: 'tools', icon: 'sparkles' },
+    { id: 'plugins', group: 'tools', icon: 'layers' },
+    { id: 'outputs', group: 'tools', icon: 'download' },
+    { id: 'settings', group: 'tools', icon: 'plug', repo: true },
+  ];
+  const GROUPS = ['start', 'fleet', 'config', 'repo', 'tools'];
+  const LIBRARY = [{ id: 'morning', steps: ['fetch', 'pull', 'status'] }, { id: 'audit', steps: ['doctor'] }, { id: 'onboard', steps: ['bootstrap', 'doctor'] }];
+
+  const saved = api.getState() || {};
+  const S = {
+    screen: saved.screen || 'home', fleet: null, env: null, envFilter: '', envSetOnly: false, busy: false,
+    conformity: {}, openRepo: null, fleetFilter: 'all', fleetQuery: '', resolved: null, vaultScope: 'shared', vaultEnv: 'dev', revealed: {},
+    termHistory: saved.termHistory || [], termAt: -1, commands: [], cmdQuery: '', scripts: {}, history: [], dock: !!saved.dock, running: false, palette: false, remote: null,
+  };
+  let repo = null;
+  const keep = () => api.setState({ ...api.getState(), screen: S.screen, termHistory: S.termHistory.slice(-200), dock: S.dock, repo: repo?.persist?.() });
+
+  const kit = { pluginBadge: (...a) => pluginBadge(...a), slotButtons: (...a) => slotButtons(...a), slotMenu: (...a) => slotMenu(...a), h, ic, t, T, lang, post, btn, state, tag, panel, rows, row, empty, note, tabs, segmented, field, openMenu, menuBtn, closeFloating, ask, toast, ago, render: () => render(), renderKeepFocus: () => renderKeepFocus(), go: id => go(id), keep: () => keep(), S, api, saved: saved.repo };
+  repo = window.corralRepo ? window.corralRepo(kit) : null;
+
+  const screenOf = id => SCREENS.find(s => s.id === id) || SCREENS[0];
+  // simple mode: Git management of the open folders, without the screens that live on the files of a starter folder
+  const SIMPLE_HIDDEN = new Set(['conformity', 'vault', 'style', 'files', 'docs', 'flows', 'outputs', 'audit', 'onboard']);
+  const isSimple = () => S.fleet?.mode === 'simple' && !!S.fleet?.where?.simple;
+  const shown = sc => !(S.fleet?.mode === 'simple' && SIMPLE_HIDDEN.has(sc.id));
+  function go(id) {
+    const sc = screenOf(id);
+    S.screen = sc.id;
+    closeFloating();
+    keep();
+    load(sc);
+    render();
+    document.querySelector('.shell-body')?.scrollTo(0, 0);
+  }
+
+  /** What a screen asks for when it shows (on navigation and when the panel opens on it). */
+  function load(sc) {
+    if (sc.id === 'env') post('env:state');
+    if (sc.id === 'history') post('guide:history');
+    if (sc.id === 'scripts') post('script:list');
+    if (sc.id === 'conformity') post('conform:get');
+    if (sc.id === 'outputs') post('out:list');
+    if (sc.id === 'plugins') post('plugin:list');
+    if (sc.id === 'style') post('look:catalog');
+    if (sc.id === 'fleet') post('public:state');
+    if (sc.id === 'plugins') post('plugin:repo');
+    if (sc.id === 'assistant') post('ai:state');
+    if (sc.repo) repo?.enter(sc.id);
+  }
+
+  function badge(id) {
+    const f = S.fleet;
+    if (id === 'fleet') return f ? f.repos.filter(r => r.enabled && !r.cloned).length : 0;
+    if (id === 'conformity') return f ? Object.values(f.conformity || {}).filter(s => s.ok < s.total).length : 0;
+    return repo?.badge(id) || 0;
+  }
+
+  /**
+   * The theme (auto follows VS Code) and the organization's style: CSS variables only, set through the CSSOM (the page
+   * allows no inline style). Without a brand, Corral's own colors stay.
+   */
+  function applyLook(look) {
+    const b = document.body;
+    if (!look) return;
+    if (look.theme === 'light' || look.theme === 'dark') b.dataset.theme = look.theme; else delete b.dataset.theme;
+    const brand = look.brand;
+    const set = (k, v) => (v ? b.style.setProperty(k, v) : b.style.removeProperty(k));
+    set('--brand-light', brand?.light); set('--brand-dark', brand?.dark); set('--brand-on-light', brand?.onLight); set('--brand-on-dark', brand?.onDark);
+    set('--brand-font', brand?.font); set('--brand-r', brand?.radius != null ? brand.radius + 'px' : '');
+    b.classList.toggle('compact', brand?.density === 'compact');
+    // a font file of the pack: declared once, from the data Corral read in the pack
+    let face = document.getElementById('brand-font');
+    if (brand?.fontFace && /^data:font\/[\w-]+;base64,[A-Za-z0-9+/=]+$/.test(brand.fontFace.data)) {
+      if (!face) { face = document.createElement('style'); face.id = 'brand-font'; document.head.append(face); }
+      const css = '@font-face{font-family:"' + String(brand.fontFace.family).replace(/["\\]/g, '') + '";src:url(' + brand.fontFace.data + ');font-display:swap}';
+      if (face.textContent !== css) face.textContent = css;
+    } else face?.remove();
+  }
+  const look = () => S.fleet?.appearance || { theme: 'auto', style: 'organization', brand: null };
+
+  function rail() {
+    const nav = h('nav', { class: 'rail', 'aria-label': 'Corral' });
+    const brand = look().brand;
+    nav.append(h('div', { class: 'brand' }, brand?.logo ? h('img', { class: 'brand-logo', src: brand.logo, alt: '' }) : ic('mark'), h('div', { class: 'brand-text' }, h('strong', null, 'Corral'), h('small', null, brand?.name || (S.fleet?.where ? (S.fleet.where.simple ? S.fleet.where.workspace : S.fleet.where.starter).split(/[\\/]/).pop() : 'Flipova')))));
+    for (const g of GROUPS) {
+      nav.append(h('div', { class: 'rail-group' }, t('group.' + g)));
+      const list = SCREENS.filter(s => s.group === g && shown(s));
+      if (!list.length) { nav.lastChild?.remove(); continue; }
+      for (const sc of list) {
+        const n = badge(sc.id);
+        nav.append(h('button', { class: 'rail-item' + (S.screen === sc.id ? ' active' : '') + (sc.repo && !repo?.selected() ? ' muted' : ''), 'aria-current': S.screen === sc.id ? 'page' : undefined, title: t('desc.' + sc.id), onclick: () => go(sc.id) },
+          ic(sc.icon), h('span', { class: 'label' }, t('nav.' + sc.id)), n ? h('span', { class: 'count' }, n) : null));
+      }
+    }
+    return nav;
+  }
+
+  function topbar() {
+    const sc = screenOf(S.screen);
+    const list = repo?.repositories() || [];
+    const select = h('select', { class: 'repo-pick', 'aria-label': t('repo.pick'), onchange: e => repo?.select(e.target.value) },
+      h('option', { value: '' }, list.length ? t('repo.choose') : t('repo.none')),
+      ...list.map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, r.name)));
+    return h('header', { class: 'bar' },
+      h('div', { class: 'title' }, h('h1', null, t('nav.' + sc.id)), h('p', null, t('desc.' + sc.id))),
+      h('div', { class: 'bar-actions' },
+        sc.repo ? h('label', { class: 'repo-field', title: t('repo.pick') }, ic('source'), select) : null,
+        btn('', () => openPalette(), { icon: 'search', kind: 'quiet', title: t('search') + ' (Ctrl+K)' }),
+        menuBtn([
+          ...[['auto', T('Theme: follow VS Code', 'Thème : suivre VS Code')], ['light', T('Theme: light', 'Thème : clair')], ['dark', T('Theme: dark', 'Thème : sombre')]].map(([id, label]) => [label, look().theme === id ? 'check' : 'sun', () => post('open:theme', { theme: id })]),
+          [T('Style of the organization', 'Style de l’organisation') + (look().brand?.name ? ' (' + look().brand.name + ')' : ''), look().style === 'organization' ? 'check' : 'palette', () => post('open:style', { style: 'organization' })],
+          [T('Style of Corral', 'Style de Corral'), look().style === 'corral' ? 'check' : 'palette', () => post('open:style', { style: 'corral' })],
+          [T('Customize for the organization…', 'Personnaliser pour l’organisation…'), 'edit', () => go('style')],
+        ], { icon: 'palette', small: false, title: T('Appearance', 'Apparence') }),
+        menuBtn([[T('Open in its own window', 'Ouvrir dans une fenêtre à part'), 'external', () => post('open:detach')], [T('Bring back to the main window', 'Ramener dans la fenêtre principale'), 'window', () => post('open:attach')]], { icon: 'window', small: false, title: T('Window', 'Fenêtre') }),
+        btn('', () => { S.dock = !S.dock; keep(); render(); if (S.dock) focusTerm(); }, { icon: 'terminal', kind: 'quiet' + (S.dock ? ' on' : ''), title: t('dock.toggle') }),
+        btn('', () => { post('fleet:refresh'); repo?.refresh(); }, { icon: 'refresh', kind: 'quiet', title: t('refresh') })));
+  }
+
+  const f = () => S.fleet;
+  const fullStart = () => panel({}, empty('folder', t('nostarter.title'), t('nostarter.text'), btn(t('nostarter.init'), () => post('starter:init'), { icon: 'clone', kind: 'primary' }), btn(t('nostarter.create'), () => post('starter:create'), { icon: 'plus' }), btn(t('nostarter.open'), () => post('open:folder'), { icon: 'folder' })));
+  /** The choice of the start: the full mode (a starter folder and its files) or the simple mode (no file of Corral). */
+  function modeChoice() {
+    const card = (icon, title, text, points, label, onclick, primary) => h('div', { class: 'panel mode-card' }, h('div', { class: 'panel-b stack sm' }, h('div', { class: 'row' }, ic(icon), h('strong', null, title)), h('p', { class: 'muted', style: 'margin:0' }, text), h('ul', { class: 'mode-points' }, ...points.map(x => h('li', null, x))), h('div', null, btn(label, onclick, { kind: primary ? 'primary' : '', icon: icon }))));
+    return h('div', { class: 'stack' },
+      h('div', null, h('h2', { style: 'margin:0 0 4px' }, T('How do you want to use Corral?', 'Comment voulez-vous utiliser Corral ?')), h('p', { class: 'muted', style: 'margin:0' }, T('You can change it later in the settings (corral.mode) or from the home screen.', 'Vous pourrez changer plus tard dans les réglages (corral.mode) ou depuis l’accueil.'))),
+      h('div', { class: 'mode-grid' },
+        card('folder', T('Simple: Git of the open folders', 'Simple : Git des dossiers ouverts'), T('Corral manages the git repositories open in VS Code. Nothing is added to them: its few settings stay in VS Code.', 'Corral gère les dépôts git ouverts dans VS Code. Rien n’y est ajouté : ses quelques réglages restent dans VS Code.'),
+          [T('changes, branches, pull requests, issues, pipelines, versions', 'modifications, branches, pull requests, tickets, pipelines, versions'), T('clone, fetch and pull on several repositories', 'cloner, fetch et pull sur plusieurs dépôts'), T('terminal, commands, history, assistant, plugins', 'terminal, commandes, historique, assistant, plugins')],
+          T('Use the simple mode', 'Utiliser le mode simple'), () => post('mode:set', { mode: 'simple' }), true),
+        card('fleet', T('Full: a fleet of repositories', 'Complet : une flotte de dépôts'), T('A starter folder describes the fleet: repos.txt, corral.env, the vault and the corral.*.json files, shared by the team in git.', 'Un dossier de départ décrit la flotte : repos.txt, corral.env, le coffre et les fichiers corral.*.json, partagés par l’équipe dans git.'),
+          [T('everything of the simple mode', 'tout le mode simple'), T('conformity, vault, documents, style of the organization', 'conformité, coffre, documents, style de l’organisation'), T('generated pipelines, releases of the whole fleet', 'pipelines générés, versions de toute la flotte')],
+          T('Use the full mode', 'Utiliser le mode complet'), () => post('mode:set', { mode: 'full' }))));
+  }
+  const noStarter = () => {
+    const mode = S.fleet?.mode || '';
+    if (!mode) return modeChoice();
+    if (mode === 'simple') return panel({}, empty('folder', T('No git repository open', 'Aucun dépôt git ouvert'), T('Open a git folder, or a folder that holds git repositories: Corral finds them, without adding any file.', 'Ouvrez un dossier git, ou un dossier qui contient des dépôts git : Corral les trouve, sans ajouter de fichier.'), btn(t('nostarter.open'), () => post('open:folder'), { icon: 'folder', kind: 'primary' }), btn(T('Use the full mode', 'Utiliser le mode complet'), () => post('mode:set', { mode: 'full' }))));
+    return fullStart();
+  };
+  const modeSwitch = () => h('div', { class: 'row small faint' }, h('span', null, isSimple() ? T('Simple mode: no file of Corral in the repositories.', 'Mode simple : aucun fichier de Corral dans les dépôts.') : T('Full mode: fleet described by the starter folder.', 'Mode complet : flotte décrite par le dossier de départ.')), btn(isSimple() ? T('Switch to the full mode', 'Passer en mode complet') : T('Switch to the simple mode', 'Passer en mode simple'), () => post('mode:set', { mode: isSimple() ? 'full' : 'simple' }), { small: true, kind: 'quiet' }));
+  const forgeIcon = fg => (fg?.kind === 'github' ? 'github' : 'server');
+  kit.forgeIcon = forgeIcon;
+  const forgeValue = fg => (!fg || fg.state === 'unknown' ? t('forge.unknown') : fg.state === 'connected' ? (fg.login || t('forge.connected')) : t('forge.' + fg.state));
+  const stepLabel = st => t('guide.' + st.id + '.do');
+  function runStep(st) {
+    if (st.action.startsWith('open:')) return go(st.action.slice(5));
+    if (st.action === 'conform:all') { go('conformity'); return post('conform:all'); }
+    if (st.action === 'env:init') return go('env');
+    if (st.action === 'vault:open') { go('vault'); if (S.fleet?.vault?.exists) post('vault:unlock'); return; }
+    post(st.action);
+  }
+
+  function homeScreen() {
+    const s = f();
+    if (!s?.where && (!s?.mode || s.mode === 'simple')) return noStarter();
+    if (isSimple()) return simpleHome(s);
+    const steps = s?.guide || [];
+    const next = steps.find(x => !x.done);
+    const done = steps.filter(x => x.done).length;
+    const enabled = (s?.repos || []).filter(r => r.enabled);
+    const cloned = enabled.filter(r => r.cloned).length;
+    const scores = Object.values(s?.conformity || {});
+    const conform = scores.filter(x => x.ok === x.total).length;
+    const head = h('div', { class: 'welcome' },
+      h('div', { class: 'grow' }, h('h2', null, s?.where ? s.where.starter.split(/[\\/]/).pop() : t('home.hello')), h('p', null, next ? t('home.next') + ' : ' + t('guide.' + next.id) : t('home.allSet'))),
+      next ? btn(stepLabel(next), () => runStep(next), { kind: 'primary' }) : null);
+    const list = h('ol', { class: 'steps' }, ...steps.map((st, i) => h('li', { class: st.done ? 'done' : st === next ? 'current' : '' },
+      h('span', { class: 'step-n' }, st.done ? ic('check') : String(i + 1)),
+      h('div', { class: 'step-t' }, h('span', null, t('guide.' + st.id)), st.detail ? h('small', null, st.detail) : null),
+      !st.done ? btn(stepLabel(st), () => runStep(st), { small: true }) : null)));
+    const status = rows(
+      row({ icon: 'folder', title: t('card.starter'), sub: [s?.where ? h('span', { class: 'mono ellipsis' }, s.where.starter) : state(t('env.none'), 'warn')], onclick: () => go('fleet') }),
+      row({ icon: forgeIcon(s?.forge), title: t('card.forge') + (s?.forge?.label ? ' · ' + s.forge.label : ''), sub: [state(forgeValue(s?.forge), s?.forge?.state === 'connected' ? 'ok' : 'warn'), s?.forge?.host ? h('span', { class: 'mono' }, s.forge.host + (s.forge.org ? '/' + s.forge.org : '')) : null], onclick: () => post(s?.forge?.state === 'connected' ? 'forge:check' : 'forge:login') }),
+      row({ icon: 'env', title: 'corral.env', sub: [state(!s?.hasEnv ? t('env.none') : s.env?.org ? t('env.ok') : t('env.noOrg'), s?.env?.org ? 'ok' : 'warn')], onclick: () => go('env') }),
+      row({ icon: s?.vault?.unlocked ? 'unlock' : 'lock', title: t('card.vault'), sub: [state(!s?.vault?.exists ? t('vault.none') : s.vault.unlocked ? t('vault.unlocked') : t('vault.locked'), s?.vault?.unlocked ? 'ok' : s?.vault?.exists ? 'off' : 'warn')], onclick: () => go('vault') }),
+      row({ icon: 'clone', title: t('card.fleet'), sub: [h('span', { class: 'num' }, cloned + ' / ' + enabled.length), h('span', { class: 'mini-bar', style: 'width:90px' }, h('i', { style: 'width:' + (enabled.length ? Math.round(cloned / enabled.length * 100) : 0) + '%' }))], onclick: () => go('fleet') }),
+      row({ icon: 'shield', title: t('card.conformity'), sub: [scores.length ? h('span', { class: 'num' }, conform + ' / ' + scores.length + ' ' + t('conf.score')) : h('span', null, T('Not checked yet', 'Pas encore vérifiée'))], onclick: () => go('conformity') }));
+    const quick = rows(
+      row({ icon: 'clone', title: t('fleet.cloneAll'), onclick: () => post('fleet:cloneAll') }),
+      row({ icon: 'download', title: t('fleet.fetchAll'), onclick: () => post('fleet:fetch') }),
+      row({ icon: 'shield', title: t('conf.checkAll'), onclick: () => { go('conformity'); post('conform:all'); } }),
+      row({ icon: 'docs', title: t('nav.docs'), onclick: () => go('docs') }),
+      row({ icon: 'terminal', title: t('nav.terminal'), onclick: () => go('terminal') }),
+      ...slotActions('home').map(a => row({ icon: a.icon, title: a.label, sub: [pluginBadge(a.title)], onclick: a.run })));
+    return h('div', { class: 'stack' }, head,
+      h('div', { class: 'cols' },
+        panel({ title: t('home.guide'), actions: [h('span', { class: 'muted small num' }, done + ' / ' + steps.length)] }, list),
+        h('div', { class: 'stack' }, panel({ title: t('home.status') }, status), panel({ title: t('home.quick') }, quick))), modeSwitch());
+  }
+  function simpleHome(s) {
+    const repos = s.repos || [];
+    const changed = repos.filter(r => r.changes).length, behind = repos.filter(r => r.behind).length;
+    return h('div', { class: 'stack' },
+      h('div', { class: 'welcome' }, h('div', { class: 'grow' }, h('h2', null, s.where.workspace.split(/[\\/]/).pop()), h('p', null, repos.length + T(' git repositories open', ' dépôts git ouverts') + (changed ? ' · ' + changed + T(' with changes', ' avec des modifications') : '') + (behind ? ' · ' + behind + T(' behind', ' en retard') : ''))), btn(t('nav.fleet'), () => go('fleet'), { kind: 'primary', icon: 'fleet' })),
+      h('div', { class: 'cols' },
+        panel({ title: t('home.status') }, rows(
+          row({ icon: forgeIcon(s.forge), title: t('card.forge') + (s.forge?.label ? ' · ' + s.forge.label : ''), sub: [state(forgeValue(s.forge), s.forge?.state === 'connected' ? 'ok' : 'warn'), s.env?.org ? h('span', { class: 'mono' }, s.env.org) : null], onclick: () => post(s.forge?.state === 'connected' ? 'forge:check' : 'forge:login') }),
+          ...repos.slice(0, 8).map(r => row({ icon: 'folder', title: r.name, sub: [r.branch ? h('span', { class: 'mono' }, r.branch) : null, repoState(r)], onclick: () => repo?.openByName(r.name, 'source') })),
+          s.where.outside?.length ? row({ icon: 'info', title: T('Left out', 'Laissés de côté'), sub: [h('span', { class: 'faint ellipsis' }, s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') + T(': not in ', ' : pas dans ') + s.where.workspace)] }) : null)),
+        panel({ title: t('home.quick') }, rows(
+          row({ icon: 'download', title: t('fleet.fetchAll'), onclick: () => post('fleet:fetch') }),
+          row({ icon: 'sync', title: t('fleet.pullAll'), onclick: () => post('fleet:pull') }),
+          row({ icon: 'terminal', title: t('nav.terminal'), onclick: () => go('terminal') }),
+          row({ icon: 'layers', title: t('nav.plugins'), onclick: () => go('plugins') }),
+          ...slotActions('home').map(a => row({ icon: a.icon, title: a.label, sub: [pluginBadge(a.title)], onclick: a.run })))))
+      , modeSwitch());
+  }
+
+  function repoState(r) {
+    if (!r.enabled) return state(t('fleet.off'), 'off');
+    if (!r.cloned) return state(r.folder ? t('fleet.folderOnly') : t('fleet.notCloned'), 'warn');
+    if (r.error) return state(r.error.slice(0, 60), 'bad');
+    if (r.conflict) return state(T('conflict', 'conflit'), 'bad');
+    const parts = [];
+    if (r.changes) parts.push(r.changes + ' ' + t('fleet.changes'));
+    if (r.ahead) parts.push('↑' + r.ahead);
+    if (r.behind) parts.push('↓' + r.behind);
+    return parts.length ? state(parts.join('  '), r.behind ? 'warn' : 'info') : state(t('fleet.clean'), 'ok');
+  }
+
+  /** The public version of Corral, kept in step from the starter: its state and the button that writes it. */
+  function publicCard() {
+    const p = S.publicState;
+    if (!p?.source?.present) return null;
+    const forgeState = p.forge.exists === null ? state(T('forge not checked', 'forge non vérifiée'), 'off') : p.forge.exists ? state(T('on ', 'sur ') + p.forge.label + (p.forge.private ? T(' (private)', ' (privé)') : ''), p.forge.private ? 'warn' : 'ok') : state(T('missing on ', 'absent sur ') + (p.forge.label || T('the forge', 'la forge')), 'warn');
+    const cloneState = state(p.target.cloned ? T('cloned', 'cloné') : p.target.listed ? T('listed, not cloned', 'listé, non cloné') : T('not in repos.txt', 'absent de repos.txt'), p.target.cloned ? 'ok' : 'warn');
+    const upState = state(p.upToDate ? T('up to date', 'à jour') : p.target.exported ? T('exported ', 'exporté ') + p.target.exported + T(': to update', ' : à mettre à jour') : T('never exported', 'jamais exporté'), p.upToDate ? 'ok' : 'warn');
+    const label = p.forge.exists === false ? T('Create on the forge and write', 'Créer sur la forge et écrire') : p.upToDate ? T('Write again', 'Réécrire') : p.target.exported ? T('Update the public version', 'Mettre à jour la version publique') : T('Write the public version', 'Écrire la version publique');
+    return panel({ title: T('Public version of Corral', 'Version publique de Corral'), sub: p.source.prefix + '/ · ' + (p.source.version || '?') + (p.source.commit ? ' · ' + p.source.commit : '') + ' → ' + p.target.name,
+      actions: [btn('', () => post('public:state'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Check on the forge', 'Vérifier sur la forge') }), p.forge.url ? btn('', () => post('open:url', { url: p.forge.url }), { icon: 'external', kind: 'quiet', small: true, title: p.forge.url }) : null, p.target.cloned ? btn(T('Open', 'Ouvrir'), () => repo?.openByName(p.target.name, 'source'), { small: true }) : null, btn(label, () => post('fleet:public', { name: p.target.name }), { icon: 'upload', kind: p.upToDate ? '' : 'primary', small: true })] },
+      h('div', { class: 'panel-b row' }, forgeState, cloneState, upState, p.forge.error ? h('span', { class: 'faint small ellipsis' }, p.forge.error) : null, h('span', { class: 'grow' }), h('span', { class: 'faint small' }, T('From the last commit of ', 'Depuis le dernier commit de ') + p.source.prefix + T('/; nothing is committed in the public repository.', '/ ; rien n’est commité dans le dépôt public.'))));
+  }
+
+  function fleetScreen() {
+    const s = f();
+    if (!s?.where) return noStarter();
+    const input = h('input', { class: 'input', placeholder: t('fleet.addHint'), 'aria-label': t('fleet.add'), id: 'fleet-add', onkeydown: e => { if (e.key === 'Enter') add(); } });
+    const add = () => { if (input.value.trim()) post('fleet:add', { name: input.value.trim(), clone: true }); };
+    S.fleetScope ||= 'all';
+    const scoped = s.repos.filter(r => S.fleetScope === 'all' || (S.fleetScope === 'enabled' && r.enabled) || (S.fleetScope === 'cloned' && r.cloned));
+    const scopeCounts = { all: s.repos.length, enabled: s.repos.filter(r => r.enabled).length, cloned: s.repos.filter(r => r.cloned).length };
+    const counts = { all: scoped.length, missing: scoped.filter(r => r.enabled && !r.cloned).length, changed: scoped.filter(r => r.changes).length, behind: scoped.filter(r => r.behind).length, disabled: scoped.filter(r => !r.enabled).length };
+    // the scope (all, enabled, cloned) combines with the state filter and the search; "select" takes what passes all three
+    const inScope = r => S.fleetScope === 'all' || (S.fleetScope === 'enabled' && r.enabled) || (S.fleetScope === 'cloned' && r.cloned);
+    const pass = r => inScope(r) && (S.fleetFilter === 'all' || (S.fleetFilter === 'missing' && r.enabled && !r.cloned) || (S.fleetFilter === 'changed' && r.changes) || (S.fleetFilter === 'behind' && r.behind) || (S.fleetFilter === 'disabled' && !r.enabled)) && r.name.toLowerCase().includes(S.fleetQuery.toLowerCase());
+    const list = s.repos.filter(pass);
+    // selection for the actions on several repositories (kept across renders, cleaned of names that left repos.txt)
+    S.fleetPick ||= new Set();
+    for (const n of [...S.fleetPick]) if (!s.repos.some(r => r.name === n)) S.fleetPick.delete(n);
+    const picked = [...S.fleetPick];
+    const selecting = !!S.fleetSelecting;
+    const toggleSelect = () => { S.fleetSelecting = !selecting; if (selecting) S.fleetPick.clear(); render(); };
+    const shownAll = list.length > 0 && list.every(r => S.fleetPick.has(r.name));
+    const pickShown = () => { for (const r of list) shownAll ? S.fleetPick.delete(r.name) : S.fleetPick.add(r.name); render(); };
+    const pickBox = r => h('input', { type: 'checkbox', class: 'pick', 'aria-label': r.name, checked: S.fleetPick.has(r.name), onclick: e => e.stopPropagation(), onchange: e => { e.target.checked ? S.fleetPick.add(r.name) : S.fleetPick.delete(r.name); render(); } });
+    const allBox = h('input', { type: 'checkbox', class: 'pick', title: T('Select what is shown', 'Sélectionner ce qui est affiché'), checked: list.length > 0 && list.every(r => S.fleetPick.has(r.name)), onchange: e => { for (const r of list) e.target.checked ? S.fleetPick.add(r.name) : S.fleetPick.delete(r.name); render(); } });
+    const bulk = (action, extra) => { post('fleet:bulk', { action, names: picked, ...extra }); if (action === 'remove') S.fleetPick.clear(); };
+    const bulkBar = selecting ? h('div', { class: 'bulk-bar' }, h('strong', null, picked.length + T(' selected', ' sélectionné(s)')),
+      btn(shownAll ? T('Unselect what is shown', 'Désélectionner ce qui est affiché') : T('Select what is shown', 'Sélectionner ce qui est affiché') + ' (' + list.length + ')', pickShown, { icon: 'check', small: true, kind: 'quiet', disabled: !list.length }),
+      h('span', { class: 'sep-v' }),
+      btn(T('Enable', 'Activer'), () => bulk('on'), { icon: 'eye', small: true }), btn(T('Disable', 'Désactiver'), () => bulk('off'), { icon: 'eyeOff', small: true }),
+      btn(t('act.clone'), () => bulk('clone'), { icon: 'clone', small: true }), btn(t('act.fetch'), () => bulk('fetch'), { icon: 'download', small: true }), btn(t('act.pull'), () => bulk('pull'), { icon: 'sync', small: true }),
+      btn(t('act.check'), () => bulk('check'), { icon: 'shield', small: true }), btn(T('Add to VS Code', 'Ajouter à VS Code'), () => bulk('folder'), { icon: 'plus', small: true }),
+      h('span', { class: 'grow' }), btn(t('act.remove'), () => bulk('remove'), { icon: 'trash', small: true, kind: 'danger' }), btn('', toggleSelect, { icon: 'x', kind: 'quiet', small: true, title: T('Stop selecting', 'Arrêter la sélection') })) : null;
+    return h('div', { class: 'stack' },
+      h('div', { class: 'toolbar' },
+        h('div', { class: 'join' }, input, btn(t('fleet.add'), add, { icon: 'plus', kind: 'primary' })),
+        btn(t('fleet.init'), () => post('fleet:init'), { icon: forgeIcon(s.forge) }),
+        btn(t('fleet.remote'), () => post('fleet:remote'), { icon: 'globe' }),
+        h('span', { class: 'grow' }),
+        btn(t('fleet.cloneAll'), () => post('fleet:cloneAll'), { icon: 'clone' }),
+        btn(t('fleet.fetchAll'), () => post('fleet:fetch'), { icon: 'download' }),
+        btn(t('fleet.pullAll'), () => post('fleet:pull'), { icon: 'sync' }),
+        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Write the public version of Corral', 'Écrire la version publique de Corral'), 'globe', () => post('fleet:public')], [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
+      isSimple() ? note(T('Simple mode: the repositories are the git folders open in VS Code', 'Mode simple : les dépôts sont les dossiers git ouverts dans VS Code') + ' (' + s.where.workspace + ')' + T('; nothing of Corral is written in them.', ' ; rien de Corral n’y est écrit.') + (s.where.outside?.length ? T(' Left out (other parent folder): ', ' Laissés de côté (autre dossier parent) : ') + s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') : '')) : null,
+      isSimple() ? null : publicCard(),
+      bulkBar,
+      panel({ actions: [selecting ? allBox : null, btn(T('Select', 'Sélectionner'), toggleSelect, { icon: 'check', small: true, kind: selecting ? 'primary' : '', title: T('Show the boxes to act on several repositories', 'Afficher les cases pour agir sur plusieurs dépôts') }),
+        segmented(['all', 'enabled', 'cloned'].map(k => ({ id: k, label: k === 'all' ? T('Fleet', 'Flotte') : k === 'enabled' ? T('Enabled', 'Activés') : T('Cloned', 'Clonés'), count: scopeCounts[k] })), S.fleetScope, k => { S.fleetScope = k; render(); }),
+        segmented(['all', 'missing', 'changed', 'behind', 'disabled'].map(k => ({ id: k, label: t('fleet.' + k), count: counts[k] })), S.fleetFilter, k => { S.fleetFilter = k; render(); }), h('span', { class: 'grow' }), h('label', { class: 'search-field' }, ic('search'), h('input', { class: 'input', placeholder: t('search'), value: S.fleetQuery, id: 'fleet-q', oninput: e => { S.fleetQuery = e.target.value; renderKeepFocus(); } }))] },
+        !s.repos.length ? empty('fleet', t('fleet.empty'), '') : list.length ? rows(...list.map(r => {
+          const score = s.conformity?.[r.name];
+          return row({
+            icon: selecting ? pickBox(r) : (r.cloned ? 'folder' : 'clone'), cls: (r.enabled ? '' : 'off') + (selecting && S.fleetPick.has(r.name) ? ' picked' : ''), onclick: selecting ? () => { S.fleetPick.has(r.name) ? S.fleetPick.delete(r.name) : S.fleetPick.add(r.name); render(); } : undefined, title: r.name, onTitle: r.cloned ? () => repo?.openByName(r.name, 'source') : null,
+            sub: [r.cloned && r.branch ? h('span', { class: 'mono' }, r.branch) : null, repoState(r), score ? h('span', { class: 'num' }, score.ok + '/' + score.total + ' ' + t('conf.score')) : null],
+            actions: [
+              !r.cloned && r.enabled && !r.folder ? btn(t('act.clone'), () => post('fleet:clone', { name: r.name }), { icon: 'clone', small: true }) : null,
+              r.cloned ? btn('', () => post('fleet:fetch', { name: r.name }), { icon: 'download', kind: 'quiet', small: true, title: t('act.fetch') }) : null,
+              r.cloned ? btn('', () => post('fleet:pull', { name: r.name }), { icon: 'sync', kind: 'quiet', small: true, title: t('act.pull') }) : null,
+              menuBtn([
+                r.cloned && [t('act.open'), 'source', () => repo?.openByName(r.name, 'source')],
+                r.cloned && [t('nav.branches'), 'branch', () => repo?.openByName(r.name, 'branches')],
+                r.cloned && [t('act.check'), 'shield', () => { S.openRepo = r.name; go('conformity'); post('conform:check', { repo: r.name }); }],
+                'sep',
+                r.cloned && [t('act.addFolder'), 'plus', () => post('fleet:addFolder', { name: r.name })],
+                r.cloned && [t('act.window'), 'window', () => post('fleet:openWindow', { name: r.name })],
+                (r.cloned || r.folder) && [t('act.reveal'), 'folder', () => post('fleet:reveal', { name: r.name })],
+                'sep',
+                [r.enabled ? t('act.disable') : t('act.enable'), r.enabled ? 'eyeOff' : 'eye', () => post('fleet:toggle', { name: r.name, enabled: !r.enabled })],
+                [t('act.up'), 'up', () => post('fleet:move', { name: r.name, step: -1 })],
+                [t('act.down'), 'down', () => post('fleet:move', { name: r.name, step: 1 })],
+                [t('act.remove'), 'trash', () => post('fleet:remove', { name: r.name }), 'danger'],
+              ]),
+            ],
+          });
+        })) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('Nothing matches.', 'Rien ne correspond.'))),
+      S.remote ? panel({ title: t('fleet.remoteTitle', { forge: S.remote.label }) }, S.remote.repos.length ? rows(...S.remote.repos.map(r => row({ icon: r.private ? 'lock' : 'globe', title: r.name, sub: [h('span', null, r.private ? T('private', 'privé') : 'public')], actions: [btn(t('fleet.add'), () => post('fleet:add', { name: r.name, clone: true }), { icon: 'plus', small: true })] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('fleet.remoteNone'))) : null,
+      s.strays?.length ? panel({ title: t('fleet.strays') }, rows(...s.strays.map(n => row({ icon: 'folder', title: n, actions: [btn(t('fleet.addStray'), () => post('fleet:add', { name: n, clone: false }), { icon: 'plus', small: true })] })))) : null);
+  }
+
+  const CHECK_TITLES = {
+    cloned: ['Cloned', 'Cloné'], origin: ['Origin', 'Origin'], readme: ['README', 'README'], license: ['LICENSE', 'LICENSE'], gitignore: ['.env ignored', '.env ignorés'], 'env-tracked': ['No .env tracked', 'Pas de .env suivi'],
+    environment: ['ENVIRONMENT.md', 'ENVIRONMENT.md'], dependabot: ['Dependency updates', 'Dépendances'], codeowners: ['CODEOWNERS', 'CODEOWNERS'], contract: ['CI contract', 'Contrat CI'], pipeline: ['Pipeline', 'Pipeline'], guard: ['Guard hook', 'Garde-fou'], clean: ['In step', 'À jour'],
+  };
+  const checkTitle = id => (CHECK_TITLES[id] || [id, id])[lang === 'fr' ? 1 : 0];
+
+  function conformityScreen() {
+    const s = f();
+    if (!s?.where) return noStarter();
+    const results = S.conformity;
+    const names = s.repos.filter(r => r.enabled).map(r => r.name);
+    const top = h('div', { class: 'toolbar' }, btn(t('conf.checkAll'), () => post('conform:all'), { icon: 'shield', kind: 'primary' }), h('span', { class: 'muted small' }, t('conf.legend')));
+    if (!Object.keys(results).length) return h('div', { class: 'stack' }, top, panel({}, empty('shield', t('conf.none'), '')));
+    const ids = Object.keys(CHECK_TITLES);
+    const body = h('tbody');
+    for (const name of names) {
+      const rs = results[name];
+      body.append(h('tr', { class: S.openRepo === name ? 'open' : '' },
+        h('th', { scope: 'row' }, h('button', { class: 'link', onclick: () => { S.openRepo = S.openRepo === name ? null : name; render(); } }, name)),
+        ...ids.map(id => { const r = rs?.find(x => x.id === id); return h('td', { class: 'cell ' + (!r ? 'none' : r.ok ? 'yes' : r.ok === null ? 'na' : 'no'), title: r?.detail || '' }, !r ? '' : r.ok ? ic('check') : r.ok === null ? '·' : ic('x')); }),
+        h('td', null, btn('', () => post('conform:check', { repo: name }), { icon: 'refresh', kind: 'quiet', small: true, title: t('conf.check') }))));
+      if (S.openRepo === name && rs) {
+        const missing = rs.filter(r => r.ok === false);
+        body.append(h('tr', { class: 'detail-row' }, h('td', { colspan: ids.length + 2 }, h('div', { class: 'stack sm' },
+          h('ul', { class: 'checklist' }, ...rs.map(r => h('li', { class: r.ok ? 'yes' : r.ok === null ? 'na' : 'no' }, r.ok ? ic('check') : r.ok === null ? ic('dot') : ic('x'), h('span', null, checkTitle(r.id), r.detail && !r.ok ? h('small', { class: 'muted' }, ' · ' + r.detail) : null)))),
+          h('div', { class: 'row' }, missing.length ? btn(t('conf.fix'), () => post('conform:fix', { repo: name, ids: missing.map(r => r.id) }), { icon: 'wand', kind: 'primary' }) : null, btn(t('nav.ci'), () => repo?.openByName(name, 'ci'), { icon: 'ci' }), btn(t('nav.vault'), () => { S.vaultScope = name; go('vault'); }, { icon: 'lock' }))))));
+      }
+    }
+    return h('div', { class: 'stack' }, top, h('section', { class: 'panel scroll-x' }, h('table', { class: 'matrix' }, h('thead', null, h('tr', null, h('th', null, ''), ...ids.map(id => h('th', { title: checkTitle(id) }, h('span', null, checkTitle(id)))), h('th', null, ''))), body)));
+  }
+
+  async function addEnvKey() {
+    const r = await ask({ title: t('env.add'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'MY_KEY', mono: true, required: true, pattern: /^[A-Z_][A-Z0-9_]*$/i, patternHint: T('Letters, digits and _', 'Lettres, chiffres et _') }, { id: 'value', label: T('Value (empty for a secret: it is asked hidden)', 'Valeur (vide pour un secret : elle est demandée masquée)') }] });
+    if (r) post('env:set', { key: r.key.toUpperCase(), ...(r.value ? { value: r.value } : {}) });
+  }
+
+  function envScreen() {
+    const s = f();
+    if (!s?.where) return noStarter();
+    const top = h('div', { class: 'toolbar' },
+      h('label', { class: 'search-field' }, ic('search'), h('input', { class: 'input', id: 'env-q', placeholder: t('env.filter'), value: S.envFilter, oninput: e => { S.envFilter = e.target.value; renderKeepFocus(); } })),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.envSetOnly, onchange: e => { S.envSetOnly = e.target.checked; render(); } }), h('span', null, t('env.unsetOnly'))),
+      h('span', { class: 'grow' }), btn(T('Detect values', 'Détecter les valeurs'), () => post('env:detect'), { icon: 'wand', title: T('From the git remote, the forge account, the legal profile and the assets pack; never overwrites.', 'Depuis le remote git, le compte de la forge, le profil juridique et le pack d’assets ; ne remplace rien.') }), btn(t('env.add'), addEnvKey, { icon: 'plus' }), btn(t('env.open'), () => post('env:edit'), { icon: 'edit' }));
+    if (!S.env) return h('div', { class: 'stack' }, top, h('p', { class: 'muted' }, t('loading')));
+    const list = (S.env.rows || []).filter(r => (!S.envSetOnly || r.set) && (r.key + ' ' + r.description).toLowerCase().includes(S.envFilter.toLowerCase()));
+    const groups = {};
+    for (const r of list) (groups[r.group] ||= []).push(r);
+    return h('div', { class: 'stack' }, top, !S.env.exists ? note(t('env.missingFile')) : null,
+      ...['forge', 'workspace', 'governance', 'runners', 'tracker', 'docs', 'audit', 'ai', 'custom'].filter(g => groups[g]?.length).map(g => panel({ title: t('grp.' + g), actions: [h('span', { class: 'muted small num' }, groups[g].filter(r => r.set).length + ' / ' + groups[g].length)] },
+        ...groups[g].map(r => h('div', { class: 'kvrow' },
+          h('div', { class: 'k' }, h('code', null, r.key), h('small', { class: 'muted' }, r.description), r.get ? h('div', null, getLink(r.get)) : null),
+          h('div', { class: 'v' }, r.secret ? h('span', { class: 'mono muted grow' }, r.set ? r.shown : '·') : h('input', { class: 'input mono', value: r.source === 'file' ? r.shown : '', placeholder: r.source === 'default' || r.source === 'process' ? r.shown : '', 'aria-label': r.key, onchange: e => post('env:set', { key: r.key, value: e.target.value }) }), state(t('env.source.' + r.source), r.source === 'unset' ? 'off' : r.source === 'file' ? 'ok' : 'info')),
+          h('div', { class: 'r-act' }, r.secret ? btn(r.set ? t('env.change') : t('env.set'), () => post('env:set', { key: r.key }), { icon: 'key', small: true }) : null, r.source === 'file' ? btn('', () => post('env:unset', { key: r.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('env.unset') }) : null))))));
+  }
+
+  async function addVaultKey() {
+    const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: t('vault.allEnvs') }, 'dev', 'staging', 'prod'] }] });
+    if (r) post('vault:set', { scope: S.vaultScope, key: r.key, env: r.env });
+  }
+
+  function vaultScreen() {
+    const s = f();
+    if (!s?.where) return noStarter();
+    const v = s.vault || {};
+    if (!v.exists) return panel({}, empty('lock', t('vault.none'), t('vault.noneText'), btn(t('vault.create'), () => post('vault:init'), { icon: 'plus', kind: 'primary' })));
+    if (!v.unlocked) return panel({}, empty('lock', t('vault.locked'), t('vault.lockedText'), btn(t('vault.unlock'), () => post('vault:unlock'), { icon: 'unlock', kind: 'primary' })));
+    const inv = v.inventory || [];
+    const scopes = ['shared', ...new Set([...inv.map(x => x.scope).filter(x => x !== 'shared'), ...s.repos.map(r => r.name)])];
+    const entries = inv.find(x => x.scope === S.vaultScope)?.keys || [];
+    const keys = entries.length ? rows(...entries.map(k => h('div', { class: 'kvrow' },
+      h('div', { class: 'k' }, h('code', null, k.key), h('button', { class: 'tag action', style: 'align-self:flex-start', onclick: () => post('vault:secret', { scope: S.vaultScope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
+      h('div', { class: 'envs' }, ...['dev', 'staging', 'prod'].map(e => {
+        const has = k.envs.includes(e);
+        const id = S.vaultScope + '|' + k.key + '|' + e;
+        const shown = S.revealed[id];
+        return h('div', { class: 'env ' + (has ? '' : 'none') }, h('small', null, e), has ? h('span', { class: 'mono' }, shown !== undefined ? shown : '••••••') : h('span', null, '·'),
+          has ? btn('', () => (shown !== undefined ? (delete S.revealed[id], render()) : post('vault:reveal', { scope: S.vaultScope, key: k.key, env: e })), { icon: shown !== undefined ? 'eyeOff' : 'eye', kind: 'quiet', small: true, title: shown !== undefined ? t('vault.hide') : t('vault.reveal') }) : null,
+          has ? btn('', () => post('vault:copy', { scope: S.vaultScope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }) : null);
+      })),
+      h('div', { class: 'r-act' }, btn('', () => post('vault:set', { scope: S.vaultScope, key: k.key, env: 'all', plain: !k.secret }), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: S.vaultScope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
+    const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
+    return h('div', { class: 'stack' },
+      h('div', { class: 'toolbar' }, state(t('vault.unlocked') + (v.source ? ' · ' + v.source : ''), 'ok'), h('span', { class: 'grow' }),
+        btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
+        menuBtn([[t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
+      h('div', { class: 'split' },
+        h('div', { class: 'side-list' }, ...scopes.map(sc => { const n = inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: S.vaultScope === sc ? 'active' : '', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === 'shared' ? t('vault.shared') : sc), n ? h('span', { class: 'count' }, n) : null); })),
+        h('div', { class: 'stack' },
+          panel({ title: S.vaultScope === 'shared' ? t('vault.shared') : S.vaultScope, sub: entries.length + ' ' + t(entries.length === 1 ? 'vault.key' : 'vault.keys') }, keys),
+          S.vaultScope !== 'shared' ? panel({ title: t('vault.resolve'), actions: [segmented(['dev', 'staging', 'prod'].map(e => ({ id: e, label: e })), S.vaultEnv, e => { S.vaultEnv = e; S.resolved = null; render(); post('vault:resolve', { repo: S.vaultScope, env: e }); }), btn(t('vault.run'), () => post('vault:run', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'play', small: true }), btn(t('vault.publish'), () => post('vault:publish', { repo: S.vaultScope, env: S.vaultEnv }), { icon: forgeIcon(S.fleet?.forge), small: true }), ...slotButtons('vault.publish', { repo: S.vaultScope, env: S.vaultEnv }), menuBtn([[t('vault.doc'), 'docs', () => post('vault:doc', { repo: S.vaultScope })], [t('vault.export'), 'copy', () => post('vault:export', { repo: S.vaultScope, env: S.vaultEnv })]])] },
+            res ? (res.length ? rows(...res.map(r => row({ title: r.key, mono: true, sub: [h('span', { class: 'mono' }, r.shown), tag(r.origin === 'repo' ? S.vaultScope : t('vault.shared'))] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'))) : h('div', { class: 'panel-b' }, btn(t('vault.resolve'), () => post('vault:resolve', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'eye' }))) : null)));
+  }
+
+  // ---- terminal (one instance: the Terminal screen or the dock) ------------------------------------------------------------
+  const term = (() => {
+    const log = h('div', { class: 'term-log', role: 'log', 'aria-live': 'polite' });
+    const input = h('input', { class: 'term-input', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'corral', placeholder: t('term.placeholder') });
+    const suggest = h('div', { class: 'term-suggest' });
+    const runBtn = h('button', { class: 'btn sm', type: 'button', onclick: () => (S.running ? post('term:cancel') : submit()) });
+    const el = h('div', { class: 'term' }, log, h('div', { class: 'term-line' }, h('span', { class: 'term-prompt' }, 'corral', h('i', null, '›')), input, runBtn, btn('', () => post('term:open'), { icon: 'external', kind: 'quiet', small: true, title: t('term.vscode') })), suggest);
+    const paintRun = () => runBtn.replaceChildren(ic(S.running ? 'stop' : 'play'), h('span', null, S.running ? t('term.cancel') : t('term.run')));
+    paintRun();
+    const write = (text, tone) => { log.append(h('div', { class: 'tl ' + (tone || '') }, String(text))); while (log.childElementCount > 1500) log.firstElementChild.remove(); log.scrollTop = log.scrollHeight; };
+    write(t('term.welcome'), 'dim');
+    function submit(text) {
+      const line = (text ?? input.value).trim();
+      if (!line) return;
+      input.value = '';
+      S.termHistory = [...S.termHistory.filter(x => x !== line), line].slice(-200);
+      S.termAt = -1; keep();
+      write('› corral ' + line.replace(/^corral\s+/, ''), 'cmd');
+      if (/^(corral\s+)?clear$/.test(line)) { log.replaceChildren(); return; }
+      S.running = true; paintRun();
+      post('term:run', { line });
+    }
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (!S.termHistory.length) return; S.termAt = S.termAt < 0 ? S.termHistory.length - 1 : Math.max(0, S.termAt - 1); input.value = S.termHistory[S.termAt]; }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (S.termAt < 0) return; S.termAt++; if (S.termAt >= S.termHistory.length) { S.termAt = -1; input.value = ''; } else input.value = S.termHistory[S.termAt]; }
+      else if (e.key === 'Tab') { e.preventDefault(); post('term:complete', { line: input.value }); }
+      else if (e.key === 'c' && e.ctrlKey && S.running) { e.preventDefault(); post('term:cancel'); }
+      else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); log.replaceChildren(); }
+    });
+    input.addEventListener('input', () => paintSuggest());
+    function paintSuggest(words = []) {
+      suggest.replaceChildren(...words.slice(0, 12).map(w => h('button', { class: 'tag action', onclick: () => { const parts = input.value.split(/\s+/); parts[parts.length - 1] = w; input.value = parts.join(' ') + ' '; input.focus(); suggest.replaceChildren(); } }, w)));
+      if (!words.length && !input.value) suggest.replaceChildren(h('span', { class: 'muted small' }, t('term.suggest')), ...['status', 'forge', 'doctor', 'vault list', 'help'].map(c => h('button', { class: 'tag action', onclick: () => submit(c) }, c)));
+    }
+    paintSuggest();
+    return {
+      el, write, submit, input, done: () => { S.running = false; paintRun(); }, clear: () => log.replaceChildren(),
+      complete: (line, items) => { if (line !== input.value) return; if (items.length === 1) { const parts = input.value.split(/\s+/); parts[parts.length - 1] = items[0]; input.value = parts.join(' ') + ' '; paintSuggest(); } else paintSuggest(items); },
+      fill: text => { input.value = text; input.focus(); },
+    };
+  })();
+  kit.term = term;
+  function focusTerm() { setTimeout(() => term.input.focus(), 30); }
+  const terminalScreen = () => h('div', { class: 'term-screen' }, term.el);
+
+  function commandsScreen() {
+    const groups = {};
+    for (const c of S.commands) {
+      if (!('corral ' + c.words.join(' ') + ' ' + c.use + ' ' + c.text).toLowerCase().includes(S.cmdQuery.toLowerCase())) continue;
+      (groups[c.words[0]] ||= []).push(c);
+    }
+    return h('div', { class: 'stack' },
+      h('div', { class: 'toolbar' }, h('label', { class: 'search-field wide' }, ic('search'), h('input', { class: 'input', id: 'cmd-q', placeholder: t('cmd.filter'), value: S.cmdQuery, oninput: e => { S.cmdQuery = e.target.value; renderKeepFocus(); } }))),
+      ...Object.entries(groups).map(([g, list]) => panel({ title: 'corral ' + g }, rows(...list.map(c => row({
+        title: 'corral ' + c.words.join(' ') + (c.use ? ' ' + c.use : ''), mono: true, sub: [h('span', null, c.text)],
+        actions: [!c.use || /^\[/.test(c.use) ? btn(t('cmd.run'), () => { go('terminal'); term.submit(c.words.join(' ')); }, { icon: 'play', small: true }) : null, btn('', () => { S.dock = true; keep(); render(); term.fill('corral ' + c.words.join(' ') + ' '); }, { icon: 'edit', kind: 'quiet', small: true, title: t('cmd.fill') }), btn('', () => go(c.screen), { icon: 'chevron', kind: 'quiet', small: true, title: t('cmd.screen') + ' · ' + t('nav.' + c.screen) })],
+      }))))));
+  }
+
+  function scriptsScreen() {
+    const name = h('input', { class: 'input', placeholder: t('scripts.name'), id: 'sc-name' });
+    const steps = h('textarea', { class: 'input mono', rows: 5, placeholder: 'fetch\npull\nstatus', id: 'sc-steps' });
+    const list = Object.entries(S.scripts);
+    return h('div', { class: 'cols' },
+      h('div', { class: 'stack' },
+        panel({ title: t('nav.scripts') }, list.length ? rows(...list.map(([n, st]) => row({ icon: 'script', title: n, sub: [h('span', { class: 'mono ellipsis' }, st.join('  ;  '))], actions: [btn(t('scripts.run'), () => { go('terminal'); post('script:run', { name: n }); S.running = true; }, { icon: 'play', small: true }), btn('', () => post('script:remove', { name: n }), { icon: 'trash', kind: 'quiet', small: true, title: t('scripts.delete') })] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('scripts.none'))),
+        panel({ title: t('scripts.library') }, rows(...LIBRARY.map(l => row({ icon: 'layers', title: t('lib.' + l.id), sub: [h('span', null, t('lib.' + l.id + '.d')), h('code', null, l.steps.join(' ; '))], actions: [btn(t('scripts.use'), () => { name.value = t('lib.' + l.id).toLowerCase().replace(/[^a-z0-9]+/g, '-'); steps.value = l.steps.join('\n'); name.focus(); }, { small: true }), btn('', () => { go('terminal'); for (const s of l.steps) term.submit(s); }, { icon: 'play', kind: 'quiet', small: true, title: t('scripts.run') })] }))))),
+      panel({ title: t('scripts.new') }, h('div', { class: 'panel-b stack sm' }, field(t('scripts.name'), name), field(t('scripts.steps'), steps)), h('div', { class: 'panel-f' }, h('span', { class: 'grow' }), btn(t('scripts.save'), () => { if (name.value.trim() && steps.value.trim()) post('script:save', { name: name.value.trim(), steps: steps.value.split(/\r?\n/).map(x => x.trim().replace(/^corral\s+/, '')).filter(Boolean) }); }, { kind: 'primary' }))));
+  }
+
+  function historyScreen() {
+    if (!S.history.length) return panel({}, empty('history', t('history.none'), ''));
+    return panel({}, rows(...S.history.map(r => row({ icon: 'dot', title: r.operation, sub: [h('span', null, new Date(r.at).toLocaleString(lang)), r.repo ? h('span', { class: 'mono' }, r.repo) : null] }))));
+  }
+
+  // ---- style of the organization ----------------------------------------------------------------------------------------
+  function styleScreen() {
+    const c = S.look;
+    if (c === undefined) return panel({}, empty('palette', t('loading'), ''));
+    if (!c) return panel({}, empty('palette', T('No assets pack', 'Pas de pack d’assets'), T('The style of Corral comes from the assets pack of the organization: its themes, colors, fonts and logos.', 'Le style de Corral vient du pack d’assets de l’organisation : ses thèmes, couleurs, polices et logos.'), btn(T('Create the pack', 'Créer le pack'), () => post('pack:create'), { kind: 'primary', icon: 'plus' })));
+    const cur = c.current || {};
+    const d = S.lookDraft ||= {
+      name: cur.name || c.brand || '', themeLight: cur.theme?.light || 'light', themeDark: cur.theme?.dark || 'dark',
+      accentLight: typeof cur.accent === 'string' ? cur.accent : cur.accent?.light || '', accentDark: typeof cur.accent === 'string' ? cur.accent : cur.accent?.dark || '',
+      font: typeof cur.font === 'string' ? cur.font : '', logo: cur.logo || '', radius: Number.isFinite(cur.radius) ? cur.radius : 6, density: cur.density || 'comfortable',
+    };
+    const colorOf = ref => (!ref ? '' : ref.startsWith('token:') ? c.colors.find(x => 'token:' + x.id === ref)?.value || '' : ref);
+    const themeOf = id => c.themes.find(x => x.id === id);
+    const accent = mode => colorOf(mode === 'light' ? d.accentLight : d.accentDark) || themeOf(mode === 'light' ? d.themeLight : d.themeDark)?.primary || '';
+    const set = (k, v) => { d[k] = v; render(); };
+    const swatch = v => h('span', { class: 'swatch', style: 'background:' + (v || 'transparent') });
+    const themeSelect = mode => h('div', { class: 'row' }, swatch(themeOf(mode === 'light' ? d.themeLight : d.themeDark)?.primary), h('select', { class: 'input grow', onchange: e => set(mode === 'light' ? 'themeLight' : 'themeDark', e.target.value) },
+      ...c.themes.filter(x => !x.mode || x.mode === mode).map(x => h('option', { value: x.id, selected: x.id === (mode === 'light' ? d.themeLight : d.themeDark) }, x.id + (x.variant && x.variant !== 'default' ? ' · ' + x.variant : '') + (x.primary ? ' · ' + x.primary : '')))));
+    const accentSelect = mode => { const key = mode === 'light' ? 'accentLight' : 'accentDark'; const value = d[key]; const custom = value && !value.startsWith('token:');
+      return h('div', { class: 'row' }, swatch(accent(mode)), h('select', { class: 'input grow', onchange: async e => { let v = e.target.value; if (v === '#') { const r = await ask({ title: T('Color', 'Couleur'), fields: [{ id: 'hex', label: T('Hexadecimal color', 'Couleur hexadécimale'), value: custom ? value : '#', pattern: /^#[0-9a-f]{6}$/i, required: true, mono: true }] }); if (!r) return render(); v = r.hex; } set(key, v); } },
+        h('option', { value: '', selected: !value }, T('The primary color of the theme', 'La couleur principale du thème')),
+        ...c.colors.map(x => h('option', { value: 'token:' + x.id, selected: value === 'token:' + x.id }, x.id + ' · ' + x.value)),
+        custom ? h('option', { value, selected: true }, value) : null,
+        h('option', { value: '#' }, T('Another color…', 'Autre couleur…')))); };
+    const logos = h('div', { class: 'logo-pick' },
+      h('button', { class: 'logo-opt' + (!d.logo ? ' on' : ''), title: T('The symbol of Corral', 'Le symbole de Corral'), onclick: () => set('logo', '') }, ic('mark'), h('small', null, 'Corral')),
+      ...c.logos.map(l => h('button', { class: 'logo-opt' + (d.logo === l.path ? ' on' : ''), title: l.path, onclick: () => set('logo', l.path) }, l.data ? h('img', { src: l.data, alt: '' }) : ic('image'), h('small', null, l.label))));
+    const logoData = c.logos.find(l => l.path === d.logo)?.data;
+    const preview = mode => h('div', { class: 'style-preview ' + mode, style: '--p:' + (accent(mode) || '#000091') + ';--r:' + d.radius + 'px' },
+      h('div', { class: 'sp-bar' }, logoData ? h('img', { src: logoData, alt: '' }) : ic('mark'), h('div', null, h('strong', null, 'Corral'), h('small', null, d.name || c.brand || ''))),
+      h('div', { class: 'sp-body', style: d.font ? 'font-family:' + (c.fonts.find(f => f.ref === d.font)?.family || 'inherit') : '' },
+        h('div', { class: 'sp-title' }, T('Repositories', 'Dépôts')), h('div', { class: 'sp-row on' }, T('Selected row', 'Ligne sélectionnée')), h('div', { class: 'sp-row' }, h('a', null, T('A link', 'Un lien'))),
+        h('div', { class: 'row' }, h('span', { class: 'sp-btn' }, T('Main action', 'Action principale')), h('span', { class: 'sp-btn ghost' }, T('Other', 'Autre')))));
+    return h('div', { class: 'stack' },
+      c.saved ? note(T('Saved in ', 'Enregistré dans ') + c.file + ' · ' + new Date(c.saved).toLocaleTimeString() + (look().style === 'corral' ? T('. The style of Corral is selected in Appearance: choose the style of the organization to see it.', '. Le style de Corral est choisi dans Apparence : choisissez le style de l’organisation pour le voir.') : ''), look().style === 'corral' ? 'warn' : 'info', look().style === 'corral' ? btn(T('Use the style of the organization', 'Utiliser le style de l’organisation'), () => post('open:style', { style: 'organization' }), { small: true }) : null) : null,
+      note(T('Everything here refers to what the pack ', 'Tout ici fait référence à ce que le pack ') + c.pack + T(' already has: its themes, color tokens, fonts and logos. Saving writes corral/theme.json in the pack (commit it: the whole organization gets the same Corral).', ' contient déjà : ses thèmes, jetons de couleur, polices et logos. Enregistrer écrit corral/theme.json dans le pack (commitez-le : toute l’organisation a le même Corral).')),
+      h('div', { class: 'cols' },
+        panel({ title: T('Style of the organization', 'Style de l’organisation') }, h('div', { class: 'panel-b stack sm' },
+          field(T('Name shown', 'Nom affiché'), h('input', { class: 'input', id: 'style-name', value: d.name, placeholder: c.brand, oninput: e => { d.name = e.target.value; } })),
+          field(T('Theme of the pack, light', 'Thème du pack, clair'), themeSelect('light')),
+          field(T('Theme of the pack, dark', 'Thème du pack, sombre'), themeSelect('dark')),
+          field(T('Accent color, light', 'Couleur d’accent, clair'), accentSelect('light')),
+          field(T('Accent color, dark', 'Couleur d’accent, sombre'), accentSelect('dark')),
+          field(T('Font', 'Police'), h('select', { class: 'input', onchange: e => set('font', e.target.value) }, h('option', { value: '' }, T('The font of VS Code', 'La police de VS Code')), ...c.fonts.map(f => h('option', { value: f.ref, selected: d.font === f.ref }, f.label)))),
+          field(T('Logo', 'Logo'), logos),
+          field(T('Corners: ', 'Arrondis : ') + d.radius + ' px', h('input', { type: 'range', min: 0, max: 16, step: 1, value: d.radius, oninput: e => { d.radius = +e.target.value; render(); } })),
+          field(T('Density', 'Densité'), segmented([{ id: 'comfortable', label: T('Comfortable', 'Confortable') }, { id: 'compact', label: T('Compact', 'Compacte') }], d.density, v => set('density', v)))),
+          h('div', { class: 'panel-f' }, btn(T('Reload from the pack', 'Recharger depuis le pack'), () => { S.lookDraft = null; post('look:catalog'); }, { kind: 'quiet' }), h('span', { class: 'faint small mono ellipsis' }, c.file), h('span', { class: 'grow' }), btn(T('Save in the pack', 'Enregistrer dans le pack'), () => post('look:save', { values: { ...d, name: document.getElementById('style-name')?.value ?? d.name } }), { kind: 'primary', icon: 'check' }))),
+        h('div', { class: 'stack' }, panel({ title: T('Preview', 'Aperçu') }, h('div', { class: 'panel-b stack sm' }, preview('light'), preview('dark'))))));
+  }
+
+  // ---- plugins --------------------------------------------------------------------------------------------------------
+  const PLUGIN_STATE = { enabled: [T('enabled', 'activé'), 'ok'], disabled: [T('disabled', 'désactivé'), 'off'], approve: [T('files changed: to approve', 'fichiers modifiés : à approuver'), 'warn'], invalid: [T('invalid', 'invalide'), 'bad'], incompatible: [T('needs another Corral', 'demande un autre Corral'), 'bad'] };
+  const PERMISSION_LABEL = { process: T('programs and terminals', 'programmes et terminaux'), network: T('network', 'réseau'), files: T('files of the workspace', 'fichiers de l’espace de travail'), corral: T('corral commands', 'commandes corral'), connectors: T('the connectors', 'les connecteurs'), vault: T('the vault, when you allow it', 'le coffre, quand vous l’autorisez'), secrets: T('its own secrets', 'ses propres secrets') };
+  const CATEGORY = { forge: T('Forge', 'Forge'), storage: T('Storage', 'Stockage'), chat: T('Messages', 'Messages'), automate: T('Automation', 'Automatisation'), docs: T('Documentation', 'Documentation'), logs: T('Logs', 'Journaux'), monitoring: T('Monitoring', 'Supervision'), secrets: T('Secrets', 'Secrets'), quality: T('Quality', 'Qualité'), ci: 'CI' };
+  const HOSTING = { self: T('self-hosted', 'auto-hébergé'), online: T('online', 'en ligne') };
+  async function configureConnector(c) {
+    // what each field is and where to find it (data/where-to-get.json: <connector>.field.<field>), and the page of the service
+    const service = c.links?.[c.cfg.service || c.cfg.preset] || null;
+    const hintFor = f => {
+      const svc = (f.secret || /key|token|password|webhook/i.test(f.id)) ? (service || c.get) : null;
+      const parts = [f.secret ? T('Kept by VS Code, never in a file. ', 'Gardé par VS Code, jamais dans un fichier. ') : null, f.help?.text || null];
+      const links = [f.help?.url ? getLink(f.help, T('Where to find it', 'Où le trouver')) : null, svc?.url && svc.url !== f.help?.url ? getLink(svc, (c.cfg.service || c.cfg.preset) && service ? T('Page of ', 'Page de ') + (c.cfg.service || c.cfg.preset) : T('Where to get it', 'Où l’obtenir')) : null].filter(Boolean);
+      const examples = f.id === 'preset' && S.connectors?.presets ? T('Endpoint examples: ', 'Exemples de point d’accès : ') + Object.entries(S.connectors.presets).map(([k, v]) => k + ' ' + v).join(' · ') : null;
+      return h('span', { class: 'help-line' }, ...parts.filter(Boolean).map(x => h('span', null, x)), examples ? h('span', null, ' ' + examples) : null, ...links.map(l => h('span', null, ' ', l)));
+    };
+    const intro = h('div', { class: 'stack sm' }, h('p', { class: 'muted', style: 'margin:0' }, c.about),
+      c.guide?.length ? h('ol', { class: 'guide' }, ...c.guide.map(x => h('li', null, x))) : null,
+      h('div', { class: 'row' }, c.get?.url ? getLink(c.get, T('Documentation of the service', 'Documentation du service')) : null, c.url ? getLink({ url: c.url }, T('Website', 'Site')) : null));
+    const r = await ask({ title: c.name, text: intro, confirm: T('Save', 'Enregistrer'), wide: true, fields: c.fields.map(f => (f.type === 'select' ? { id: f.id, label: f.label, type: 'select', value: c.cfg[f.id] ?? f.value ?? f.options[0], options: f.options, hint: hintFor(f) } : f.secret ? { id: f.id, label: f.label, type: 'password', placeholder: c.secrets[f.id] ? T('kept by VS Code (leave empty to keep it)', 'gardé par VS Code (laissez vide pour le garder)') : '', hint: hintFor(f) } : { id: f.id, label: f.label, value: c.cfg[f.id] ?? f.value ?? '', mono: /url|endpoint|bucket|key|id|room|homeserver/i.test(f.id), hint: hintFor(f), required: !!f.required })) });
+    if (r) post('connector:save', { id: c.id, values: r });
+  }
+  async function runConnector(c, a) {
+    let args = {};
+    if (a.args?.length) {
+      const r = await ask({ title: c.name + ' · ' + a.label, confirm: T('Send', 'Envoyer'), fields: a.args.map(x => (x.type === 'repo' ? { id: x.id, label: x.label, type: 'select', value: S.connectors?.repos?.[0] || '', options: S.connectors?.repos || [] } : { id: x.id, label: x.label, type: 'textarea', rows: 3, required: !!x.required })) });
+      if (!r) return; args = r;
+    }
+    post('connector:run', { id: c.id, action: a.id, args });
+  }
+  function connectorsView() {
+    const d = S.connectors;
+    if (!d) return panel({}, empty('plug', t('loading'), ''));
+    const groups = [...new Set(d.items.map(c => c.category))];
+    return h('div', { class: 'stack' },
+      note(T('Open source tools, self-hosted or online, where Corral sends documents, reports, messages and its history. The settings are in corral.connectors.json of the starter folder (to commit: the whole fleet uses the same places); passwords and tokens stay in VS Code. Plugins use them with the permission "connectors".', 'Des outils open source, auto-hébergés ou en ligne, où Corral envoie documents, rapports, messages et son historique. Les réglages sont dans corral.connectors.json du dossier de départ (à commiter : toute la flotte utilise les mêmes endroits) ; mots de passe et jetons restent dans VS Code. Les plugins s’en servent avec la permission « connecteurs ».')),
+      ...groups.map(g => panel({ title: CATEGORY[g] || g }, rows(...d.items.filter(c => c.category === g).map(c => row({ icon: c.configured ? 'check' : 'plug', title: c.name,
+        sub: [state(c.configured ? T('configured', 'configuré') : T('not configured', 'non configuré'), c.configured ? 'ok' : 'off'), ...c.hosting.map(x => tag(HOSTING[x])), h('span', { class: 'ellipsis' }, c.about)],
+        actions: c.kind === 'forge' ? [btn(c.configured ? T('Check', 'Vérifier') : T('Connect', 'Connecter'), () => post(c.configured ? 'forge:check' : 'forge:login'), { small: true })] : [
+          btn(c.configured ? T('Settings', 'Réglages') : T('Configure', 'Configurer'), () => configureConnector(c), { small: true, kind: c.configured ? '' : 'primary' }),
+          c.configured ? btn(T('Test', 'Tester'), () => post('connector:run', { id: c.id, action: 'test' }), { small: true }) : null,
+          c.configured && c.actions.length ? menuBtn([...c.actions.map(a => [a.label, 'upload', () => runConnector(c, a)]), 'sep', [T('Forget the settings', 'Oublier les réglages'), 'trash', () => post('connector:remove', { id: c.id }), 'danger']]) : null] }))))),
+      panel({ title: T('Connected by a plugin', 'Branchés par un plugin'), sub: T('enable the plugin, then configure the tool from its commands', 'activez le plugin, puis configurez l’outil depuis ses commandes') }, rows(...d.more.map(x => {
+        const p = (S.plugins?.items || []).find(y => y.id === x.plugin);
+        const configure = p?.commands.find(c => c.id === 'configure');
+        return row({ icon: 'globe', title: x.name, sub: [tag(CATEGORY[x.category] || x.category), ...x.hosting.map(y => tag(HOSTING[y])), p ? pluginBadge(p.name) : null, p ? state(p.state === 'enabled' ? T('enabled', 'activé') : T('to enable', 'à activer'), p.state === 'enabled' ? 'ok' : 'off') : null, h('span', { class: 'mono faint ellipsis' }, x.url)],
+          actions: [p && p.state !== 'enabled' ? btn(T('Enable the plugin', 'Activer le plugin'), () => post('plugin:enable', { id: p.id }), { small: true }) : null, p && p.state === 'enabled' && configure ? btn(T('Configure', 'Configurer'), () => runPluginCommand(p, configure, x.target ? { target: x.target } : {}), { small: true, kind: 'primary' }) : null, btn('', () => post('open:url', { url: x.url }), { icon: 'external', kind: 'quiet', small: true, title: x.url })] });
+      }))));
+  }
+  async function runPluginCommand(p, c, preset = {}) {
+    let args = Object.fromEntries(Object.entries(preset).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : String(v)]));
+    const open = (c.args || []).filter(a => !(a.id in args));
+    if (open.length) {
+      const r = await ask({ title: p.name + ' · ' + c.title, text: c.description || '', confirm: T('Run', 'Lancer'), fields: open.map(a => (a.type === 'select' ? { id: a.id, label: a.label, type: 'select', value: a.value ?? '', options: a.options.map(o => (typeof o === 'string' ? { value: o, label: o } : o)) } : { id: a.id, label: a.label, placeholder: a.placeholder || '', required: !!a.required })) });
+      if (!r) return;
+      args = { ...args, ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== '')) };
+    }
+    S.pluginResult = { id: p.id, command: c.id, running: true };
+    if (S.screen !== 'plugins') toast(T('Plugin ', 'Plugin ') + p.name + ' · ' + c.title + T(': running, the output is in the terminal at the bottom.', ' : en cours, la sortie est dans le terminal en bas.'), 'info');
+    render();
+    post('plugin:run', { id: p.id, command: c.id, args });
+  }
+  /**
+   * The buttons plugins add to a screen (`contributes.actions` with a slot): `context` gives the command what the
+   * screen knows (a repository, an environment…), only the other arguments are asked.
+   */
+  function slotActions(name, context = {}) {
+    const out = [];
+    for (const p of S.plugins?.items || []) for (const a of p.actions || []) if (a.slot === name) out.push({ label: a.title, icon: 'layers', title: p.name, run: () => runPluginCommand(p, a.command, context) });
+    return out;
+  }
+  const slotButtons = (name, context, opts = {}) => slotActions(name, context).map(a => btn(a.label, a.run, { icon: a.icon, small: true, title: T('From the plugin ', 'Du plugin ') + a.title, badge: a.title, ...opts }));
+  const slotMenu = (name, context) => slotActions(name, context).map(a => [a.label, a.icon, a.run, '', false, a.title]);
+
+  // ---- graph view (a plugin answers { view: { kind: 'graph', nodes, edges, groups } }) -----------------------------
+  /**
+   * Nodes and wires, left to right: the column of a node is its longest path from the start, its row comes from its
+   * group (a lane of the pipeline). Nodes are moved by dragging, the background pans, the wheel zooms; nothing is
+   * written: the positions live as long as the view.
+   */
+  function graphLayout(g) {
+    const W = 150, H = 40, GX = 40, GY = 22, PAD = 14;
+    const incoming = {}; for (const [a, b] of g.edges) (incoming[b] ||= []).push(a);
+    const rank = {}; const seen = new Set();
+    const rankOf = id => { if (rank[id] !== undefined) return rank[id]; if (seen.has(id)) return 0; seen.add(id); rank[id] = Math.max(-1, ...(incoming[id] || []).map(rankOf)) + 1; return rank[id]; };
+    for (const n of g.nodes) rankOf(n.id);
+    const groupIds = g.groups.map(x => x.id);
+    let y = 0; const top = {};
+    for (const gid of groupIds) {
+      const members = g.nodes.filter(n => n.group === gid);
+      if (!members.length) continue;
+      const perRank = {}; for (const n of members) (perRank[rank[n.id]] ||= []).push(n);
+      const depth = Math.max(...Object.values(perRank).map(x => x.length));
+      top[gid] = y; y += depth * (H + GY) + (g.groups.find(x => x.id === gid)?.label ? PAD * 2 + 8 : GY);
+    }
+    const pos = {};
+    const slot = {};
+    // inside a group, nodes of the same column follow the order that crosses least (CorralGraph.layers)
+    const ord = typeof CorralGraph !== 'undefined' && CorralGraph.layers ? CorralGraph.layers(g.nodes.map(n => n.id), g.edges, { groupOf: id => g.nodes.find(n => n.id === id)?.group }).order.flat() : g.nodes.map(n => n.id);
+    const nodesInOrder = ord.map(id => g.nodes.find(n => n.id === id)).filter(Boolean);
+    for (const n of nodesInOrder) {
+      const r = rank[n.id]; const k = n.group + '/' + r; slot[k] = (slot[k] || 0);
+      const labelled = g.groups.find(x => x.id === n.group)?.label;
+      pos[n.id] = g.pos[n.id] || [r * (W + GX), (top[n.group] || 0) + (labelled ? PAD + 12 : 0) + slot[k] * (H + GY)];
+      slot[k]++;
+    }
+    // the trigger and the end sit in the middle of the height
+    const mid = Math.max(0, (y - H) / 2 - 10);
+    for (const id of ['trigger', 'end']) if (pos[id] && !g.pos[id]) pos[id] = [pos[id][0], mid];
+    return { pos, W, H, PAD };
+  }
+  // the editor of a graph view: a model sent back to its plugin (preview), written by it after a confirmation (apply)
+  const clone = x => JSON.parse(JSON.stringify(x));
+  function graphCall(g, command, args = {}) {
+    if (!g.editor) return;
+    g.busy = command !== 'layout';
+    post('plugin:call', { id: g.editor.plugin, command, args: { repo: g.repo, ...args } });
+    if (g.busy) render();
+  }
+  function graphChange(g, fn, focus) {
+    if (!g.model) return;
+    const next = clone(g.model);
+    if (fn(next) === false) return;
+    (g.undo ||= []).push(g.model);
+    g.model = next;
+    if (focus !== undefined) g.pick = focus;
+    graphCall(g, 'preview', { model: JSON.stringify(next) });
+  }
+  const ownSteps = (model, at, own = at.own) => (own === 'lane' && at.lane ? ((model.stages[at.stage].lanes[at.lane] ||= { steps: {} }).steps) : model.stages[at.stage].steps);
+  const STEP_MODES = ['run', 'script', 'use', 'skip'];
+  function graphStepPanel(g, n) {
+    const at = n.at;
+    const model = g.model;
+    const stage = model?.stages?.[at.stage];
+    const cur = clone((at.own === 'lane' ? stage?.lanes?.[at.lane]?.steps : stage?.steps)?.[at.step] || {});
+    const meta = (g.steps || []).find(x => x.id === at.step) || {};
+    const mode0 = STEP_MODES.find(m => cur[m] !== undefined) || 'run';
+    const box = h('div', { class: 'stack sm' });
+    const draw = mode => {
+      const libs = (g.libs || []).filter(l => l.step === at.step);
+      const others = (g.libs || []).filter(l => l.step !== at.step);
+      const useId = String(cur.use || '').replace(/^ci\/lib\//, '') || (meta.proposeUse || '').replace(/^ci\/lib\//, '') || libs[0]?.id || '';
+      const lib = (g.libs || []).find(l => l.id === useId);
+      const fields = [];
+      const input = (id, value, opts = {}) => { const el = h(opts.area ? 'textarea' : 'input', { class: 'input' + (opts.mono !== false ? ' mono' : ''), id: 'gv-' + id, placeholder: opts.placeholder || '', rows: opts.area ? 3 : undefined, spellcheck: 'false' }); el.value = value ?? ''; return el; };
+      if (mode === 'run') fields.push(field(T('Command', 'Commande'), input('run', cur.run, { area: true, placeholder: 'npm test' })));
+      if (mode === 'script') fields.push(field(T('Script of the repository', 'Script du dépôt'), input('script', cur.script, { placeholder: 'ci/scripts/check.sh' })), field(T('Arguments', 'Arguments'), input('args', cur.args)));
+      if (mode === 'skip') fields.push(field(T('Why the step does not apply', 'Pourquoi l’étape ne s’applique pas'), input('skip', cur.skip, { mono: false, placeholder: T('no tests yet', 'pas encore de tests') })));
+      if (mode === 'use') {
+        const sel = h('select', { class: 'input', id: 'gv-use', onchange: e => { cur.use = 'ci/lib/' + e.target.value; cur.with = {}; draw('use'); } },
+          ...libs.map(l => h('option', { value: l.id, selected: l.id === useId }, l.id + ' · ' + l.title)),
+          others.length ? h('optgroup', { label: T('Other sub-workflows', 'Autres sous-workflows') }, ...others.map(l => h('option', { value: l.id, selected: l.id === useId }, l.id + ' · ' + l.title))) : null);
+        fields.push(field(T('Sub-workflow of the registry', 'Sous-workflow du registre'), sel, lib ? lib.description : ''));
+        if (lib) {
+          const ins = Object.entries(lib.inputs || {});
+          if (ins.length) fields.push(h('div', { class: 'gv-inputs' }, h('div', { class: 'small strong' }, T('Inputs', 'Entrées')), ...ins.map(([k, d]) => field(k, input('with-' + k, cur.with?.[k] ?? '', { placeholder: lib.example?.[k] || '' }), d))));
+          if (lib.needs) fields.push(h('div', { class: 'small muted' }, h('span', { class: 'strong' }, T('Needs: ', 'Il faut : ')), lib.needs));
+        }
+      }
+      const blocking = h('input', { type: 'checkbox', id: 'gv-blocking', checked: (cur.blocking ?? meta.blocking ?? true) !== false });
+      const fix = (mode === 'run' || mode === 'script') && meta.stage === 'verify' && at.step !== 'install' ? field(T('Repair command (optional)', 'Commande de réparation (facultatif)'), input('fix', cur.fix, { placeholder: 'npm run lint -- --fix' })) : null;
+      const laneOnly = at.lane ? h('label', { class: 'row small' }, h('input', { type: 'checkbox', id: 'gv-lane', checked: at.own === 'lane' }), T('Only for the lane ', 'Seulement pour la voie ') + at.lane) : null;
+      box.replaceChildren(
+        field(T('How it runs', 'Comment elle s’exécute'), h('select', { class: 'input', id: 'gv-mode', onchange: e => draw(e.target.value) }, ...STEP_MODES.map(m => h('option', { value: m, selected: m === mode }, { run: T('a command', 'une commande'), script: T('a script of the repository', 'un script du dépôt'), use: T('a sub-workflow (ci/lib)', 'un sous-workflow (ci/lib)'), skip: T('skipped', 'sautée') }[m])))),
+        ...fields, fix,
+        mode !== 'skip' && at.step !== 'deliver' ? h('label', { class: 'row small' }, blocking, T('Blocks the pipeline when it fails', 'Bloque le pipeline en cas d’échec')) : null,
+        laneOnly,
+        h('div', { class: 'row' },
+          btn(T('Apply', 'Appliquer'), () => {
+            const val = id => document.getElementById('gv-' + id)?.value?.trim() ?? '';
+            const step = {};
+            if (mode === 'run') step.run = val('run');
+            if (mode === 'script') { step.script = val('script'); if (val('args')) step.args = val('args'); }
+            if (mode === 'skip') step.skip = val('skip') || T('does not apply', 'ne s’applique pas');
+            if (mode === 'use') { step.use = 'ci/lib/' + val('use'); const w = Object.fromEntries(Object.keys(lib?.inputs || {}).map(k => [k, val('with-' + k)]).filter(([, v]) => v)); if (Object.keys(w).length) step.with = w; }
+            if (fix && val('fix')) step.fix = val('fix');
+            if (mode !== 'skip' && at.step !== 'deliver' && document.getElementById('gv-blocking') && !document.getElementById('gv-blocking').checked) step.blocking = false;
+            if (cur.env && mode !== 'skip') step.env = cur.env;
+            const own = at.lane && document.getElementById('gv-lane')?.checked ? 'lane' : 'stage';
+            graphChange(g, m => { if (own !== at.own) delete ownSteps(m, at, at.own)[at.step]; ownSteps(m, at, own)[at.step] = step; });
+          }, { icon: 'check', kind: 'primary', small: true }),
+          h('span', { class: 'grow' }),
+          btn(at.step === 'deliver' ? T('Deliver nothing', 'Ne rien livrer') : T('Remove the step', 'Retirer l’étape'), () => graphChange(g, m => { const st = ownSteps(m, at); if (at.step === 'deliver') st.deliver = { skip: T('nothing to deliver', 'rien à livrer') }; else delete st[at.step]; }, at.step === 'deliver' ? g.pick : null), { icon: 'trash', kind: 'danger', small: true })));
+    };
+    draw(mode0);
+    return box;
+  }
+  function graphGroupPanel(g, gr) {
+    const at = gr.at;
+    const model = g.model;
+    const stage = model.stages[at.stage];
+    const area = at.area || 'lane';
+    const present = new Set(Object.keys({ ...stage.steps, ...(at.lane ? stage.lanes?.[at.lane]?.steps : {}) }));
+    const choices = (g.steps || []).filter(x => !present.has(x.id) && (area === 'security' ? x.stage === 'security' : area === 'docs' ? x.id === 'docs' : at.stage === 0 && !at.lane ? x.stage !== 'deliver' || !present.has('deliver') : x.stage === 'verify' || x.id === 'deliver'));
+    const pickStep = h('select', { class: 'input', id: 'gv-add' }, ...choices.map(x => h('option', { value: x.id }, x.id + ' · ' + x.label)));
+    const lanes = stage.lanes ? Object.keys(stage.lanes) : [];
+    return h('div', { class: 'stack sm' },
+      choices.length ? field(T('Add a step', 'Ajouter une étape'), pickStep) : h('p', { class: 'small muted' }, T('Every step of this kind is there.', 'Toutes les étapes de ce type sont là.')),
+      choices.length ? btn(T('Add', 'Ajouter'), () => {
+        const id = pickStep.value; const meta = g.steps.find(x => x.id === id) || {};
+        const lib = (g.libs || []).find(l => l.step === id);
+        const step = meta.proposeUse || lib ? { use: meta.proposeUse || 'ci/lib/' + lib.id } : { run: '' };
+        const own = at.lane && (meta.stage === 'verify' || id === 'deliver') ? 'lane' : 'stage';
+        const prefix = area === 'security' ? 'security/' : area === 'docs' ? 'docs/' : gr.id + '/';
+        graphChange(g, m => { ownSteps(m, { ...at, own }, own)[id] = step; }, prefix + id);
+      }, { icon: 'plus', small: true, kind: 'primary' }) : null,
+      area === 'lane' ? h('div', { class: 'stack sm' },
+        h('div', { class: 'small strong' }, T('Track ', 'Piste ') + stage.name + (at.lane ? ' · ' + T('lane ', 'voie ') + at.lane : '')),
+        h('div', { class: 'row' },
+          !lanes.length ? btn(T('Split into parallel lanes', 'Diviser en voies parallèles'), async () => {
+            const r = await ask({ title: T('Parallel lanes of ', 'Voies parallèles de ') + stage.name, text: T('The steps of the track stay shared; each lane can then have its own steps and delivery.', 'Les étapes de la piste restent partagées ; chaque voie peut ensuite avoir ses propres étapes et sa livraison.'), fields: [{ id: 'a', label: T('First lane', 'Première voie'), value: 'ios', required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/ }, { id: 'b', label: T('Second lane', 'Seconde voie'), value: 'android', required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/ }], confirm: T('Split', 'Diviser') });
+            if (r && r.a !== r.b) graphChange(g, m => { m.stages[at.stage].lanes = { [r.a]: { steps: {} }, [r.b]: { steps: {} } }; });
+          }, { icon: 'flow', small: true }) : btn(T('Add a lane', 'Ajouter une voie'), async () => {
+            const r = await ask({ title: T('New lane', 'Nouvelle voie'), fields: [{ id: 'a', label: T('Name', 'Nom'), required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/ }], confirm: T('Add', 'Ajouter') });
+            if (r && !lanes.includes(r.a)) graphChange(g, m => { m.stages[at.stage].lanes[r.a] = { steps: {} }; });
+          }, { icon: 'plus', small: true, disabled: lanes.length >= 6 }),
+          at.lane ? btn(T('Remove the lane', 'Retirer la voie'), () => graphChange(g, m => { const st = m.stages[at.stage]; delete st.lanes[at.lane]; const rest = Object.keys(st.lanes); if (rest.length === 1) { Object.assign(st.steps, st.lanes[rest[0]].steps); delete st.lanes; } }, null), { icon: 'trash', small: true, kind: 'danger' }) : null,
+          at.stage > 0 && !at.lane ? btn(T('Remove the track', 'Retirer la piste'), () => graphChange(g, m => { m.stages.splice(at.stage, 1); }, null), { icon: 'trash', small: true, kind: 'danger' }) : null)) : null);
+  }
+  function graphView(g) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v); for (const c of kids.flat()) if (c !== null && c !== undefined) e.append(typeof c === 'string' ? document.createTextNode(c) : c); return e; };
+    const L = graphLayout(g);
+    const { W, H, PAD } = L;
+    const P = L.pos;
+    const WORDS = { security: T('security', 'sécurité'), checks: T('checks', 'contrôles'), documentation: 'documentation', released: T('released', 'publiée'), 'push · pull request · tag': 'push · PR · tag' };
+    const say = x => WORDS[x] || x;
+    const STAGE = { verify: T('check', 'contrôle'), security: T('security', 'sécurité'), deliver: T('delivery', 'livraison'), docs: 'docs' };
+    const wire = (a, b) => { const [x1, y1] = [P[a][0] + W, P[a][1] + H / 2], [x2, y2] = [P[b][0], P[b][1] + H / 2]; const d = Math.max(40, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`; };
+    const linked = id => new Set(g.edges.filter(e => e.includes(id)).flat());
+    const hot = g.pick ? linked(g.pick) : null;
+    const editable = !!(g.editor && g.model);
+    const groupBoxes = el('g'), wires = el('g'), nodesG = el('g');
+    let boxes = [];
+    const drawGroups = () => {
+      boxes = [];
+      groupBoxes.replaceChildren(...g.groups.filter(x => x.label).map(x => {
+        const ns = g.nodes.filter(n => n.group === x.id); if (!ns.length) return null;
+        const xs = ns.map(n => P[n.id][0]), ys = ns.map(n => P[n.id][1]);
+        const x0 = Math.min(...xs) - PAD, y0 = Math.min(...ys) - PAD - 12, x1 = Math.max(...xs) + W + PAD, y1 = Math.max(...ys) + H + PAD;
+        boxes.push({ id: x.id, x0, y0, x1, y1, at: x.at });
+        return el('g', { class: 'gv-group' + (g.pickGroup === x.id ? ' on' : '') + (g.dropGroup === x.id ? ' drop' : ''), 'data-group': x.id }, el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 8 }), el('text', { x: x0 + 10, y: y0 + 15 }, say(x.label) + (editable && x.at ? '  +' : '')));
+      }));
+    };
+    // wires: spread along the sides of the nodes, and routed around the nodes they would cross (CorralGraph.route)
+    const drawWires = () => {
+      const list = g.edges.filter(([a, b]) => P[a] && P[b]);
+      const G2 = typeof CorralGraph !== 'undefined' ? CorralGraph : null;
+      if (!G2?.route) return wires.replaceChildren(...list.map(([a, b]) => el('path', { d: wire(a, b), class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') })));
+      const off = G2.ports(list, id => P[id][1], H);
+      const all = g.nodes.filter(n => P[n.id]).map(n => [n.id, [P[n.id][0], P[n.id][1], P[n.id][0] + W, P[n.id][1] + H]]);
+      let lane = 0;
+      wires.replaceChildren(...list.map(([a, b], i) => {
+        const [dy1, dy2] = off.get(i);
+        const x1 = P[a][0] + W, y1 = P[a][1] + H / 2 + dy1, x2 = P[b][0], y2 = P[b][1] + H / 2 + dy2;
+        const boxes = all.filter(([id]) => id !== a && id !== b).map(([, bx]) => bx);
+        const d = G2.route(x1, y1, x2, y2, boxes, lane);
+        if (d.includes('Q')) lane = (lane + 1) % 5;
+        return el('path', { d, class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
+      }));
+    };
+    const nodeEls = {};
+    for (const n of g.nodes) {
+      const round = n.kind === 'trigger' || n.kind === 'end';
+      const cls = 'gv-node ' + (n.kind || 'step') + (g.pick === n.id ? ' on' : '') + (hot && !hot.has(n.id) ? ' dim' : '');
+      const label0 = say(String(n.label)); const label = label0.length > 20 ? label0.slice(0, 19) + '…' : label0;
+      const sub = n.sub ? (n.sub.length > 22 ? n.sub.slice(0, 21) + '…' : n.sub) : '';
+      const ge = el('g', { class: cls, transform: `translate(${P[n.id][0]},${P[n.id][1]})`, 'data-id': n.id },
+        el('rect', { width: W, height: H, rx: round ? H / 2 : 6 }),
+        n.kind === 'step' || n.kind === 'skip' ? el('circle', { class: 'gv-stage ' + (n.stage || 'verify'), cx: 14, cy: H / 2, r: 4 }) : null,
+        el('text', { x: round ? W / 2 : 26, y: sub ? 17 : H / 2 + 4, 'text-anchor': round ? 'middle' : 'start', class: 'gv-label' }, label),
+        sub ? el('text', { x: 26, y: 31, class: 'gv-sub' }, sub) : null,
+        n.at?.own === 'lane' ? el('text', { x: W - 8, y: 14, 'text-anchor': 'end', class: 'gv-sub' }, '◆') : null,
+        n.id !== 'trigger' ? el('circle', { class: 'gv-port', cx: 0, cy: H / 2, r: 4 }) : null,
+        n.id !== 'end' ? el('circle', { class: 'gv-port', cx: W, cy: H / 2, r: 4 }) : null,
+        el('title', {}, n.detail?.how || n.detail?.what || n.label));
+      nodeEls[n.id] = ge;
+      nodesG.append(ge);
+    }
+    drawGroups(); drawWires();
+    const scene = el('g', { transform: `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})` }, groupBoxes, wires, nodesG);
+    const svg = el('svg', { class: 'gv-svg', width: '100%', height: '100%', tabindex: '0' }, el('defs', {}, el('pattern', { id: 'gv-dots', width: 16, height: 16, patternUnits: 'userSpaceOnUse' }, el('circle', { cx: 1, cy: 1, r: 1, class: 'gv-dot' }))), el('rect', { width: '100%', height: '100%', fill: 'url(#gv-dots)', class: 'gv-bg' }), scene);
+    const apply = () => scene.setAttribute('transform', `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})`);
+    const movable = n => editable && n?.at && n.kind !== 'trigger' && n.kind !== 'end' && n.at.step !== 'deliver' && n.stage === 'verify';
+    const dropTarget = (n, id) => { const [cx, cy] = [P[id][0] + W / 2, P[id][1] + H / 2]; return boxes.find(b => b.at && !b.at.area && b.id !== n.group && cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1) || null; };
+    let drag = null, saveTimer = null;
+    svg.addEventListener('pointerdown', e => {
+      const ne = e.target.closest?.('.gv-node');
+      drag = { x: e.clientX, y: e.clientY, id: ne?.getAttribute('data-id') || null, group: e.target.closest?.('.gv-group')?.getAttribute('data-group') || null, moved: false, start: ne ? [...P[ne.getAttribute('data-id')]] : [...g.pan] };
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      if (drag.id) {
+        P[drag.id] = [drag.start[0] + dx / g.zoom, drag.start[1] + dy / g.zoom]; g.pos[drag.id] = P[drag.id];
+        nodeEls[drag.id].setAttribute('transform', `translate(${P[drag.id][0]},${P[drag.id][1]})`);
+        const n = g.nodes.find(x => x.id === drag.id);
+        const target = movable(n) ? dropTarget(n, drag.id) : null;
+        g.dropGroup = target?.id || null;
+        drawWires(); drawGroups();
+      } else { g.pan = [drag.start[0] + dx, drag.start[1] + dy]; apply(); }
+    });
+    svg.addEventListener('pointerup', () => {
+      if (!drag) return;
+      const d = drag; drag = null;
+      if (!d.moved) { if (d.id) { g.pick = g.pick !== d.id ? d.id : null; g.pickGroup = null; } else if (d.group && editable) { g.pickGroup = g.pickGroup !== d.group ? d.group : null; g.pick = null; } else { g.pick = null; g.pickGroup = null; } render(); return; }
+      if (d.id) {
+        const n = g.nodes.find(x => x.id === d.id);
+        const target = movable(n) ? dropTarget(n, d.id) : null;
+        g.dropGroup = null;
+        if (target) {
+          delete g.pos[d.id];
+          const id = n.at.step, to = target.at;
+          graphChange(g, m => { const from = ownSteps(m, n.at); const step = from[id]; delete from[id]; const own = to.lane ? 'lane' : 'stage'; ownSteps(m, { ...to, own }, own)[id] = step; }, target.id + '/' + id);
+          toast(id + T(' moved to ', ' déplacée vers ') + (g.groups.find(x => x.id === target.id)?.label || target.id), 'info');
+          return;
+        }
+        clearTimeout(saveTimer); saveTimer = setTimeout(() => graphCall(g, 'layout', { pos: JSON.stringify(g.pos) }), 500);
+        drawGroups();
+      }
+    });
+    svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; const z = Math.min(2.5, Math.max(0.3, g.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); g.pan = [mx - (mx - g.pan[0]) * z / g.zoom, my - (my - g.pan[1]) * z / g.zoom]; g.zoom = z; apply(); }, { passive: false });
+    svg.addEventListener('keydown', e => {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && editable) { const n = g.nodes.find(x => x.id === g.pick); if (n?.at && n.at.step !== 'deliver' && n.kind !== 'trigger') { e.preventDefault(); graphChange(g, m => { delete ownSteps(m, n.at)[n.at.step]; }, null); } }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && g.undo?.length) { e.preventDefault(); undo(); }
+    });
+    const undo = () => { const prev = g.undo.pop(); g.model = prev; graphCall(g, 'preview', { model: JSON.stringify(prev) }); };
+    const fit = () => { const box = svg.getBoundingClientRect(); const xs = Object.values(P).map(p => p[0]), ys = Object.values(P).map(p => p[1]); if (!xs.length || !box.width) return; const w = Math.max(...xs) + W - Math.min(...xs) + 60, hh = Math.max(...ys) + H - Math.min(...ys) + 80; g.zoom = Math.min(1.4, Math.max(0.3, Math.min(box.width / w, box.height / hh))); g.pan = [30 - Math.min(...xs) * g.zoom, 40 - Math.min(...ys) * g.zoom]; apply(); };
+    const picked = g.nodes.find(n => n.id === g.pick);
+    const pickedGroup = g.groups.find(x => x.id === g.pickGroup);
+    const d = picked?.detail || {};
+    const closeSide = () => { g.pick = null; g.pickGroup = null; render(); };
+    const side = picked ? h('aside', { class: 'gv-side' },
+      h('div', { class: 'row' }, h('strong', { class: 'mono' }, say(picked.label)), picked.at ? h('span', { class: 'faint small' }, (g.model?.stages?.[picked.at.stage]?.name || '') + (picked.at.lane ? ' · ' + picked.at.lane : '')) : null, h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
+      d.what && d.what !== picked.label ? h('p', { class: 'muted small', style: 'margin:0' }, d.what) : null,
+      picked.at?.own === 'stage' && picked.at.lane ? h('p', { class: 'small faint', style: 'margin:0' }, T('Shared by every lane of the track.', 'Partagée par toutes les voies de la piste.')) : null,
+      editable && picked.at ? graphStepPanel(g, picked) : h('div', { class: 'stack sm' }, d.how ? h('pre', { class: 'gv-code' }, d.how) : null),
+      h('div', { class: 'small faint' }, T('Incoming: ', 'Entrées : ') + g.edges.filter(e => e[1] === picked.id).length + T(' · outgoing: ', ' · sorties : ') + g.edges.filter(e => e[0] === picked.id).length))
+      : pickedGroup && editable ? h('aside', { class: 'gv-side' }, h('div', { class: 'row' }, h('strong', null, say(pickedGroup.label)), h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), graphGroupPanel(g, pickedGroup)) : null;
+    const close = async () => { if (g.dirty && !await ask({ title: T('Close the graph?', 'Fermer le graphe ?'), text: T('The changes are not written into ci/ci.yml.', 'Les modifications ne sont pas écrites dans ci/ci.yml.'), confirm: T('Close', 'Fermer'), danger: true })) return; S.graph = null; render(); };
+    const problems = g.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, g.problems.slice(0, 4).join(' · ') + (g.problems.length > 4 ? ' …' : ''))) : null;
+    const wrap = h('div', { class: 'gv', role: 'dialog', 'aria-label': g.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
+      h('div', { class: 'gv-head' }, ic('flow'), h('strong', null, g.title), g.editor ? pluginBadge((S.plugins?.items || []).find(x => x.id === g.editor.plugin)?.name || g.editor.plugin) : null, g.version ? tag('v' + g.version) : null, g.dirty ? state(T('not written', 'non écrit'), 'warn') : g.saved ? state(T('written', 'écrit'), 'ok') : null, g.busy ? h('span', { class: 'faint small' }, T('updating…', 'mise à jour…')) : null, ...(g.notes || []).slice(0, 2).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+        h('span', { class: 'gv-legend small faint' }, ...['verify', 'security', 'deliver', 'docs'].map(k => h('span', null, h('i', { class: 'gv-key ' + k }), STAGE[k]))),
+        editable ? btn(T('Add a track', 'Ajouter une piste'), async () => {
+          const r = await ask({ title: T('New track', 'Nouvelle piste'), text: T('Tracks run one after the other; the new one runs last.', 'Les pistes s’exécutent l’une après l’autre ; la nouvelle passe en dernier.'), fields: [{ id: 'a', label: T('Name', 'Nom'), required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/, patternHint: T('lowercase letters, digits, -', 'minuscules, chiffres, -') }], confirm: T('Add', 'Ajouter') });
+          if (r && !g.model.stages.some(s => s.name === r.a)) graphChange(g, m => { m.stages.push({ name: r.a, steps: { deliver: { skip: T('nothing to deliver yet', 'rien à livrer pour l’instant') } } }); });
+        }, { icon: 'plus', small: true }) : null,
+        editable && g.undo?.length ? btn('', undo, { icon: 'refresh', small: true, kind: 'quiet', title: T('Undo (Ctrl+Z)', 'Annuler (Ctrl+Z)') }) : null,
+        btn(T('Fit', 'Ajuster'), fit, { icon: 'compass', small: true }), btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = {}; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
+        g.file ? btn(T('Open ci/ci.yml', 'Ouvrir ci/ci.yml'), () => post('open:workspaceFile', { file: g.file }), { icon: 'edit', small: true }) : null,
+        editable && g.dirty ? btn(T('Discard', 'Abandonner'), () => { g.undo = []; graphCall(g, 'graph'); }, { small: true }) : null,
+        editable ? btn(T('Write ci/ci.yml', 'Écrire ci/ci.yml'), () => graphCall(g, 'apply', { model: JSON.stringify(g.model) }), { icon: 'check', small: true, kind: 'primary', disabled: !g.dirty || !!g.problems?.length || g.busy }) : null,
+        btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
+      problems,
+      g.legacy && g.dirty ? h('div', { class: 'gv-problems small faint' }, ic('info'), h('span', null, T('Writing moves ci/ci.yml to version 3 (tracks); its comments are replaced by the standard header.', 'L’écriture passe ci/ci.yml en version 3 (pistes) ; ses commentaires sont remplacés par l’en-tête standard.'))) : null,
+      h('div', { class: 'gv-body' }, g.nodes.length ? svg : h('div', { class: 'empty' }, ic('flow'), h('h3', null, T('Nothing to draw', 'Rien à dessiner')), ...(g.notes || []).map(x => h('p', null, x))), side),
+      editable ? h('div', { class: 'gv-foot small faint' }, T('Click a step to edit it, a frame to add a step or lanes; drag a check into another frame to move it; Delete removes the selected step.', 'Cliquez une étape pour la modifier, un cadre pour ajouter une étape ou des voies ; glissez un contrôle dans un autre cadre pour le déplacer ; Suppr retire l’étape choisie.')) : null);
+    if (!g.fitted && g.nodes.length) { g.fitted = true; queueMicrotask(fit); }
+    return wrap;
+  }
+
+  /** The public repository of the plugins: where it stands and the button that creates, clones and writes it. */
+  function pluginsRepoCard() {
+    const p = S.pluginsRepo;
+    if (!p || p.error) return null;
+    const forgeState = p.forge.exists === null ? state(T('forge not checked', 'forge non vérifiée'), 'off') : p.forge.exists ? state(T('on ', 'sur ') + p.forge.label + (p.forge.private ? T(' (private)', ' (privé)') : ''), p.forge.private ? 'warn' : 'ok') : state(T('missing on ', 'absent sur ') + (p.forge.label || T('the forge', 'la forge')), 'warn');
+    const cloneState = state(p.cloned ? T('cloned', 'cloné') : p.listed ? T('listed, not cloned', 'listé, non cloné') : T('not in repos.txt', 'absent de repos.txt'), p.cloned ? 'ok' : 'warn');
+    const behind = p.plugins.filter(x => x.published !== x.version);
+    const upToDate = p.cloned && p.changes === 0 && !behind.length;
+    const upState = !p.cloned ? null : state(upToDate ? T('up to date', 'à jour') : (p.changes || 0) + T(' file(s) to write', ' fichier(s) à écrire') + (behind.length ? ' · ' + behind.length + T(' version(s) to publish', ' version(s) à publier') : ''), upToDate ? 'ok' : 'warn');
+    const label = p.forge.exists === false ? T('Create on the forge and write', 'Créer sur la forge et écrire') : !p.cloned ? T('Clone and write', 'Cloner et écrire') : upToDate ? T('Write again', 'Réécrire') : T('Update the plugins repository', 'Mettre à jour le dépôt des plugins');
+    return panel({ title: T('Public repository of the plugins', 'Dépôt public des plugins'), sub: p.plugins.length + T(' plugin(s) → ', ' plugin(s) → ') + p.name + (p.updated ? ' · ' + ago(p.updated) : ''),
+      actions: [btn('', () => post('plugin:repo'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Check on the forge', 'Vérifier sur la forge') }), p.forge.url ? btn('', () => post('open:url', { url: p.forge.url }), { icon: 'external', kind: 'quiet', small: true, title: p.forge.url }) : null, p.cloned ? btn(T('Open', 'Ouvrir'), () => repo?.openByName(p.name, 'source'), { small: true }) : null, btn(label, () => post('plugin:publish'), { icon: 'upload', kind: upToDate ? '' : 'primary', small: true })] },
+      h('div', { class: 'panel-b stack sm' },
+        h('div', { class: 'row' }, forgeState, cloneState, upState, p.forge.error ? h('span', { class: 'faint small ellipsis' }, p.forge.error) : null),
+        h('div', { class: 'row' }, ...p.plugins.map(x => tag(x.id + ' ' + x.version + (x.published && x.published !== x.version ? ' (' + x.published + T(' published', ' publié') + ')' : !x.published && p.cloned ? T(' · new', ' · nouveau') : '')))),
+        p.stale.length ? note(T('Changed since they were published, with the same version: ', 'Modifiés depuis leur publication, avec la même version : ') + p.stale.join(', ') + T('. Writing offers to raise their version.', '. L’écriture propose de monter leur version.'), 'warn') : null,
+        h('span', { class: 'faint small' }, T('Each plugin goes to plugins/<id>/ with catalog.json (versions, SHA-256). The repository is managed like the others: review, commit, versions. Elsewhere: corral plugin install <url>#plugins/<id>.', 'Chaque plugin va dans plugins/<id>/ avec catalog.json (versions, SHA-256). Le dépôt se gère comme les autres : relecture, commit, versions. Ailleurs : corral plugin install <url>#plugins/<id>.'))));
+  }
+  function pluginsScreen() {
+    S.pluginTab ||= 'plugins';
+    const tabsRow = segmented([{ id: 'plugins', label: T('Plugins', 'Plugins') }, { id: 'connectors', label: T('Connectors', 'Connecteurs') }], S.pluginTab, v => { S.pluginTab = v; if (v === 'connectors') { post('connector:list'); post('plugin:list'); } render(); });
+    if (S.pluginTab === 'connectors') return h('div', { class: 'stack' }, h('div', { class: 'toolbar' }, tabsRow, h('span', { class: 'grow' }), btn('', () => post('connector:list'), { icon: 'refresh', kind: 'quiet', title: t('refresh') })), connectorsView());
+    const list = S.plugins?.items;
+    const res = S.pluginResult;
+    const resPlugin = res && list?.find(p => p.id === res.id);
+    const resultPanel = res ? panel({ title: (resPlugin?.name || res.id) + ' · ' + ((resPlugin?.commands || []).find(c => c.id === res.command)?.title || res.command), actions: [pluginBadge(resPlugin?.name || res.id), btn('', () => { S.pluginResult = null; render(); }, { icon: 'x', kind: 'quiet', small: true, title: t('close') })] },
+      res.running && !res.value ? empty('play', T('Running…', 'En cours…'), T('The output also goes to the terminal at the bottom.', 'La sortie va aussi dans le terminal en bas.')) : res.value?.rows?.length ? rows(...res.value.rows.map(r => row({ icon: r.state === 'ok' ? 'check' : r.state === 'bad' ? 'warn' : r.state === 'warn' ? 'info' : 'dot', title: r.name, sub: [r.status ? state(r.status, r.state || '') : null, r.detail ? h('span', { class: 'mono ellipsis' }, r.detail) : null] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('Done: see the terminal for the details.', 'Terminé : voir le terminal pour le détail.'))) : null;
+    return h('div', { class: 'stack' },
+      h('div', { class: 'toolbar' },
+        tabsRow,
+        btn(T('New plugin', 'Nouveau plugin'), () => post('plugin:new'), { icon: 'plus', kind: 'primary' }),
+        btn(T('Install', 'Installer'), () => post('plugin:install'), { icon: 'download' }),
+        h('span', { class: 'grow' }),
+        btn(T('Publish the plugins', 'Publier les plugins'), () => post('plugin:publish'), { icon: 'upload', title: T('Into the public repository of plugins (corral.plugins)', 'Dans le dépôt public des plugins (corral.plugins)') }),
+        btn('', () => post('plugin:list'), { icon: 'refresh', kind: 'quiet', title: t('refresh') })),
+      note(T('Plugins add commands to Corral through its API. corral.plugins.json, in the starter folder, records which ones are enabled and the SHA-256 of their files: the whole fleet runs the same plugins, and a plugin whose files changed waits for a new approval. Each command runs in its own process.', 'Les plugins ajoutent des commandes à Corral par son API. corral.plugins.json, dans le dossier de départ, note lesquels sont activés et le SHA-256 de leurs fichiers : toute la flotte lance les mêmes plugins, et un plugin dont les fichiers ont changé attend une nouvelle approbation. Chaque commande tourne dans son propre processus.')),
+      pluginsRepoCard(),
+      resultPanel,
+      !list ? panel({}, empty('layers', t('loading'), '')) : !list.length ? panel({}, empty('layers', T('No plugin', 'Aucun plugin'), T('Write one, or install one from a Git repository.', 'Écrivez-en un, ou installez-en un depuis un dépôt Git.'))) :
+        h('div', { class: 'stack' }, ...list.map(p => {
+          const [label, tone] = PLUGIN_STATE[p.state] || [p.state, ''];
+          return panel({ title: p.name, sub: p.version + ' · ' + (p.origin === 'builtin' ? T('built-in', 'intégré') : T('starter folder', 'dossier de départ')) + (p.source?.git ? ' · ' + p.source.git : ''),
+            actions: [state(label, tone), p.state === 'enabled' ? btn(T('Disable', 'Désactiver'), () => post('plugin:disable', { id: p.id }), { small: true }) : (p.state === 'disabled' || p.state === 'approve') ? btn(p.state === 'approve' ? T('Approve', 'Approuver') : T('Enable', 'Activer'), () => post('plugin:enable', { id: p.id }), { small: true, kind: 'primary' }) : null, btn('', () => post('plugin:open', { id: p.id }), { icon: 'edit', kind: 'quiet', small: true, title: T('Open', 'Ouvrir') }), p.origin === 'starter' ? btn('', () => post('plugin:remove', { id: p.id }), { icon: 'trash', kind: 'quiet', small: true, title: T('Remove (kept in the backups)', 'Retirer (gardé dans les sauvegardes)') }) : null] },
+            h('div', { class: 'panel-b stack sm' },
+              p.description ? h('p', { class: 'muted', style: 'margin:0' }, p.description) : null,
+              p.problems?.length ? note(p.problems.join(' · '), 'bad') : null,
+              h('div', { class: 'row' }, h('span', { class: 'small faint' }, T('May use: ', 'Peut utiliser : ')), ...(p.permissions.length ? p.permissions.map(x => tag(PERMISSION_LABEL[x] || x)) : [h('span', { class: 'small faint' }, T('nothing beyond its output', 'rien d’autre que sa sortie'))]))),
+            p.commands.some(c => !c.hidden) ? rows(...p.commands.filter(c => !c.hidden).map(c => row({ icon: 'play', title: c.title, sub: [c.description ? h('span', { class: 'ellipsis' }, c.description) : null, h('code', { class: 'faint' }, 'corral plugin run ' + p.id + ' ' + c.id)], actions: [btn(T('Run', 'Lancer'), () => runPluginCommand(p, c), { small: true, disabled: p.state !== 'enabled' })] }))) : null);
+        })));
+  }
+
+  // ---- assistant ------------------------------------------------------------------------------------------------------
+  const aiMd = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
+  function aiSend(text) {
+    const value = (text ?? S.aiDraft ?? '').trim();
+    if (!value || S.aiRunning) return;
+    post('ai:send', { text: value, attachments: (S.aiFiles || []).map(f => ({ path: f.path })), repo: repo?.selected() || '', context: S.aiContext !== false });
+    S.aiDraft = ''; S.aiFiles = []; S.aiRunning = true;
+    render();
+  }
+  function assistantScreen() {
+    const a = S.ai;
+    const view = S.aiView || [];
+    const bubble = v => {
+      if (v.role === 'user') return h('div', { class: 'ai-msg user' }, h('div', { class: 'ai-text' }, v.text), v.attachments?.length ? h('div', { class: 'ai-files' }, ...v.attachments.map(n => tag(n))) : null);
+      if (v.role === 'tool') return h('details', { class: 'ai-tool ' + (v.state || '') }, h('summary', null, ic(v.state === 'running' ? 'refresh' : v.state === 'bad' ? 'warn' : 'check'), h('code', null, v.name === 'corral' ? 'corral ' + (v.args?.line || '') : v.name + ' ' + JSON.stringify(v.args || {}).slice(0, 120))), v.result ? h('pre', null, v.result) : null);
+      if (v.role === 'error') return note(v.text, 'bad');
+      const el = h('div', { class: 'ai-text md' });
+      if (aiMd) el.innerHTML = aiMd.render(v.text || ''); else el.textContent = v.text;
+      return h('div', { class: 'ai-msg assistant' }, el);
+    };
+    const SUGGEST = [T('Where does the fleet stand?', 'Où en est la flotte ?'), T('Which repositories are not conform, and why?', 'Quels dépôts ne sont pas conformes, et pourquoi ?'), T('What changed since the last release of the current repository?', 'Qu’est-ce qui a changé depuis la dernière version du dépôt courant ?'), T('Set up my work environment for this repository', 'Mets en place mon environnement de travail pour ce dépôt')];
+    const log = h('div', { class: 'ai-log', id: 'ai-log' }, view.length ? view.map(bubble) : h('div', { class: 'ai-empty' }, ic('sparkles'), h('h3', null, T('Ask Corral', 'Demandez à Corral')), h('p', { class: 'muted' }, T('The assistant knows the workspace and the commands of Corral, and acts with them; what changes something waits for your confirmation.', 'L’assistant connaît l’espace de travail et les commandes de Corral, et agit avec ; ce qui modifie quelque chose attend votre confirmation.')), h('div', { class: 'ai-suggest' }, ...SUGGEST.map(s => btn(s, () => aiSend(s), { small: true })))),
+      S.aiRunning ? h('div', { class: 'ai-thinking' }, h('span', { class: 'dot-pulse' }), T('Working…', 'En cours…')) : null);
+    const input = h('textarea', { class: 'input ai-input', id: 'ai-input', rows: 3, placeholder: a?.hasKey ? T('Ask, or describe a task (Enter to send, Shift+Enter for a new line)', 'Une question ou une tâche (Entrée pour envoyer, Maj+Entrée pour une ligne)') : T('Set the key of the provider first (on the right).', 'Définissez d’abord la clé du fournisseur (à droite).'), oninput: e => { S.aiDraft = e.target.value; }, onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); aiSend(e.target.value); } } });
+    input.value = S.aiDraft || '';
+    const files = S.aiFiles || [];
+    const composer = h('div', { class: 'ai-composer' },
+      files.length ? h('div', { class: 'ai-files' }, ...files.map(f => h('span', { class: 'tag' }, f.name, h('button', { class: 'link', title: t('close'), onclick: () => { S.aiFiles = files.filter(x => x !== f); render(); } }, '×')))) : null,
+      input,
+      h('div', { class: 'row' },
+        btn(T('Attach', 'Joindre'), () => post('ai:attach'), { icon: 'plus', small: true, kind: 'quiet' }),
+        btn(T('Project files', 'Fichiers du projet'), () => post('ai:reference', { repo: repo?.selected() || '' }), { icon: 'docs', small: true, kind: 'quiet' }),
+        h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: S.aiContext !== false, onchange: e => { S.aiContext = e.target.checked; } }), h('span', null, T('Corral context', 'Contexte Corral'))),
+        h('span', { class: 'grow' }),
+        btn(T('Send', 'Envoyer'), () => aiSend(), { icon: 'sparkles', kind: 'primary', disabled: S.aiRunning || !a?.hasKey })));
+    const models = a ? [...new Set([...(a.models?.[a.provider] || []), a.model].filter(Boolean))] : [];
+    const side = h('div', { class: 'stack' },
+      panel({ title: T('Model', 'Modèle'), sub: a ? a.label : '' }, h('div', { class: 'panel-b stack sm' },
+        a ? field(T('Provider', 'Fournisseur'), h('select', { class: 'input', id: 'ai-provider', onchange: e => { const m = a.models?.[e.target.value]?.[0] || ''; post('ai:model', { provider: e.target.value, model: m }); } }, ...a.providers.map(p => h('option', { value: p.id, selected: p.id === a.provider }, p.label)))) : null,
+        a ? field(T('Model', 'Modèle'), h('select', { class: 'input', onchange: async e => { let m = e.target.value; if (m === '+') { const r = await ask({ title: T('Model', 'Modèle'), fields: [{ id: 'm', label: T('Model id', 'Identifiant du modèle'), mono: true, required: true }] }); if (!r) return render(); m = r.m; } post('ai:model', { provider: a.provider, model: m }); } }, ...models.map(m => h('option', { value: m, selected: m === a.model }, m)), h('option', { value: '+' }, T('Another model…', 'Autre modèle…')))) : null,
+        a ? h('div', { class: 'row' }, state(a.hasKey ? T('key: ', 'clé : ') + a.keySource : T('no key', 'pas de clé'), a.hasKey ? 'ok' : 'warn'), h('span', { class: 'grow' }), btn(a.hasKey ? T('Change the key', 'Changer la clé') : T('Set the key', 'Définir la clé'), () => post('ai:key'), { small: true, icon: 'key' })) : h('p', { class: 'muted' }, t('loading')),
+        a?.keyGet ? getLink(a.keyGet, T('Get a key of ', 'Obtenir une clé ') + a.label) : null,
+        h('p', { class: 'small faint', style: 'margin:0' }, T('From corral.ai.json and corral.env (CORRAL_AI_PROVIDER, CORRAL_AI_MODEL, CORRAL_AI_URL). The key stays in VS Code.', 'Depuis corral.ai.json et corral.env (CORRAL_AI_PROVIDER, CORRAL_AI_MODEL, CORRAL_AI_URL). La clé reste dans VS Code.')))),
+      panel({ title: 'Skills', sub: a?.skills?.length ? String(a.skills.length) : '', actions: [btn(T('New', 'Nouveau'), async () => { const r = await ask({ title: T('New skill', 'Nouveau skill'), fields: [{ id: 'where', label: T('Where', 'Où'), type: 'select', value: '', options: [{ value: '', label: T('Starter folder (whole fleet)', 'Dossier de départ (toute la flotte)') }, ...((S.fleet?.repos || []).filter(r => r.cloned).map(r => ({ value: r.name, label: r.name })))] }] }); if (r) post('skill:new', { repo: r.where || '' }); }, { small: true, icon: 'plus' })] },
+        a?.skills?.length ? rows(...a.skills.map(x => row({ icon: 'sparkles', title: x.name, onTitle: () => post('skill:open', { file: x.file }), sub: [h('span', { class: 'mono' }, x.scope), h('span', { class: 'ellipsis' }, x.description)] }))) : h('p', { class: 'muted small', style: 'padding:12px 14px;margin:0' }, T('Instructions for language models, kept in .claude/skills/ of a repository: the assistant loads them when they apply.', 'Des instructions pour modèles de langage, gardées dans .claude/skills/ d’un dépôt : l’assistant les charge quand elles s’appliquent.'))),
+      btn(T('New conversation', 'Nouvelle conversation'), () => { S.aiFiles = []; post('ai:reset'); }, { icon: 'refresh', kind: 'quiet', disabled: S.aiRunning }));
+    return h('div', { class: 'ai-layout' }, h('div', { class: 'ai-main' }, log, composer), side);
+  }
+
+  function outputsScreen() {
+    const o = S.outputs;
+    if (!S.fleet?.where) return noStarter();
+    if (!o) return panel({}, empty('download', t('loading'), ''));
+    const size = n => n < 1024 ? n + ' o' : n < 1048576 ? Math.round(n / 1024) + ' Ko' : (n / 1048576).toFixed(1) + ' Mo';
+    const label = { docs: T('Consolidated documentation', 'Documentation consolidée'), reports: T('Reports', 'Rapports'), backups: T('Backups', 'Sauvegardes'), sketches: T('Notes', 'Notes'), security: T('Security', 'Sécurité'), state: T('State', 'État') };
+    return h('div', { class: 'stack' },
+      h('div', { class: 'toolbar' }, h('span', { class: 'mono muted small ellipsis grow' }, o.root), btn(T('Show the folder', 'Afficher le dossier'), () => post('out:reveal', { path: o.root + '/docs' }), { icon: 'folder' }), btn('', () => post('out:list'), { icon: 'refresh', kind: 'quiet', title: t('refresh') })),
+      note(T('Everything Corral generates goes here, outside the repositories: browse it, zip it, share it. Secrets never do.', 'Tout ce que Corral génère arrive ici, hors des dépôts : à parcourir, zipper, partager. Jamais de secrets.')),
+      ...o.kinds.filter(k => k.entries.length || k.kind === 'docs' || k.kind === 'reports').map(k => panel({ title: label[k.kind] || k.kind, sub: k.entries.length ? String(k.entries.length) : '' },
+        k.entries.length ? rows(...k.entries.slice(0, 40).map(e => row({
+          icon: e.dir ? 'folder' : e.name.endsWith('.md') ? 'docs' : 'dot', title: e.name, mono: !e.dir,
+          sub: [h('span', null, ago(e.mtime)), e.dir ? null : h('span', null, size(e.size))],
+          actions: k.kind === 'docs' && e.dir ? [btn('HTML', () => post('out:open', { path: e.path + '/README.html' }), { small: true }), btn('Markdown', () => post('out:open', { path: e.path + '/README.md' }), { small: true, kind: 'quiet' }), btn('', () => post('out:reveal', { path: e.path + '/README.md' }), { icon: 'folder', kind: 'quiet', small: true, title: T('Show', 'Afficher') })] : [btn(T('Open', 'Ouvrir'), () => post('out:open', { path: e.path }), { small: true, disabled: e.dir }), btn('', () => post('out:reveal', { path: e.path }), { icon: 'folder', kind: 'quiet', small: true, title: T('Show', 'Afficher') })],
+        }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, k.kind === 'docs' ? T('Nothing yet: Documents → Consolidated documentation.', 'Rien pour l’instant : Documents → Documentation consolidée.') : T('Nothing yet.', 'Rien pour l’instant.')))));
+  }
+
+  // ---- quick search ----------------------------------------------------------------------------------------------------------
+  function openPalette() { S.palette = true; render(); setTimeout(() => document.getElementById('palette-q')?.focus(), 20); }
+  function palette() {
+    const q = h('input', { class: 'input', id: 'palette-q', placeholder: t('search.hint'), autocomplete: 'off' });
+    const list = h('div', { class: 'palette-list' });
+    let items = [], at = 0;
+    const paint = () => {
+      const v = q.value.toLowerCase();
+      items = [
+        ...SCREENS.filter(shown).filter(s => t('nav.' + s.id).toLowerCase().includes(v) || s.id.includes(v)).map(s => ({ icon: s.icon, label: t('nav.' + s.id), sub: t('desc.' + s.id), run: () => go(s.id) })),
+        ...(repo?.repositories() || []).filter(r => r.name.toLowerCase().includes(v)).map(r => ({ icon: 'source', label: r.name, sub: t('repo.pick'), run: () => { repo.select(r.id); go('source'); } })),
+        ...S.commands.filter(c => ('corral ' + c.words.join(' ')).includes(v) || c.text.toLowerCase().includes(v)).slice(0, 12).map(c => ({ icon: 'terminal', label: 'corral ' + c.words.join(' '), sub: c.text, run: () => { S.dock = true; keep(); render(); term.fill('corral ' + c.words.join(' ') + ' '); } })),
+      ].slice(0, 30);
+      at = Math.min(at, Math.max(0, items.length - 1));
+      list.replaceChildren(...items.map((it, i) => h('button', { class: 'pal-item' + (i === at ? ' on' : ''), onclick: () => close(it) }, ic(it.icon), h('div', null, h('strong', null, it.label), h('small', null, it.sub)))));
+      list.children[at]?.scrollIntoView({ block: 'nearest' });
+    };
+    const close = it => { S.palette = false; render(); it?.run(); };
+    q.addEventListener('input', () => { at = 0; paint(); });
+    q.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); paint(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); close(items[at]); }
+      else if (e.key === 'Escape') close();
+    });
+    paint();
+    return h('div', { class: 'overlay', onpointerdown: e => { if (e.target.classList.contains('overlay')) close(); } }, h('div', { class: 'floating dialog', role: 'dialog', 'aria-label': t('search') }, h('label', { class: 'search-field wide' }, ic('search'), q), list));
+  }
+
+  // ---- render ---------------------------------------------------------------------------------------------------------------
+  function content() {
+    let sc = screenOf(S.screen);
+    if (!shown(sc)) { S.screen = 'home'; sc = screenOf('home'); }
+    if (sc.repo) return repo ? repo.draw(sc.id) : empty('source', t('repo.none'), '');
+    return ({ home: homeScreen, fleet: fleetScreen, conformity: conformityScreen, env: envScreen, vault: vaultScreen, terminal: terminalScreen, commands: commandsScreen, scripts: scriptsScreen, history: historyScreen, outputs: outputsScreen, plugins: pluginsScreen, assistant: assistantScreen, style: styleScreen })[sc.id]();
+  }
+  function render() {
+    const scroll = document.querySelector('.shell-body')?.scrollTop || 0;
+    // a rich text block keeps its DOM between renders: its caret is put back after
+    const sel = window.getSelection();
+    const keepEl = document.activeElement?.closest?.('[data-keep]') || null;
+    const keepRange = keepEl && sel.rangeCount ? sel.getRangeAt(0) : null;
+    closeFloating();
+    repo?.beforeRender?.();
+    const main = h('div', { class: 'main' }, topbar(), h('div', { class: 'progress' + (S.busy || repo?.busy() ? ' on' : '') }),
+      h('div', { class: 'shell-body', id: 'content' }, h('div', { class: 'page' + (S.screen === 'terminal' ? ' full' : '') }, content())));
+    if (S.dock && S.screen !== 'terminal') main.append(h('div', { class: 'dock' }, h('div', { class: 'dock-h' }, ic('terminal'), h('span', null, t('dock.title')), h('span', { class: 'grow' }), btn('', () => term.clear(), { icon: 'trash', kind: 'quiet', small: true, title: t('term.clear') }), btn('', () => { S.dock = false; keep(); render(); }, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), term.el));
+    root.replaceChildren(h('div', { class: 'app' }, rail(), main), toastBox);
+    if (keepEl?.isConnected) { keepEl.focus({ preventScroll: true }); if (keepRange) { sel.removeAllRanges(); sel.addRange(keepRange); } }
+    if (S.palette) root.append(palette());
+    if (S.graph) root.append(graphView(S.graph));
+    queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
+  }
+  function renderKeepFocus() {
+    const a = document.activeElement;
+    const id = a?.id, start = a?.selectionStart, end = a?.selectionEnd;
+    render();
+    if (id) { const el = document.getElementById(id); if (el) { el.focus(); try { el.setSelectionRange(start, end); } catch { /* not a text field */ } } }
+  }
+  const typing = () => document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.id;
+
+  // ---- messages ----------------------------------------------------------------------------------------------------------------
+  window.addEventListener('message', e => {
+    const m = e.data;
+    if (repo?.receive(m)) return;
+    switch (m?.type) {
+      case 'fleet': S.fleet = m; applyLook(m.appearance); typing() ? renderKeepFocus() : render(); break;
+      case 'env': S.env = m; renderKeepFocus(); break;
+      case 'busy': S.busy = m.busy; document.querySelector('.progress')?.classList.toggle('on', S.busy || !!repo?.busy()); break;
+      case 'toast': toast(m.text, m.tone); break;
+      case 'navigate': go(m.screen); break;
+      case 'term:out': term.write(m.text, m.tone); break;
+      case 'term:done': term.done(); break;
+      case 'term:clear': term.clear(); break;
+      case 'term:completions': term.complete(m.line, m.items); break;
+      case 'term:commands': S.commands = m.commands; if (S.screen === 'commands') renderKeepFocus(); break;
+      case 'scripts': S.scripts = m.scripts; if (S.screen === 'scripts') render(); break;
+      case 'history': S.history = m.rows; if (S.screen === 'history') render(); break;
+      case 'conformity': S.conformity = { ...S.conformity, [m.repo]: m.rows }; S.openRepo = m.repo; if (S.screen === 'conformity') render(); break;
+      case 'conformity:all': S.conformity = m.results || {}; if (S.screen === 'conformity') render(); break;
+      case 'vault:value': { const id = m.scope + '|' + m.key + '|' + m.env; if (m.value === undefined) delete S.revealed[id]; else S.revealed[id] = m.value ?? '∅'; render(); break; }
+      case 'vault:resolved': S.resolved = m; render(); break;
+      case 'remote:repos': S.remote = m; if (S.screen === 'fleet') render(); break;
+      case 'outputs': S.outputs = m; if (S.screen === 'outputs') render(); break;
+      case 'look:catalog': S.look = m.data; if (!S.lookDraft || m.data?.saved || S.lookPack !== m.data?.dir) S.lookDraft = null; S.lookPack = m.data?.dir; if (S.screen === 'style') render(); break;
+      case 'plugins:repo': S.pluginsRepo = m.data; if (S.screen === 'plugins') render(); break;
+      case 'public:state': S.publicState = m.data; if (S.screen === 'fleet') render(); break;
+      case 'connectors': S.connectors = m; if (S.screen === 'plugins') render(); break;
+      case 'plugins': S.plugins = m; if (S.screen === 'plugins') render(); break;
+      case 'plugin:result': {
+        const v = m.value?.view;
+        if (m.quiet) {
+          const g = S.graph;
+          if (!g) break;
+          if (m.error) { g.busy = false; render(); break; }
+          if (v?.kind === 'graph' && v.repo === g.repo) {
+            const keep = { pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
+            S.graph = { ...v, ...keep, pos: { ...(v.pos || {}), ...keep.pos } };
+            if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
+            render();
+          }
+          break;
+        }
+        S.pluginResult = m;
+        if (v?.kind === 'graph') { S.graph = { ...v, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (S.screen === 'plugins') render();
+        break;
+      }
+      case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;
+      case 'ai:view': S.aiView = m.view; S.aiRunning = m.running; if (S.screen === 'assistant') { renderKeepFocus(); requestAnimationFrame(() => { const l = document.getElementById('ai-log'); if (l) l.scrollTop = l.scrollHeight; }); } break;
+      case 'ai:attached': S.aiFiles = [...(S.aiFiles || []), ...m.files.filter(f => !(S.aiFiles || []).some(x => x.path === f.path))]; if (S.screen === 'assistant') renderKeepFocus(); break;
+      case 'run:doctor': post('conform:all'); break;
+      default: break;
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+    if (e.ctrlKey && e.key === '`') { e.preventDefault(); S.dock = !S.dock; keep(); render(); if (S.dock) focusTerm(); }
+  });
+
+  render();
+  post('fleet:refresh');
+  post('term:help');
+  post('script:list');
+  post('conform:get');
+  post('plugin:list');
+  repo?.start();
+  load(screenOf(S.screen));
+})();
