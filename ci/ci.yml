@@ -1,10 +1,13 @@
 # The pipeline of the Corral extension, read by Corral: `corral ci generate` writes .github/workflows/release.yml from it.
-# A version tag (vX.Y.Z) publishes the extension: Visual Studio Marketplace through Trusted Publishing (no token),
-# Open VSX with the secret OVSX_PAT. A prerelease tag (alpha, beta, rc) is published as a pre-release.
+# A version tag (vX.Y.Z, or Actions > Run workflow) makes the GitHub release with the .vsix, the sources and SHA256SUMS
+# (track github), then publishes to the registries named by the repository variable CORRAL_VSCODE_REGISTRIES
+# (track marketplace): Visual Studio Marketplace through Trusted Publishing (no token), Open VSX with the secret
+# OVSX_PAT. A prerelease tag (alpha, beta, rc) is published as a pre-release.
 version: 3
 kind: generic
 tracks:
-  main:
+  # 1. the GitHub release: tests, the .vsix, the sources and SHA256SUMS attached; nothing to set up
+  github:
     steps:
       install:
         skip: "no runtime dependency: the extension is plain CommonJS"
@@ -17,5 +20,21 @@ tracks:
       deliver:
         use: ci/lib/vscode-marketplace
         with:
-          registries: marketplace,openvsx
+          registries: none
+  # 2. the registries, after the release: the repository variable CORRAL_VSCODE_REGISTRIES says which ones
+  #    (marketplace,openvsx) once they are set up (Trusted Publishing policy of the publisher, secret OVSX_PAT);
+  #    not set: nothing is published and the track passes
+  marketplace:
+    steps:
+      install:
+        skip: "no runtime dependency: the extension is plain CommonJS"
+      test:
+        skip: tested by the github track
+      build:
+        skip: packaged again by the deliver step
+      deliver:
+        use: ci/lib/vscode-marketplace
+        with:
+          registries: ${{ vars.CORRAL_VSCODE_REGISTRIES }}
+          assets: "false"
           ovsx-token: ${{ secrets.OVSX_PAT }}

@@ -3,21 +3,22 @@
   "title": "VS Code extension: Marketplace and Open VSX",
   "description": "Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing, no token) and to Open VSX (free, for VSCodium, Cursor, Windsurf, Gitpod). A prerelease tag (alpha, beta, rc) is published as a pre-release. A version already published is skipped; a registry not set up (no Trusted Publishing policy, no OVSX_PAT) or refusing skips with a warning instead of failing the release (required: true to make it fail).",
   "step": "deliver",
-  "version": 2,
+  "version": 3,
   "needs": "Marketplace: a publisher (https://marketplace.visualstudio.com/manage, free) and a Trusted Publishing policy for this repository and its release workflow (Publisher, Trusted Publishing, Create). Open VSX: an account linked to GitHub, the namespace of the publisher (npx ovsx create-namespace <publisher> -p <token>) and the secret OVSX_PAT. Versions are major.minor.patch only: the Marketplace refuses semver prerelease suffixes",
   "thirdParty": [],
   "permissions": [
     "id-token: write"
   ],
   "inputs": {
-    "registries": "marketplace, openvsx or both, comma separated (default marketplace,openvsx)",
+    "registries": "marketplace, openvsx (comma separated); empty or none: nothing published, the step passes (a repository variable not set yet)",
     "ovsx-token": "pass it as ${{ secrets.OVSX_PAT }} (Open VSX, https://open-vsx.org/user-settings/tokens)",
     "vsce-token": "optional: a Marketplace personal access token, only where Trusted Publishing is not available (GitLab); pass it as ${{ secrets.VSCE_PAT }}",
     "working-directory": "directory of the extension (default .)",
     "dependencies": "true to package the node_modules dependencies (default false: --no-dependencies)",
     "vsce-version": "@vscode/vsce version (default 4.1.1)",
     "ovsx-version": "ovsx version (default 1.5.0)",
-    "required": "true: a registry not set up or refusing fails the release; false (default): a warning and a line in the summary, the release goes on"
+    "required": "true: a registry not set up or refusing fails the release; false (default): a warning and a line in the summary, the release goes on",
+    "assets": "true (default): the .vsix and the sources attached to the GitHub release; false: another track does it"
   },
   "forges": [
     "github",

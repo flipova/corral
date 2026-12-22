@@ -2,7 +2,7 @@ name: vscode-marketplace
 description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a registry not set up (no Trusted Publishing policy, no token) or refusing skips with a warning, unless required: true.'
 inputs:
   registries:
-    description: 'marketplace, openvsx or both, comma separated'
+    description: 'marketplace, openvsx or both, comma separated; empty or none: nothing published, the step passes (package and attach only)'
     default: 'marketplace,openvsx'
   ovsx-token:
     description: 'Open VSX access token. Pass it as a secret of the environment'
@@ -22,6 +22,9 @@ inputs:
   ovsx-version:
     description: 'ovsx version (npm package)'
     default: '1.5.0'
+  assets:
+    description: 'true (default): the .vsix and the sources go to the GitHub release (with SHA256SUMS); false: not attached (another track does it)'
+    default: 'true'
   required:
     description: 'true: a registry that is not set up or refuses fails the release; false (default): a warning, the release goes on'
     default: 'false'
@@ -39,6 +42,7 @@ runs:
         OVSX_PAT: ${{ inputs.ovsx-token }}
         VSCE_PAT: ${{ inputs.vsce-token }}
         VM_REQUIRED: ${{ inputs.required }}
+        VM_ASSETS: ${{ inputs.assets }}
       run: |
         set -euo pipefail
         [ -n "$OVSX_PAT" ] && echo "::add-mask::$OVSX_PAT"
@@ -54,10 +58,19 @@ runs:
         npx --yes "@vscode/vsce@$VM_VSCE" package "${deps[@]}" "${pre[@]}" --out "$vsix"
         echo "Packaged $publisher.$name $version (${channel})"
         # the files of the GitHub release (attached by the release step of the pipeline): the .vsix and the sources
-        assets="$RUNNER_TEMP/release-assets"; mkdir -p "$assets"
-        cp "$vsix" "$assets/"
-        git archive --format=tar.gz --prefix="$name-$version/" -o "$assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || echo "::notice::no source archive (not a git checkout)"
-        echo "- GitHub release: $name-$version.vsix and $name-$version-source.tar.gz attached, with SHA256SUMS" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        if [ "${VM_ASSETS:-true}" = true ]; then
+          assets="$RUNNER_TEMP/release-assets"; mkdir -p "$assets"
+          cp "$vsix" "$assets/"
+          git archive --format=tar.gz --prefix="$name-$version/" -o "$assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || echo "::notice::no source archive (not a git checkout)"
+          echo "- GitHub release: $name-$version.vsix and $name-$version-source.tar.gz attached, with SHA256SUMS" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        fi
+        # no registry asked (a repository variable not set yet, "none"): nothing is published, nothing fails
+        if [ -z "${VM_REGISTRIES// /}" ] || [ "$VM_REGISTRIES" = none ]; then
+          echo "::notice::no registry asked: nothing published (set the registries, e.g. the repository variable CORRAL_VSCODE_REGISTRIES=marketplace,openvsx, once they are set up)"
+          echo "- Registries: none asked, nothing published" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true
+          exit 0
+        fi
         if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
           echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, the .vsix is only attached to the GitHub release (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
           echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true
