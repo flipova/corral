@@ -1,4 +1,4 @@
-# corral-pipeline v4 kind:generic ci:36de517130fb3825 sha256:67ab9fcdd9f606aa
+# corral-pipeline v4 kind:generic ci:634912341133be60 sha256:0c33e7cfd25b166b
 # Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
 #
 # One pipeline per kind of project (generic here), identical in every repository of that kind, with no logic of its own.
@@ -184,7 +184,6 @@ jobs:
     environment: production
     permissions:
       contents: write
-      id-token: write
     steps:
       - uses: actions/checkout@v6
       - name: the version is the tag
@@ -201,9 +200,30 @@ jobs:
           echo "RELEASE_CHANNEL=$channel" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
       - name: deliver
-        uses: ./ci/lib/vscode-marketplace
-        with:
-          registries: none
+        run: |
+          a="$RUNNER_TEMP/release-assets"; mkdir -p "$a"
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out "$a/corral-$RELEASE_VERSION.vsix"
+          git archive --format=tar.gz --prefix="corral-$RELEASE_VERSION/" -o "$a/corral-$RELEASE_VERSION-source.tar.gz" HEAD
+          ls -l "$a"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-alpha*|*-beta*|*-rc*) flag="--prerelease" ;;
+            *) flag="" ;;
+          esac
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes $flag
+          fi
+          # files a step of the delivery left in $RUNNER_TEMP/release-assets (a .vsix, an archive...): attached, with SHA256SUMS
+          a="$RUNNER_TEMP/release-assets"
+          if [ -d "$a" ] && [ -n "$(ls -A "$a")" ]; then
+            (cd "$a" && rm -f SHA256SUMS && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS)
+            gh release upload "$GITHUB_REF_NAME" "$a"/* --clobber
+            echo "Attached: $(ls "$a" | tr '\n' ' ')"
+          fi
+
   deliver-marketplace:
     name: marketplace · deliver (production)
     needs: deliver-github
@@ -285,7 +305,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Pages off (Settings > Pages > Source: GitHub Actions not chosen yet): said, not failed; the site is in the docs artifact
+      - id: enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled on $GITHUB_REPOSITORY: nothing deployed. Turn it on in Settings > Pages > Source: GitHub Actions, then run the release again."
+          fi
       - id: deployment
+        if: steps.enabled.outputs.on == 'true'
         uses: actions/deploy-pages@v4
 
   summary:

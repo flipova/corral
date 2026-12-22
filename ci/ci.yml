@@ -27,10 +27,13 @@ tracks:
           build: "node ../scripts/build-site.cjs && npm run build"
           output: build
           node-version: "22"
+      # built here, not by the registry library: the .vsix and the sources attached to the GitHub release, with SHA256SUMS
       deliver:
-        use: ci/lib/vscode-marketplace
-        with:
-          registries: none
+        run: |
+          a="$RUNNER_TEMP/release-assets"; mkdir -p "$a"
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out "$a/corral-$RELEASE_VERSION.vsix"
+          git archive --format=tar.gz --prefix="corral-$RELEASE_VERSION/" -o "$a/corral-$RELEASE_VERSION-source.tar.gz" HEAD
+          ls -l "$a"
   # 2. the registries, after the release: the repository variable CORRAL_VSCODE_REGISTRIES says which ones
   #    (marketplace,openvsx) once they are set up (Trusted Publishing policy of the publisher, secret OVSX_PAT);
   #    not set: nothing is published and the track passes

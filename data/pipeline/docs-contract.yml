@@ -22,5 +22,17 @@
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Pages off (Settings > Pages > Source: GitHub Actions not chosen yet): said, not failed; the site is in the docs artifact
+      - id: enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled on $GITHUB_REPOSITORY: nothing deployed. Turn it on in Settings > Pages > Source: GitHub Actions, then run the release again."
+          fi
       - id: deployment
+        if: steps.enabled.outputs.on == 'true'
         uses: actions/deploy-pages@v4

@@ -189,28 +189,10 @@ function splitJobs(text) {
 }
 const renameJob = (lines, name, title) => lines.map((l, i) => (i === 0 ? `  ${name}:` : /^ {4}name: /.test(l) ? l.replace(/^( {4}name: )("?)(.*)$/, `$1$2${title} · $3`) : l));
 const setNeeds = (lines, needs) => lines.map((l) => (/^ {4}needs: /.test(l) ? `    needs: ${needs.length === 1 ? needs[0] : `[${needs.join(', ')}]`}` : l));
-/** The GitHub release is created once, by the last delivery: its step is taken out of the other deliver jobs. */
-function withoutRelease(lines) {
-    const out = [];
-    let skip = false;
-    for (const l of lines) {
-        if (/^ {6}- name: GitHub release$/.test(l)) {
-            skip = true;
-            continue;
-        }
-        if (skip && /^ {6}- /.test(l))
-            skip = false;
-        if (skip && /^ {0,4}\S/.test(l))
-            skip = false;
-        if (!skip)
-            out.push(l);
-    }
-    return out;
-}
 /**
  * Version 3 with several tracks: each track is rendered alone (its lanes as a matrix), then its verify and deliver jobs are taken in
  * order: verify-<track> after the previous verify, deliver-<track> after the previous delivery (the first after the security job and
- * every verify), the GitHub release by the last one. The security and docs jobs (from the first track) run once.
+ * every verify), each with the GitHub release step (created once, files attached by each). The security and docs jobs (from the first track) run once.
  */
 function composeStages(kind, c) {
     const stages = c.stages;
@@ -227,7 +209,9 @@ function composeStages(kind, c) {
         else if (name === 'deliver')
             stages.forEach((s, i) => {
                 const lines2 = setNeeds(renameJob(job(i, 'deliver'), delivers[i], s.name), i ? [delivers[i - 1]] : [...(has('security') ? ['security'] : []), ...verifies]);
-                out.push(...(i < stages.length - 1 ? withoutRelease(lines2) : lines2));
+                // every delivery ends with the GitHub release: the first creates it, each attaches the files it left in
+                // $RUNNER_TEMP/release-assets (a runner does not see the files of another)
+                out.push(...lines2);
             });
         else if (name === 'security')
             out.push(...setNeeds(lines, verifies));
