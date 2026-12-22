@@ -16,10 +16,10 @@
       npx --yes "@vscode/vsce@$vsce_v" package "${deps[@]}" "${pre[@]}" --out "$vsix"
       # GitLab: Marketplace Trusted Publishing is GitHub and Azure Pipelines only, a token (CI/CD variable VSCE_PAT) is needed here
       if [[ ",$registries," == *",marketplace,"* ]]; then
-        if [ -n "${VSCE_PAT:-}" ]; then npx --yes "@vscode/vsce@$vsce_v" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT"; else echo "Marketplace skipped: no VSCE_PAT (Trusted Publishing is not available on GitLab)"; fi
+        if [ -n "${VSCE_PAT:-}" ]; then npx --yes "@vscode/vsce@$vsce_v" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT" || { [ "${INPUT_REQUIRED:-false}" = true ] && exit 1; echo "WARNING: Marketplace refused VSCE_PAT, skipped"; }; else echo "Marketplace skipped: no VSCE_PAT (Trusted Publishing is not available on GitLab)"; fi
       fi
       if [[ ",$registries," == *",openvsx,"* ]]; then
-        if [ -n "${OVSX_PAT:-}" ]; then npx --yes "ovsx@$ovsx_v" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT"; else echo "Open VSX skipped: no OVSX_PAT"; fi
+        if [ -n "${OVSX_PAT:-}" ]; then npx --yes "ovsx@$ovsx_v" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT" || { [ "${INPUT_REQUIRED:-false}" = true ] && exit 1; echo "WARNING: Open VSX refused OVSX_PAT (namespace created?), skipped"; }; else echo "Open VSX skipped: no OVSX_PAT"; fi
       fi
   artifacts:
     paths:

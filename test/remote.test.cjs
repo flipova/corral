@@ -8,7 +8,7 @@ test('parses nested GitLab groups and rejects credentials in origin', () => {
   assert.deepEqual(parseOrigin('git@gitlab.example.net:group/subgroup/project.git'), {
     host: 'gitlab.example.net', org: 'group/subgroup', repo: 'project',
   });
-  assert.throws(() => parseOrigin('https://user:token@example.net/team/project'));
+  assert.throws(() => parseOrigin('https://user:token@example.net/team/project')); // pragma: allowlist secret (test data)
   assert.throws(() => parseOrigin('file:///team/project'));
 });
 

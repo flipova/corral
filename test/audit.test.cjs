@@ -25,7 +25,7 @@ test('audit delivery is explicit and checkpoints only accepted batches', async t
   assert.equal(requests[0].init.redirect, 'error');
   assert.equal(requests[0].init.headers['Idempotency-Key'], requests[1].init.headers['Idempotency-Key']);
   assert.doesNotMatch(requests[1].init.body, /fixture-token/);
-  assert.throws(() => auditLocation('https://user:token@audit.example.com'));
+  assert.throws(() => auditLocation('https://user:token@audit.example.com')); // pragma: allowlist secret (test data)
 });
 
 test('imports only matching records from a verified legacy chain and deduplicates replay', async t => {

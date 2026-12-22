@@ -1,9 +1,9 @@
 {
   "id": "vscode-marketplace",
   "title": "VS Code extension: Marketplace and Open VSX",
-  "description": "Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing, no token) and to Open VSX (free, for VSCodium, Cursor, Windsurf, Gitpod). A prerelease tag (alpha, beta, rc) is published as a pre-release. A version already published is skipped; a missing credential skips that registry with a notice instead of failing the release.",
+  "description": "Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing, no token) and to Open VSX (free, for VSCodium, Cursor, Windsurf, Gitpod). A prerelease tag (alpha, beta, rc) is published as a pre-release. A version already published is skipped; a registry not set up (no Trusted Publishing policy, no OVSX_PAT) or refusing skips with a warning instead of failing the release (required: true to make it fail).",
   "step": "deliver",
-  "version": 1,
+  "version": 2,
   "needs": "Marketplace: a publisher (https://marketplace.visualstudio.com/manage, free) and a Trusted Publishing policy for this repository and its release workflow (Publisher, Trusted Publishing, Create). Open VSX: an account linked to GitHub, the namespace of the publisher (npx ovsx create-namespace <publisher> -p <token>) and the secret OVSX_PAT. Versions are major.minor.patch only: the Marketplace refuses semver prerelease suffixes",
   "thirdParty": [],
   "permissions": [
@@ -16,7 +16,8 @@
     "working-directory": "directory of the extension (default .)",
     "dependencies": "true to package the node_modules dependencies (default false: --no-dependencies)",
     "vsce-version": "@vscode/vsce version (default 4.1.1)",
-    "ovsx-version": "ovsx version (default 1.5.0)"
+    "ovsx-version": "ovsx version (default 1.5.0)",
+    "required": "true: a registry not set up or refusing fails the release; false (default): a warning and a line in the summary, the release goes on"
   },
   "forges": [
     "github",

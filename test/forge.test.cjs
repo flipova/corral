@@ -27,13 +27,13 @@ const make = (env, extra = {}) => createFleetForge({ env: () => env, processEnv:
 test('sealed boxes match libsodium (vector made by this code, opened by libsodium crypto_box_seal_open)', () => {
   const rsk = new Uint8Array(32).map((_, i) => i + 1);
   const esk = new Uint8Array(32).map((_, i) => 200 - i);
-  assert.equal(Buffer.from(sealedbox.publicOf(rsk)).toString('base64'), 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=');
-  assert.equal(sealedbox.seal('corral', 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=', esk).toString('base64'), 'ja/P7q6QRe6aeNeKmfzzLneB5EHrBzCWw0K44tzDthIU7Yi8GibUBIRkJb0826sG8Ly/Q+a+');
+  assert.equal(Buffer.from(sealedbox.publicOf(rsk)).toString('base64'), 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw='); // pragma: allowlist secret (test data)
+  assert.equal(sealedbox.seal('corral', 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=', esk).toString('base64'), 'ja/P7q6QRe6aeNeKmfzzLneB5EHrBzCWw0K44tzDthIU7Yi8GibUBIRkJb0826sG8Ly/Q+a+'); // pragma: allowlist secret (test data)
   // RFC 7693 appendix A: BLAKE2b-512("abc")
   assert.match(Buffer.from(sealedbox.blake2b(Buffer.from('abc'), 64)).toString('hex'), /^ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923$/);
   // RFC 8439 2.5.2: Poly1305
   const tag = sealedbox.poly1305(Buffer.from('85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b', 'hex'), Buffer.from('Cryptographic Forum Research Group'));
-  assert.equal(Buffer.from(tag).toString('hex'), 'a8061dc1305136c6c22b8baf0c0127a9');
+  assert.equal(Buffer.from(tag).toString('hex'), 'a8061dc1305136c6c22b8baf0c0127a9'); // pragma: allowlist secret (test data)
   assert.equal(sealedbox.seal('x', crypto.randomBytes(32)).length, 32 + 16 + 1);
 });
 

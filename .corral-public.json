@@ -1,7 +1,7 @@
 {
   "about": "Files written by Corral (public export). Others belong to this repository.",
   "version": "3.0.0",
-  "commit": "d057b17",
+  "commit": "dccc03a",
   "files": [
     ".vscodeignore",
     "LICENSE",
@@ -9,6 +9,7 @@
     "ci/ci.yml",
     "ci/lib/secrets/action.yml",
     "ci/lib/vscode-marketplace/action.yml",
+    "ci/secrets.yml",
     "core/appearance.cjs",
     "core/approvals.cjs",
     "core/assistant.cjs",
