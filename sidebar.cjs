@@ -7,7 +7,7 @@
 const vscode = require('vscode');
 
 function createSidebar(context, host, open) {
-  const fr = String(vscode.env.language || '').startsWith('fr');
+  const fr = require('./core/lang.cjs').isFr();
   const toCenter = async () => {
     await open();
     await vscode.commands.executeCommand('workbench.action.closeSidebar').then(undefined, () => undefined);

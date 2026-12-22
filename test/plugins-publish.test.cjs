@@ -47,7 +47,7 @@ test('the pipeline graph follows the tracks, the lanes, the security job and the
 
 test('the built-in plugins are valid, and the platforms of the vault get the requests they expect', async () => {
   const list = await plugins.discover({ starter: null, corralVersion: '3.0.0' });
-  for (const id of ['ci-graph', 'devenv', 'oss-tools', 'vault-cloud', 'vault-targets']) assert.deepEqual(list.find(p => p.id === id)?.problems, [], id);
+  for (const id of ['branch-ops', 'ci-graph', 'devenv', 'oss-tools', 'release-graph', 'vault-cloud', 'vault-targets']) assert.deepEqual(list.find(p => p.id === id)?.problems, [], id);
   const { SEND } = require('../plugins/vault-cloud/index.cjs');
   const calls = [];
   const corral = { out: () => {}, fetchRaw: async (url, init) => { calls.push({ url, ...init }); return { ok: true, status: 200, text: '{}' }; } };
@@ -64,4 +64,21 @@ test('the built-in plugins are valid, and the platforms of the vault get the req
   const kuma = { fetchRaw: async url => ({ ok: true, status: 200, text: JSON.stringify(/heartbeat/.test(url) ? { heartbeatList: { 1: [{ status: 1 }], 2: [{ status: 0 }] }, uptimeList: { '1_24': 0.999 } } : { publicGroupList: [{ monitorList: [{ id: 1, name: 'web prod' }, { id: 2, name: 'web api' }] }] }) }) };
   const r = await READ['uptime-kuma']({ url: 'https://s', slug: 'all', match: '{repo}' }, 'web', kuma);
   assert.equal(r.status, '1 down');
+});
+
+test('the versions graph puts each version in the lane of its channel, and a prerelease leads to its stable version', async () => {
+  const fs = require('node:fs/promises'); const os = require('node:os'); const path = require('node:path'); const { execFileSync } = require('node:child_process');
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-rg-'));
+  const sh = (...a) => execFileSync('git', a, { cwd: dir, env, encoding: 'utf8' });
+  sh('init', '-q', '-b', 'main');
+  for (const t of ['v1.0.0', 'v1.1.0-beta.1', 'v1.1.0-rc.1', 'v1.1.0']) { await fs.writeFile(path.join(dir, 'f'), t); sh('add', '.'); sh('commit', '-qm', 'for ' + t); sh('tag', '-a', t, '-m', t); }
+  const { graph } = require('../plugins/release-graph/index.cjs');
+  const corral = { fleet: async () => [{ name: 'x', dir, cloned: true }], exec: (p, args, o) => new Promise(res => require('node:child_process').execFile(p, args, { cwd: o.cwd, env }, (e, so, se) => res({ code: e ? 1 : 0, stdout: String(so), stderr: String(se) }))) };
+  const { view } = await graph({ repo: 'x' }, corral);
+  assert.equal(view.nodes.find(n => n.id === 't/v1.1.0').group, 'ch/stable');
+  assert.equal(view.nodes.find(n => n.id === 't/v1.1.0-rc.1').group, 'ch/rc');
+  assert.ok(view.edges.some(([a, b]) => a === 't/v1.1.0-rc.1' && b === 't/v1.1.0'), 'the rc became the stable version');
+  assert.ok(view.edges.some(([a, b]) => a === 't/v1.0.0' && b === 't/v1.1.0'));
+  await fs.rm(dir, { recursive: true, force: true });
 });

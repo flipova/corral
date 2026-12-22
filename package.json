@@ -321,6 +321,21 @@
             "%config.mode.simple%"
           ],
           "description": "%config.mode%"
+        },
+        "corral.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "fr"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "%config.language.auto%",
+            "%config.language.en%",
+            "%config.language.fr%"
+          ],
+          "description": "%config.language%"
         }
       }
     },

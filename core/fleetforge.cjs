@@ -250,7 +250,25 @@ function createFleetForge(deps) {
     return results;
   }
 
-  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote };
+  /** The routes of one repository of the fleet the update bots need (core/bots.cjs), whatever the forge. */
+  async function repoApi(where, repo) {
+    const c = await client(where);
+    const base = '/repos/' + where.org + '/' + repo;
+    const list = async (route, field) => { const v = await c.call(base + route); return (field ? v?.[field] : v) || []; };
+    return {
+      botReviews: async () => (await list('/pulls?state=open&per_page=100'))
+        .filter(r => /^(dependabot|renovate)\//.test(r.head?.ref || ''))
+        .map(r => ({ number: r.number, branch: r.head.ref, sha: r.head.sha, created: r.created_at, updated: r.updated_at, title: r.title })),
+      checkRuns: sha => list('/commits/' + encodeURIComponent(sha) + '/check-runs?per_page=100', 'check_runs'),
+      branchNames: async () => (await list('/branches?per_page=100')).map(b => b.name),
+      closeReview: async (number, comment) => {
+        if (comment) await c.call(base + '/issues/' + number + '/comments', { method: 'POST', body: JSON.stringify({ body: comment }) });
+        return c.call(base + '/pulls/' + number, { method: 'PATCH', body: JSON.stringify({ state: 'closed' }) });
+      },
+      deleteBranch: name => c.call(base + '/git/refs/heads/' + String(name).split('/').map(encodeURIComponent).join('/'), { method: 'DELETE' }),
+    };
+  }
+  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };

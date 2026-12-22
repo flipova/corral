@@ -13,8 +13,8 @@ test('workflow generation carries the Pages option into both forge formats', asy
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await fs.mkdir(path.join(root, 'ci'));
   await fs.writeFile(path.join(root, 'ci/ci.yml'), [
-    'version: 1', 'steps:', '  build: { run: npm run build }', '  deliver:', '    use: ci/lib/cloudflare-pages', '    with:',
-    '      create-project: "true"', '      project-name: site', '      account-id: account', '',
+    'version: 3', 'tracks:', '  main:', '    steps:', '      build: { run: npm run build }', '      deliver:', '        use: ci/lib/cloudflare-pages', '        with:',
+    '          create-project: "true"', '          project-name: site', '          account-id: account', '',
   ].join('\n'));
   for (const [forge, input] of [['github', /create-project: ['"]?true/], ['gitlab', /INPUT_CREATE_PROJECT=['"]?true/]]) {
     const [pipeline, library] = await workflowPlan(root, forge);

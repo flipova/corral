@@ -51,5 +51,9 @@
   "config.mode": "Le fonctionnement de Corral : complet (une flotte décrite par repos.txt, corral.env et les fichiers corral.*.json d’un dossier de départ) ou simple (les dossiers git ouverts dans VS Code, aucun fichier de Corral dedans ; réglages gardés par VS Code). Vide : demandé au départ.",
   "config.mode.unset": "Demandé au départ",
   "config.mode.full": "Complet : flotte, conformité, coffre, documents, depuis un dossier de départ",
-  "config.mode.simple": "Simple : gestion Git des dossiers ouverts, aucun fichier Corral"
+  "config.mode.simple": "Simple : gestion Git des dossiers ouverts, aucun fichier Corral",
+  "config.language": "Langue de l’interface de Corral : auto suit la langue de VS Code.",
+  "config.language.auto": "La langue de VS Code",
+  "config.language.en": "Anglais",
+  "config.language.fr": "Français"
 }

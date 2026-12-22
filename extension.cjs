@@ -54,9 +54,14 @@ function activate(context) {
         try { await fs.stat(path.join(dir, '.git')); const real = await fs.realpath(dir); next.set(real, { id: real, name: r.name }); } catch {}
       }
     }
-    // the starter folder is git-managed, but it is the fleet's own folder, not one of its repositories
-    if (where) { const real = await fs.realpath(where.starter).catch(() => where.starter); next.delete(real); }
-    repositories = new Map([...next].sort((a, b) => a[1].name.localeCompare(b[1].name)));
+    // the starter folder is the fleet's own folder: listed apart (first, marked), for its git operations
+    let starterEntry = null;
+    if (where) {
+      const real = await fs.realpath(where.starter).catch(() => where.starter);
+      next.delete(real);
+      try { await fs.stat(path.join(real, '.git')); starterEntry = [real, { id: real, name: path.basename(real), starter: true }]; } catch {}
+    }
+    repositories = new Map([...(starterEntry ? [starterEntry] : []), ...[...next].sort((a, b) => a[1].name.localeCompare(b[1].name))]);
 
   }
   const graph = require('./media/graph.js');
@@ -64,12 +69,13 @@ function activate(context) {
   async function send(view, message) { await view.postMessage(message); }
   async function refresh(view) {
     await discover();
-    const previous = selections.get(view) ?? (repositories.size === 1 ? repositories.keys().next().value : '');
+    const plain = [...repositories.values()].filter(r => !r.starter);
+    const previous = selections.get(view) ?? (plain.length === 1 ? plain[0].id : '');
     const selected = repositories.has(previous) ? previous : '';
     selections.set(view, selected);
     let state = null, error = '';
     if (selected) try { state = await engine.status(selected); } catch (e) { error = e.message; }
-    const configs = selected ? await config.scan(selected,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en') : [];
+    const configs = selected ? await config.scan(selected,'repo',require('./core/lang.cjs').isFr()?'fr':'en') : [];
     await send(view, { type: 'state', configs, repositories: [...repositories.values()], selected, state, error, flow: getFlow(selected) });
   }
   async function writeActivity(root, operation) {
@@ -219,7 +225,7 @@ function activate(context) {
     const conflicts = plan.filter(p => p.reasons.length);
     let skip = new Set();
     if (conflicts.length) {
-      const fr = String(vscode.env.language || '').startsWith('fr');
+      const fr = require('./core/lang.cjs').isFr();
       const all = fr ? 'Tout écraser' : 'Overwrite all', others = fr ? 'Écrire seulement les autres' : 'Write only the others';
       const choice = await vscode.window.showWarningMessage(
         (fr ? conflicts.length + ' fichier(s) ont des modifications locales. Les écraser ?' : conflicts.length + ' file(s) have local changes. Overwrite them?'),
@@ -237,19 +243,24 @@ function activate(context) {
       await fs.rename(tmp, p.target);
       written.push(p.file.path);
     }
-    if (written.length) void vscode.window.showInformationMessage((String(vscode.env.language || '').startsWith('fr') ? 'Écrit : ' : 'Written: ') + written.join(', '));
+    if (written.length) void vscode.window.showInformationMessage((require('./core/lang.cjs').isFr() ? 'Écrit : ' : 'Written: ') + written.join(', '));
     return { written, skipped: [...skip] };
+  }
+  const boundViews = new Set();
+  function pageHtml(view) {
+    const nonce = crypto.randomBytes(24).toString('base64');
+    const uri = name => view.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
+    return '<!doctype html><html lang="'+(require('./core/lang.cjs').isFr()?'fr':'en')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src '+view.cspSource+' data:; font-src '+view.cspSource+' data:; style-src '+view.cspSource+' \'unsafe-inline\'; script-src \'nonce-'+nonce+'\';"><link rel="stylesheet" href="'+uri('corral.css')+'"></head><body><div id="shell"></div>'+['icons.js','i18n.js','graph.js','markdown-it.min.js','vendor/mermaid.min.js','editor.js','repo.js','corral.js'].map(f=>'<script nonce="'+nonce+'" src="'+uri(f)+'"></script>').join('')+'</body></html>';
   }
   function bind(view) {
     view.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] };
-    const nonce = crypto.randomBytes(24).toString('base64');
-    const uri = name => view.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', name));
-    view.html = '<!doctype html><html lang="'+(String(vscode.env.language||'').startsWith('fr')?'fr':'en')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src '+view.cspSource+' data:; font-src '+view.cspSource+' data:; style-src '+view.cspSource+' \'unsafe-inline\'; script-src \'nonce-'+nonce+'\';"><link rel="stylesheet" href="'+uri('corral.css')+'"></head><body><div id="shell"></div>'+['icons.js','i18n.js','graph.js','markdown-it.min.js','vendor/mermaid.min.js','editor.js','repo.js','corral.js'].map(f=>'<script nonce="'+nonce+'" src="'+uri(f)+'"></script>').join('')+'</body></html>';
+    view.html = pageHtml(view);
+    boundViews.add(view);
     host.attach(view);
     const saved = vscode.workspace.onDidSaveTextDocument(async doc => {
       const dir = selections.get(view);
       if (!dir || !vscode.workspace.isTrusted || path.dirname(doc.uri.fsPath)!==dir || !config.pattern.test(path.basename(doc.uri.fsPath))) return;
-      try { await send(view,{type:'configs',dir,configs:await config.scan(dir,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en')}); }
+      try { await send(view,{type:'configs',dir,configs:await config.scan(dir,'repo',require('./core/lang.cjs').isFr()?'fr':'en')}); }
       catch (e) { await send(view,{type:'error',message:e.message}); }
     });
     const messages = view.onDidReceiveMessage(async m => {
@@ -421,7 +432,7 @@ function activate(context) {
         if (m.type === 'inventory' || m.type === 'inspectCI') {
           const data=await project[m.type](dir);
           if (m.type === 'inventory') {
-            const configs = await config.scan(dir,'repo',String(vscode.env.language||'').startsWith('fr')?'fr':'en');
+            const configs = await config.scan(dir,'repo',require('./core/lang.cjs').isFr()?'fr':'en');
             const files = data.filter(x => !config.pattern.test(x.name)).map(x => ({
               name: x.name, ok: x.exists ? true : x.detail ? false : undefined,
               detail: x.detail || (x.exists ? '' : 'Absent')
@@ -1162,17 +1173,29 @@ function activate(context) {
           const data = forge ? await forge[m.type]() : JSON.parse(await engine[m.type](dir));
           await send(view, { type: 'results', section: m.type, data }); return;
         }
-        if (!['sync','start','save','publish','review'].includes(m.type)) return;
-        const yes = await vscode.window.showWarningMessage(m.type+' · '+repositories.get(dir).name, { modal: true, detail: 'Only this repository is affected. Corral never force-pushes or resolves conflicts automatically.' }, 'Continue');
-        if (yes !== 'Continue') return;
+        if (!['sync','start','save','publish','review','stage','unstage','quickPush','afterMerge','deleteMarked'].includes(m.type)) return;
+        const L = require('./core/lang.cjs').isFr();
+        // saving to the index and back changes nothing published: no question; the others are confirmed once
+        if (!['stage','unstage','afterMerge'].includes(m.type)) {
+          const what = { sync: L ? 'Synchroniser' : 'Synchronize', start: L ? 'Créer la branche' : 'Create the branch', save: L ? 'Commiter' : 'Commit', publish: L ? 'Publier' : 'Publish', review: L ? 'Ouvrir la pull request' : 'Open the pull request', quickPush: L ? 'Commiter et publier' : 'Commit and publish', deleteMarked: L ? 'Supprimer la branche locale' : 'Delete the local branch' }[m.type];
+          const detail = m.type === 'review' ? (m.head || '?') + ' → ' + (m.base || '?') : m.type === 'deleteMarked' ? String(m.name || '') : (m.message ? '« ' + String(m.message).split('\n')[0] + ' »' + (m.branch ? '\n' + (L ? 'Branche : ' : 'Branch: ') + m.branch : '') : '');
+          const go = L ? 'Continuer' : 'Continue';
+          const yes = await vscode.window.showWarningMessage(what + ' · ' + repositories.get(dir).name, { modal: true, detail: (detail ? detail + '\n\n' : '') + (L ? 'Seul ce dépôt est concerné. Corral ne force jamais un push et ne résout jamais un conflit tout seul.' : 'Only this repository is affected. Corral never force-pushes or resolves conflicts automatically.') }, go);
+          if (yes !== go) return;
+        }
         const current = await engine.status(dir);
         await authorize(dir, m.type, [current.branch, current.upstream, m.name, m.message, m.paths],
           m.type + ' on ' + current.branch);
         if (m.type === 'start') await engine.start(dir, String(m.name || ''));
-        else if (m.type === 'save') await engine.save(dir, String(m.message || ''), m.paths);
-        else if (m.type === 'review') { const url = await engine.review(dir, await forgeFor(dir)); if (/^https:\/\//.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url)); }
+        else if (m.type === 'save') await engine.save(dir, String(m.message || ''), m.paths || [], { branch: m.branch ? String(m.branch) : '' });
+        else if (m.type === 'quickPush') await engine.quickPush(dir, String(m.message || ''), m.paths || [], { branch: m.branch ? String(m.branch) : '' });
+        else if (m.type === 'stage') await engine.stage(dir, m.paths || []);
+        else if (m.type === 'unstage') await engine.unstage(dir, m.paths || []);
+        else if (m.type === 'deleteMarked') await engine.deleteMarked(dir, String(m.name || ''));
+        else if (m.type === 'afterMerge') { const r = await engine.afterMerge(dir); if (r.marked.length) void vscode.window.showInformationMessage((require('./core/lang.cjs').isFr() ? 'Fusionnée sur la forge, à supprimer localement : ' : 'Merged on the forge, to delete locally: ') + r.marked.join(', ')); }
+        else if (m.type === 'review') { const url = await engine.review(dir, await forgeFor(dir), { head: m.head ? String(m.head) : '', base: m.base ? String(m.base) : '' }); if (/^https:\/\//.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url)); }
         else await engine[m.type](dir);
-        const description = { sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request' };
+        const description = { sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
         await writeActivity(dir, description[m.type]);
         await refresh(view);
       } catch (e) {
@@ -1228,7 +1251,7 @@ function activate(context) {
   launcher.show();
   host.onDidChange(state => {
     const missing = state.repos.filter(r => r.enabled && !r.cloned).length;
-    const fr = String(vscode.env.language || '').startsWith('fr');
+    const fr = require('./core/lang.cjs').isFr();
     launcher.text = '$(corral-mark) Corral' + (missing ? ' · ' + missing + (fr ? ' à cloner' : ' to clone') : '');
     launcher.tooltip = state.where ? state.where.starter + (state.vault.unlocked ? (fr ? ' · coffre ouvert' : ' · vault open') : '') : (fr ? 'Ouvrir Corral' : 'Open Corral');
     vscode.commands.executeCommand('setContext', 'corral.hasStarter', !!state.where);
@@ -1243,7 +1266,7 @@ function activate(context) {
     vscode.commands.registerCommand('corral.detach', async () => {
       await open();
       try { await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }
-      catch { vscode.window.showWarningMessage(String(vscode.env.language || '').startsWith('fr') ? 'Cette version de VS Code ne sait pas ouvrir un onglet dans une fenêtre à part (VS Code 1.86 ou plus récent).' : 'This VS Code cannot move a tab into its own window (VS Code 1.86 or later).'); }
+      catch { vscode.window.showWarningMessage(require('./core/lang.cjs').isFr() ? 'Cette version de VS Code ne sait pas ouvrir un onglet dans une fenêtre à part (VS Code 1.86 ou plus récent).' : 'This VS Code cannot move a tab into its own window (VS Code 1.86 or later).'); }
     }),
     vscode.commands.registerCommand('corral.attach', async () => {
       await open();
@@ -1255,7 +1278,7 @@ function activate(context) {
     vscode.commands.registerCommand('corral.public', () => run('public')),
     vscode.commands.registerCommand('corral.forge', () => run('forge login')),
     vscode.commands.registerCommand('corral.docs', async () => {
-      const fr = String(vscode.env.language || '').startsWith('fr');
+      const fr = require('./core/lang.cjs').isFr();
       const docs = [['README.md', fr ? 'Vue d’ensemble' : 'Overview'], ['docs/demarrage.md', fr ? 'Prise en main' : 'Getting started'], ['docs/forges.md', fr ? 'Les forges' : 'Forges'], ['docs/flotte.md', fr ? 'La flotte et repos.txt' : 'The fleet and repos.txt'], ['docs/conformite.md', fr ? 'Conformité' : 'Conformity'], ['docs/environnement.md', 'corral.env'], ['docs/coffre.md', fr ? 'Le coffre' : 'The vault'], ['docs/terminal.md', fr ? 'Terminal et commandes' : 'Terminal and commands'], ['docs/scripts.md', 'Scripts'], ['docs/depot.md', fr ? 'Écrans du dépôt' : 'Repository screens'], ['docs/documents.md', fr ? 'Documents et pack d’assets' : 'Documents and assets pack'], ['docs/migration.md', fr ? 'Venir de l’ancienne CLI' : 'Coming from the CLI'], ['docs/securite.md', fr ? 'Principes de sécurité' : 'Security principles']];
       const pick = await vscode.window.showQuickPick(docs.map(([file, label]) => ({ label, description: file, file })), { title: fr ? 'Documentation Corral (en français)' : 'Corral documentation (in French)' });
       if (pick) await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.joinPath(context.extensionUri, ...pick.file.split('/')));
@@ -1275,13 +1298,13 @@ function activate(context) {
     vscode.commands.registerCommand('corral.editRepos', () => run('repos edit')),
     vscode.commands.registerCommand('corral.editEnv', () => run('env edit')),
     vscode.commands.registerCommand('corral.addRepo', async () => {
-      const name = await vscode.window.showInputBox({ prompt: String(vscode.env.language || '').startsWith('fr') ? 'Nom du dépôt à ajouter à repos.txt' : 'Name of the repository to add to repos.txt' });
+      const name = await vscode.window.showInputBox({ prompt: require('./core/lang.cjs').isFr() ? 'Nom du dépôt à ajouter à repos.txt' : 'Name of the repository to add to repos.txt' });
       if (name) await run('repos add ' + JSON.stringify(name));
     }),
     vscode.commands.registerCommand('corral.guide', () => vscode.commands.executeCommand('workbench.action.openWalkthrough', 'Flipova.corral#corral.start', false)),
     vscode.commands.registerCommand('corral.refresh', () => { host.push(); return panel ? refresh(panel.webview) : open('home'); }),
     vscode.commands.registerCommand('corral.settings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:Flipova.corral')),
-    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral')) { engine = git(); host.push(); } })
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral.language')) for (const v of boundViews) { try { v.html = pageHtml(v); } catch { boundViews.delete(v); } } if (e.affectsConfiguration('corral')) { engine = git(); host.push(); } })
   );
   host.push().catch(() => undefined);
 }

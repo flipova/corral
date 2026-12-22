@@ -40,8 +40,11 @@ const publicExport = require('./core/public.cjs');
 const outputs = require('./core/consolidate.cjs');
 const { commandEnvironment } = require('./core/git.cjs');
 const textdiff = require('./core/textdiff.cjs');
+const deps = require('./core/deps.cjs');
+const bots = require('./core/bots.cjs');
+const dependabot = require('./core/dependabot.cjs');
 
-const fr = () => String(vscode.env.language || '').startsWith('fr');
+const fr = () => require('./core/lang.cjs').isFr();
 const t = (en, frText) => (fr() ? frText : en);
 
 /** Runs a program, collects its output; `token` cancels it. Never a shell. */
@@ -194,6 +197,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return {
       type: 'fleet',
       language: fr() ? 'fr' : 'en',
+      languageSetting: cfg().get('language') || 'auto',
       where: where && { starter: where.starter, workspace: where.workspace, repos: where.repos, env: where.env, vault: where.vault, simple: !!where.simple, outside: where.outside || [] },
       mode: mode(),
       hasEnv: !!where && await starter.exists(where.env),
@@ -420,6 +424,20 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const inWorkspace = p => { const w = needStarter(); const full = path.resolve(w.workspace, String(p || '')); const rel = path.relative(w.workspace, full); if (rel.startsWith('..') || path.isAbsolute(rel)) throw Error(t('Outside the workspace: ', 'Hors de l’espace de travail : ') + p); return full; };
   const pluginList = () => plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION });
   async function findPlugin(id) { const p = (await pluginList()).find(x => x.id === id); if (!p) throw Error(t('Unknown plugin: ', 'Plugin inconnu : ') + id); return p; }
+  /** ci/ci.yml of version 1 or 2 rewritten in version 3 (tracks), after the change is shown. */
+  async function ciUpgradeRepo(repo) {
+    starter.assertName(repo);
+    const file = path.join(repoDir(repo), 'ci', 'ci.yml');
+    const before = await fs.readFile(file, 'utf8');
+    const ci = await import('./services/ci-contract.mjs');
+    const text = ci.upgradeContract(before);
+    if (text === before) return { written: false, same: true };
+    const lines = textdiff.unified(before.replace(/\r\n/g, '\n'), text, 1).split('\n').slice(0, 40);
+    if (!await confirm(t('Upgrade ci/ci.yml of ', 'Passer ci/ci.yml de ') + repo + t(' to version 3?', ' en version 3 ?'), lines.join('\n') + t('\n\nThe steps stay the same; the tracks become the parallel lanes of one track. Generate the pipeline after.', '\n\nLes étapes restent les mêmes ; les pistes deviennent les voies parallèles d’une piste. Générez le pipeline ensuite.'), t('Upgrade', 'Mettre à niveau'))) return { written: false };
+    await fs.writeFile(file, text);
+    await record?.('ci/ci.yml of ' + repo + ' upgraded to version 3');
+    return { written: true };
+  }
   /** The text of ci/ci.yml for an edited model (always version 3), and what the parser says of it. */
   async function ciRenderModel(repo, model) {
     starter.assertName(repo);
@@ -469,8 +487,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (text === null) return { repo, file: null, contract: null, steps, libs, problems: [] };
         const ci = await import('./services/ci-contract.mjs');
         try { const c = ci.parseContract(text); delete c.text; return { repo, file: path.relative(where.workspace, file), contract: JSON.parse(JSON.stringify(c)), steps, libs, problems: [] }; }
-        catch (e) { return { repo, file: path.relative(where.workspace, file), contract: null, steps, libs, problems: e.problems || [e.message] }; }
+        catch (e) { return { repo, file: path.relative(where.workspace, file), contract: null, steps, libs, problems: e.problems || [e.message], legacy: e.legacy || null }; }
       },
+      ciUpgrade: async ({ repo }) => ciUpgradeRepo(String(repo)),
       ciRender: async ({ repo, model }) => ciRenderModel(String(repo), model),
       ciWrite: async ({ repo, model }) => {
         const r = await ciRenderModel(String(repo), model);
@@ -804,6 +823,27 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         out((changed ? { on: t('Enabled: ', 'Activés : '), off: t('Disabled: ', 'Désactivés : '), remove: t('Removed: ', 'Retirés : ') }[action] + names.join(', ') : t('Nothing to change.', 'Rien à changer.')), 'ok');
         return void await push();
       }
+      if (action === 'bots') return api.depsTidy({ _: names, flags: {}, rest: [] }, ctx);
+      // prune: merged branches only (local, marked after a merge on the forge, and on the forge); one confirmation for all
+      if (action === 'prune') {
+        const plan = [];
+        for (const n of names) {
+          const r = findRepo(n); if (!r?.cloned) continue;
+          await runProcess(gitPath(), ['fetch', '--prune', 'origin'], { cwd: r.dir, timeout: 120000 }).catch(() => '');
+          const info = await repotools.branches(r.dir).catch(() => null); if (!info) continue;
+          plan.push({ n, dir: r.dir, local: info.local.filter(b => (b.merged || b.toDelete) && !b.current && !b.isDefault).map(b => b.name), remote: info.remote.filter(x => x.remote === 'origin' && x.merged && x.name !== info.default).map(x => x.name), unmerged: info.remote.filter(x => x.remote === 'origin' && !x.merged && x.name !== info.default).map(x => x.name) });
+        }
+        const total = plan.reduce((k, p) => k + p.local.length + p.remote.length, 0);
+        if (!total) { for (const p of plan) if (p.unmerged.length) out(p.n + t(': not merged on the forge, kept: ', ' : non fusionnées sur la forge, gardées : ') + p.unmerged.join(', '), 'warn'); return out(t('No merged branch to clean up.', 'Aucune branche fusionnée à nettoyer.'), 'ok'); }
+        if (!await confirm(t('Delete ', 'Supprimer ') + total + t(' merged branch(es)?', ' branche(s) fusionnée(s) ?'), plan.filter(p => p.local.length + p.remote.length).map(p => p.n + ' : ' + [...p.local, ...p.remote.map(x => 'origin/' + x)].join(', ')).join('\n') + t('\n\nBranches not merged stay (Branches screen of each repository to decide).', '\n\nLes branches non fusionnées restent (écran Branches de chaque dépôt pour décider).'), t('Delete', 'Supprimer'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        for (const p of plan) {
+          for (const b of p.local) await repotools.remove(p.dir, b, true).then(() => out(p.n + ' · ' + b, 'dim'), e => out(p.n + ' · ' + b + ' : ' + e.message, 'warn'));
+          for (const b of p.remote) await repotools.removeRemote(p.dir, b, 'origin').then(() => out(p.n + ' · origin/' + b, 'dim'), e => out(p.n + ' · origin/' + b + ' : ' + e.message, 'warn'));
+          if (p.unmerged.length) out(p.n + t(': not merged, kept: ', ' : non fusionnées, gardées : ') + p.unmerged.join(', '), 'warn');
+        }
+        await record?.('Cleaned up merged branches of ' + plan.length + ' repositories');
+        return void await push();
+      }
       const one = { clone: n => api.clone(A1(n), ctx), fetch: n => fleetGit(['fetch', '--prune'], A1([], { repo: n }), ctx), pull: n => fleetGit(['pull', '--ff-only'], A1([], { repo: n }), ctx), check: n => api.conform(A1([], { repo: n }), ctx), folder: async n => { const r = findRepo(n); if (r?.cloned && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); } }[action];
       if (!one) throw Error(t('Unknown action: ', 'Action inconnue : ') + action);
       let failed = 0;
@@ -985,6 +1025,104 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await record?.('Public version ' + exported.version + ' written into ' + name);
       await push();
       post({ type: 'toast', tone: 'ok', text: name + ' · ' + exported.version + t(': public version written, to commit', ' : version publique écrite, à commiter') });
+    },
+    /**
+     * corral deps registry | git | publish: the packages of the organization from GitHub Packages (git URLs kept as
+     * fallback), back to git, or the fields that publish a library there. Shown and confirmed before writing.
+     */
+    async deps(a, { out }) {
+      const mode = a._[0];
+      if (!['registry', 'git', 'publish'].includes(mode)) throw Error('corral deps registry | git | publish [--repo <name>]');
+      const env = envfile.parse(envText);
+      const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
+      if (!/^@[\w.-]+$/.test(scope)) throw Error(t('Scope unknown: --scope @org (or CORRAL_ORG in corral.env).', 'Scope inconnu : --scope @org (ou CORRAL_ORG dans corral.env).'));
+      await scanFleet();
+      const names = a.flags.repo ? [a.flags.repo] : fleet.filter(r => r.cloned).map(r => r.name);
+      const versions = {};
+      for (const r of fleet.filter(x => x.cloned)) { const pk = await deps.readJson(path.join(r.dir, 'package.json')).catch(() => null); if (pk?.name && pk.version) versions[r.name] = { name: pk.name, version: pk.version }; }
+      const plans = [];
+      for (const n of names) {
+        const dir = repoDir(n); const file = path.join(dir, 'package.json');
+        const text = await fs.readFile(file, 'utf8').catch(() => null); if (text === null) continue;
+        const pkg = JSON.parse(text);
+        if (mode === 'publish') {
+          if (!pkg.name?.startsWith(scope + '/') || pkg.private) { out(n + t(': not a package of ', ' : pas un paquet de ') + scope + (pkg.private ? t(' (private: true)', ' (private: true)') : ''), 'dim'); continue; }
+          const org = (env.CORRAL_ORG || scope.slice(1));
+          const next = deps.publishConfig(pkg, { owner: org, repo: n });
+          if (JSON.stringify(next) !== JSON.stringify(pkg)) plans.push({ n, file, text, next, lines: ['publishConfig.registry = ' + deps.REGISTRY, 'repository = ' + next.repository.url] });
+          continue;
+        }
+        const r = mode === 'registry' ? deps.toRegistry(pkg, { scope, versionOf: (_name, g) => versions[g.repo]?.version || null }) : deps.toGit(pkg);
+        if (r.changed.length) plans.push({ n, file, text, next: r.pkg, lines: r.changed.map(c => c.name + ' : ' + c.from + ' → ' + c.to), npmrc: mode === 'registry' ? path.join(dir, '.npmrc') : null });
+      }
+      if (!plans.length) return out(t('Nothing to change.', 'Rien à changer.'), 'ok');
+      if (!await confirm({ registry: t('Dependencies from GitHub Packages', 'Dépendances depuis GitHub Packages'), git: t('Dependencies back to git', 'Dépendances de retour sur git'), publish: t('Publication to GitHub Packages', 'Publication sur GitHub Packages') }[mode] + ' (' + plans.length + ')', plans.map(p => p.n + '\n  ' + p.lines.join('\n  ')).join('\n').slice(0, 3000) + (mode === 'registry' ? t('\n\n.npmrc gets the scope ', '\n\n.npmrc reçoit le scope ') + scope + t(' and reads the token from NODE_AUTH_TOKEN (never written). Run npm install after, then commit package.json, package-lock.json and .npmrc.', ' et lit le jeton dans NODE_AUTH_TOKEN (jamais écrit). Lancez npm install ensuite, puis commitez package.json, package-lock.json et .npmrc.') : ''), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      for (const p of plans) {
+        await deps.writeJson(p.file, p.next, p.text);
+        if (p.npmrc) await fs.writeFile(p.npmrc, deps.npmrcWith(await fs.readFile(p.npmrc, 'utf8').catch(() => ''), scope));
+        out(p.n + ' : ' + p.lines.length + t(' change(s)', ' changement(s)'), 'ok');
+      }
+      await record?.('Dependencies ' + mode + ' in ' + plans.map(p => p.n).join(', '));
+    },
+    depsRegistry(a, ctx) { return api.deps({ ...a, _: ['registry'] }, ctx); },
+    depsGit(a, ctx) { return api.deps({ ...a, _: ['git'] }, ctx); },
+    depsPublish(a, ctx) { return api.deps({ ...a, _: ['publish'] }, ctx); },
+    async depsBots(a, { out }) {
+      await scanFleet();
+      const env = envfile.parse(envText);
+      const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
+      const names = a.flags.repo ? [a.flags.repo] : fleet.filter(r => r.cloned).map(r => r.name);
+      const plans = [];
+      for (const n of names) {
+        const dir = repoDir(n); const file = path.join(dir, '.github', 'dependabot.yml');
+        if (!await starter.exists(path.join(dir, '.git'))) continue;
+        const current = await fs.readFile(file, 'utf8').catch(() => '');
+        let targets = dependabot.targetsOf(current);
+        if (!targets.length) targets = (await conformity.ecosystems(dir)).map(e => ({ ecosystem: e, directory: '/' }));
+        if (!targets.length) continue;
+        const pkg = await deps.readJson(path.join(dir, 'package.json')).catch(() => ({}));
+        const text = dependabot.render({ targets, ...dependabot.needsOf(pkg, scope) });
+        if (text !== current) plans.push({ n, file, text, lines: targets.map(x => x.ecosystem + ' ' + x.directory) });
+      }
+      if (!plans.length) return out(t('Every dependabot.yml is up to date.', 'Tous les dependabot.yml sont à jour.'), 'ok');
+      if (!await confirm(t('Dependabot without piling up', 'Dependabot sans accumulation') + ' (' + plans.length + ')', plans.map(p => p.n + ' : ' + p.lines.join(', ')).join('\n') + t('\n\nWeekly, minor and patch grouped, 3 open pull requests at most, 3 days of cooldown. Private packages need Dependabot secrets (named in the file).', '\n\nHebdomadaire, mineures et correctifs groupés, 3 pull requests ouvertes au plus, 3 jours d’attente. Les paquets privés demandent des secrets Dependabot (nommés dans le fichier).'), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      for (const p of plans) { await fs.mkdir(path.dirname(p.file), { recursive: true }); await fs.writeFile(p.file, p.text); out(p.n + ' : .github/dependabot.yml', 'ok'); }
+      await record?.('Dependabot configuration in ' + plans.map(p => p.n).join(', '));
+    },
+    async depsTidy(a, { out }) {
+      await scanFleet();
+      const days = Number(a.flags.days || 7) || 7;
+      const names = a.flags.repo ? [a.flags.repo] : a._.length ? a._ : fleet.filter(r => r.cloned).map(r => r.name);
+      const fw = await forge.describe();
+      const found = [];
+      for (const n of names) {
+        try { const remoteApi = await forge.repoApi(fw, n); const r = await bots.tidy(remoteApi, { days }); found.push({ n, remoteApi, plan: r.plan }); }
+        catch (e) { out(n + ' : ' + e.message, 'bad'); }
+      }
+      const why = { superseded: t('superseded', 'remplacée'), failing: t('checks failing for more than ', 'échoue en CI depuis plus de ') + days + t(' days', ' jours') };
+      const lines = [];
+      for (const f of found) {
+        for (const c of f.plan.close) lines.push(f.n + ' #' + c.number + ' ' + c.branch + ' : ' + t('close', 'fermer') + ' (' + why[c.reason] + ')');
+        for (const b of f.plan.remove) lines.push(f.n + ' ' + b + ' : ' + t('delete the branch (merged or closed)', 'supprimer la branche (fusionnée ou fermée)'));
+        for (const k of f.plan.keep.filter(k => k.reason === 'failing-recent')) out(f.n + ' #' + k.number + ' ' + k.branch + t(' : failing, kept (recent)', ' : en échec, gardée (récente)'), 'dim');
+      }
+      if (!lines.length) return out(t('Nothing to tidy: no superseded, stale failing or leftover bot branch.', 'Rien à ranger : aucune PR de bot remplacée, en échec ancien ou branche restante.'), 'ok');
+      if (!await confirm(t('Tidy the update bots', 'Ranger les bots de mise à jour') + ' (' + lines.length + ')', lines.join('\n').slice(0, 3000) + t('\n\nA closed pull request comes back with the next version (or @dependabot reopen); nothing is re-run.', '\n\nUne PR fermée revient avec la version suivante (ou @dependabot reopen) ; rien n’est relancé.'), t('Tidy', 'Ranger'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      for (const f of found) {
+        if (!f.plan.close.length && !f.plan.remove.length) continue;
+        const r = await bots.tidy(f.remoteApi, { days, apply: true });
+        out(f.n + ' : ' + r.done.closed.length + t(' closed, ', ' fermée(s), ') + r.done.removed.length + t(' branch(es) deleted', ' branche(s) supprimée(s)'), r.done.failed.length ? 'warn' : 'ok');
+        for (const x of r.done.failed) out('  ' + x.what + ' : ' + x.error, 'bad');
+      }
+      await record?.('Update bots tidied in ' + found.map(f => f.n).join(', '));
+    },
+    async ciUpgrade(a, { out }) {
+      const names = a.flags.repo ? [a.flags.repo] : a._.length ? a._ : (await scanFleet(), fleet.filter(r => r.cloned).map(r => r.name));
+      for (const n of names) {
+        if (!await starter.exists(path.join(repoDir(n), 'ci', 'ci.yml'))) continue;
+        try { const r = await ciUpgradeRepo(n); out(n + ' : ' + (r.same ? t('already version 3', 'déjà en version 3') : r.written ? t('upgraded to version 3', 'passé en version 3') : t('not changed', 'non modifié')), r.written || r.same ? 'ok' : 'dim'); }
+        catch (e) { out(n + ' : ' + e.message, 'bad'); }
+      }
     },
     async pluginPublish(a, { out }) {
       const w = needStarter();
@@ -1174,6 +1312,10 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const check = conformity.CHECKS.find(c => c.id === id);
         if (check?.fix === 'clone') { skipped.push(repo + t(': clone it first', ' : clonez-le d’abord')); continue; }
         if (check?.fix === 'untrack') { skipped.push(t('tracked .env files: import them into the vault, then git rm --cached', 'fichiers .env suivis : importez-les dans le coffre, puis git rm --cached')); continue; }
+        if (check?.fix === 'remove') {
+          for (const rel of await conformity.legacyWorkflows(dir)) { await fs.rm(path.join(dir, ...rel.split('/')), { force: true }); written.push(rel + t(' (removed)', ' (supprimé)')); }
+          continue;
+        }
         if (id === 'contract') {
           const starterFiles = await migration.projectStarter(dir).catch(() => []);
           const contract = starterFiles.find(f => f.path === 'ci/ci.yml');
@@ -1287,6 +1429,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const value = await plugins.runCommand(p, command, args, pluginHost(p, ctx.out), { token: ctx.token });
       if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
       post({ type: 'plugin:result', id, command, value });
+      // a plugin that changed a repository says which one: its screens read it again
+      if (value?.refresh && typeof value.refresh === 'string') { post({ type: 'repo:changed', dir: value.refresh }); await push(); }
       return value;
     },
     async pluginNew(a, { out }) {
@@ -1676,7 +1820,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const real = await fs.realpath(dir).catch(() => '');
     if (!real || !await starter.exists(path.join(real, '.git'))) throw Error(t('Not a git repository: ', 'Pas un dépôt git : ') + dir);
     const roots = [...fleet.map(r => r.dir), ...(vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath)];
-    if (where && real === await fs.realpath(where.starter).catch(() => where.starter)) throw Error(t('The starter folder is the fleet’s own folder, not one of its repositories.', 'Le dossier de départ est le dossier de la flotte, pas l’un de ses dépôts.'));
+    if (where && real === await fs.realpath(where.starter).catch(() => where.starter)) return real; // the starter: its own git operations
     for (const root of roots) {
       const base = await fs.realpath(root).catch(() => '');
       const rel = base && path.relative(base, real);
@@ -1863,15 +2007,42 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         post({ type: 'repo:changed', dir: m.dir });
       }); break;
       case 'branch:compare': { const dir = await repoOf(m.dir); post({ type: 'branch:compared', dir: m.dir, data: await repotools.compare(dir, m.name, m.base) }); break; }
+      case 'starter:git': await act(async () => {
+        // the git operations of the starter folder, from the Repositories screen
+        if (!where) throw Error(t('Open a starter first.', 'Ouvrez d’abord un départ.'));
+        const dir = where.starter; const op = String(m.op || 'status');
+        if (op === 'fetch') { await repotools.fetch(dir); say(t('Starter fetched.', 'Départ : fetch fait.'), 'ok'); }
+        else if (op === 'sync') { await engine.sync(dir); say(t('Starter synchronized.', 'Départ synchronisé.'), 'ok'); }
+        else if (op === 'publish') {
+          if (!await confirm(t('Publish the starter branch?', 'Publier la branche du départ ?'), t('Its commits go to origin.', 'Ses commits partent sur origin.'), t('Publish', 'Publier'))) return;
+          await engine.publish(dir); say(t('Starter published.', 'Départ publié.'), 'ok');
+        }
+        const st = await engine.status(dir).catch(e => ({ error: e.message }));
+        post({ type: 'starter:git', data: { branch: st.branch || '', ahead: st.ahead || 0, behind: st.behind || 0, changed: (st.files || []).length, conflict: !!st.conflict, error: st.error || '', upstream: st.upstream ?? null } });
+      }); break;
+      case 'bots:tidy': await act(async (_a, ctx) => api.depsTidy({ _: [path.basename(await repoOf(m.dir))], flags: {}, rest: [] }, ctx)); break;
       case 'branch:prune': await act(async () => {
+        // the clean-up after merges: local branches merged or marked after a merge on the forge, and branches of the forge
+        // merged into the default one (picked); the forge's unmerged branches are offered, not picked
         const dir = await repoOf(m.dir);
+        await runProcess(gitPath(), ['fetch', '--prune', 'origin'], { cwd: dir, timeout: 120000 }).catch(() => '');
         const info = await repotools.branches(dir);
-        const merged = info.local.filter(b => b.merged && !b.current && !b.isDefault);
-        if (!merged.length) return say(t('No merged branch to clean up.', 'Aucune branche fusionnée à nettoyer.'), 'dim');
-        const picks = await vscode.window.showQuickPick(merged.map(b => ({ label: b.name, description: b.last.subject, picked: true })), { canPickMany: true, title: t('Merged into ', 'Fusionnées dans ') + info.default, placeHolder: t('Local branches only; their work is in the default branch.', 'Branches locales seulement ; leur travail est dans la branche par défaut.') });
+        const items = [
+          ...info.local.filter(b => (b.merged || b.toDelete) && !b.current && !b.isDefault).map(b => ({ label: b.name, description: b.toDelete ? t('merged on the forge', 'fusionnée sur la forge') : t('merged', 'fusionnée'), detail: b.last.subject, picked: true, kind: 'local' })),
+          ...info.remote.filter(r => r.remote === 'origin' && r.name !== info.default).map(r => ({ label: 'origin/' + r.name, description: r.merged ? t('on the forge, merged', 'sur la forge, fusionnée') : t('on the forge, NOT merged', 'sur la forge, NON fusionnée'), detail: r.last.subject, picked: !!r.merged, kind: 'remote', name: r.name })),
+        ];
+        if (!items.length) return say(t('Only ', 'Seulement ') + info.default + t(': nothing to clean up.', ' : rien à nettoyer.'), 'ok');
+        const picks = await vscode.window.showQuickPick(items, { canPickMany: true, title: t('Clean up the branches (only ', 'Nettoyer les branches (seule ') + info.default + t(' stays)', ' reste)'), placeHolder: t('Picked: merged branches. Unmerged branches of the forge are lost if picked.', 'Cochées : les branches fusionnées. Une branche de la forge non fusionnée est perdue si vous la cochez.') });
         if (!picks?.length) return;
-        for (const p of picks) await repotools.remove(dir, p.label);
-        say(picks.length + t(' branch(es) deleted.', ' branche(s) supprimée(s).'), 'ok');
+        if (picks.some(p => p.kind === 'remote' && !/merged$|fusionnée$/.test(p.description)) && !await confirm(t('Delete unmerged branches on the forge?', 'Supprimer des branches non fusionnées sur la forge ?'), picks.filter(p => p.kind === 'remote' && !/merged$|fusionnée$/.test(p.description)).map(p => p.label).join('\n'), t('Delete', 'Supprimer'))) return;
+        await authorize?.(dir, 'deleteRemoteBranch', picks.map(p => p.label), 'Clean up ' + picks.length + ' branches');
+        let n = 0;
+        for (const p of picks) {
+          try { if (p.kind === 'local') await repotools.remove(dir, p.label, true); else await repotools.removeRemote(dir, p.name, 'origin'); n++; }
+          catch (e) { say(p.label + ' : ' + e.message, 'warn'); }
+        }
+        say(n + t(' branch(es) deleted.', ' branche(s) supprimée(s).'), 'ok');
+        await record?.('Cleaned up ' + n + ' branches');
         post({ type: 'repo:changed', dir: m.dir });
       }); break;
       // ---- releases
@@ -2191,6 +2362,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); break;
       case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'builtin') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
       case 'open:workspaceFile': { const f = inWorkspace(String(m.file || '')); void vscode.window.showTextDocument(vscode.Uri.file(f)); break; }
+      case 'lang:set': { const v = ['auto', 'en', 'fr'].includes(m.lang) ? m.lang : 'auto'; await cfg().update('language', v, vscode.ConfigurationTarget.Global); break; }
       case 'mode:set': {
         const next = m.mode === 'simple' ? 'simple' : 'full';
         await cfg().update('mode', next, vscode.ConfigurationTarget.Global);

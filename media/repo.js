@@ -43,7 +43,7 @@ window.corralRepo = kit => {
       case 'state': {
         const changed = m.selected !== model.selected;
         model = m;
-        if (changed) { V.branches = V.graph = V.compared = V.releaseInfo = V.docs = V.doc = V.library = V.preview = V.translations = null; V.picks.clear(); V.draft = ''; for (const k of Object.keys(results)) delete results[k]; flows.reset(); kit.keep(); if (screen) enter(screen); }
+        if (changed) { V.branchesAsked = false; V.branches = V.graph = V.compared = V.releaseInfo = V.docs = V.doc = V.library = V.preview = V.translations = null; V.picks.clear(); V.draft = ''; for (const k of Object.keys(results)) delete results[k]; flows.reset(); kit.keep(); if (screen) enter(screen); }
         if (model.state) { const now = new Set(model.state.files.flatMap(f => [f.path, f.original].filter(Boolean))); V.picks = new Set([...V.picks].filter(p => now.has(p))); }
         flows.load(model);
         kit.render();
@@ -140,20 +140,42 @@ window.corralRepo = kit => {
   const actionRows = list => rows(...list.filter(Boolean).map(([icon, title, sub, type, extra]) => row({ icon, title, sub: [h('span', null, sub)], actions: [btn(isBusy(type) ? '' : T('Run', 'Lancer'), () => request(type, extra || {}), { small: true, busy: isBusy(type) })] })));
 
   // ---- changes ----------------------------------------------------------------------------------------------------------
+  /** A pull request: the branch it comes from and the one it goes into, both chosen. */
+  async function openReview() {
+    const b = V.branches;
+    if (!b) hostReq('branch:list');
+    const published = [...new Set([...(b?.local || []).filter(x => x.upstream && !x.gone).map(x => x.name), ...(b?.remote || []).filter(x => x.remote === 'origin').map(x => x.name)])];
+    const def = b?.default || 'main';
+    const cur = model.state?.branch;
+    const r = await ask({ title: T('Open a pull request', 'Ouvrir une pull request'), confirm: T('Open', 'Ouvrir'), fields: [
+      { id: 'head', label: T('From (source)', 'Depuis (source)'), type: 'select', value: published.includes(cur) ? cur : published.find(x => x !== def) || '', options: published.length ? published : [cur || ''] },
+      { id: 'base', label: T('Into (destination)', 'Vers (destination)'), type: 'select', value: def, options: [...new Set([def, ...published])] },
+    ] });
+    if (r && r.head !== r.base) request('review', { head: r.head, base: r.base });
+    else if (r) kit.toast(T('Choose two different branches.', 'Choisissez deux branches différentes.'), 'warn');
+  }
   function sourceScreen() {
     const s = model.state;
     if (!s) return panel({}, empty('source', T('Reading the repository…', 'Lecture du dépôt…'), model.error || ''));
-    const sentence = s.conflict ? T('A git operation needs attention', 'Une opération git demande votre attention') : s.ahead && s.behind ? T('Diverged from its published branch: review before syncing', 'Divergente de sa branche publiée : à revoir avant de synchroniser') : s.files.length ? T('Local changes', 'Modifications locales') : s.behind ? T('Updates are available', 'Des mises à jour sont disponibles') : s.ahead ? T('Commits to publish', 'Des commits à publier') : T('Up to date, nothing to commit', 'À jour, rien à commiter');
+    if (!V.branches && !V.branchesAsked) { V.branchesAsked = true; hostReq('branch:list'); }
+    const me = V.branches?.local?.find(x => x.current);
+    const def = V.branches?.default || 'main';
+    const onDefault = s.branch === def || ['main', 'master'].includes(s.branch);
+    const sentence = s.conflict ? T('A git operation needs attention', 'Une opération git demande votre attention') : s.ahead && s.behind ? T('Diverged from its published branch: review before syncing', 'Divergente de sa branche publiée : à revoir avant de synchroniser') : s.behind ? T('Behind its published branch', 'En retard sur sa branche publiée') : s.ahead ? s.ahead + T(' commit(s) to publish', ' commit(s) à publier') : s.files.length ? s.files.length + T(' local change(s)', ' modification(s) locale(s)') : T('Up to date', 'À jour');
     const head = panel({},
       h('div', { class: 'branch-head' },
         ic('branch'),
-        h('div', { class: 'grow' }, h('div', { class: 'name' }, s.branch || T('detached', 'détachée')), h('div', { class: 'r-sub' }, state(sentence, s.conflict ? 'bad' : s.behind ? 'warn' : s.files.length || s.ahead ? 'info' : 'ok'), s.upstream ? h('span', { class: 'mono' }, s.upstream) : h('span', null, T('not published', 'non publiée')), s.ahead ? h('span', { class: 'num' }, '↑' + s.ahead) : null, s.behind ? h('span', { class: 'num' }, '↓' + s.behind) : null)),
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, s.branch || T('detached', 'détachée')), h('div', { class: 'r-sub' }, state(sentence, s.conflict ? 'bad' : s.behind ? 'warn' : s.files.length || s.ahead ? 'info' : 'ok'))),
         action(T('Synchronize', 'Synchroniser'), 'sync', {}, { icon: 'sync' }),
         action(T('Publish', 'Publier'), 'publish', {}, { icon: 'upload' }),
-        action(T('Pull request', 'Pull request'), 'review', {}, { icon: 'pr' }),
+        btn(T('Pull request', 'Pull request'), openReview, { icon: 'pr' }),
         btn(T('Branches', 'Branches'), () => kit.go('branches'), { icon: 'branch', kind: 'quiet' }),
-        s.conflict ? action(T('Resolve in Source Control', 'Résoudre dans le contrôle de code source'), 'openScm', {}, { icon: 'warn', kind: 'primary' }) : null));
+        s.conflict ? action(T('Resolve in Source Control', 'Résoudre dans le contrôle de code source'), 'openScm', {}, { icon: 'warn', kind: 'primary' }) : null),
+      // the published branch is gone: merged on the forge most of the time
+      me?.gone ? h('div', { class: 'panel-f' }, note(T('The published branch was deleted on the forge (merged?). Go back to ', 'La branche publiée a été supprimée sur la forge (fusionnée ?). Revenir sur ') + def + T(' and mark this branch to delete.', ' et marquer cette branche à supprimer.'), 'warn', btn(T('Back to ', 'Revenir sur ') + def, () => request('afterMerge'), { small: true, kind: 'primary', icon: 'branch' }))) : null);
     const files = s.files;
+    const isStaged = f => f.code[0] !== '.' && f.code !== '??';
+    const staged = files.filter(isStaged);
     const all = files.length && files.every(f => V.picks.has(f.path));
     const toggleAll = () => { if (all) V.picks.clear(); else for (const f of files) [f.path, f.original].filter(Boolean).forEach(p => V.picks.add(p)); kit.render(); };
     const code = f => { const c = (f.code || '').replace(/\./g, '').trim(); return c === '??' ? 'N' : (c[0] || '·'); };
@@ -161,14 +183,40 @@ window.corralRepo = kit => {
       h('input', { type: 'checkbox', checked: V.picks.has(f.path), onchange: e => { for (const p of [f.path, f.original].filter(Boolean)) e.target.checked ? V.picks.add(p) : V.picks.delete(p); kit.render(); } }),
       h('span', { class: 'file-code ' + code(f), title: f.code }, code(f)),
       h('span', { class: 'mono ellipsis grow' }, f.original ? f.original + ' → ' + f.path : f.path),
+      isStaged(f) ? h('span', { class: 'state ok small', title: T('Saved in the index: in the next commit', 'Sauvegardé dans l’index : dans le prochain commit') }, T('saved', 'sauvegardé')) : null,
+      isStaged(f) ? btn('', () => request('unstage', { paths: [f.path] }), { icon: 'minus', kind: 'quiet', small: true, title: T('Take out of the save', 'Retirer de la sauvegarde') }) : null,
       btn('', () => request('diff', { file: f.path }), { icon: 'eye', kind: 'quiet', small: true, title: T('Diff', 'Différences') })))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('No local change.', 'Aucune modification locale.'));
-    const msg = h('textarea', { class: 'input', rows: 3, id: 'commit-msg', placeholder: T('What this change does', 'Ce que fait cette modification'), oninput: e => { V.draft = e.target.value; } });
+    // the commit: a type from corral.work.json (feat, fix…), an optional scope, the message; on the default branch, the work branch to create
+    const work = V.starterFiles?.rows?.find(c => c.kind === 'work')?.data || model.configs?.find(c => c.kind === 'work')?.data;
+    const types = work?.types?.length ? work.types : ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'ci'];
+    V.commitType ||= types[0]; V.commitScope ??= '';
+    const subject = () => (V.commitType ? V.commitType + (V.commitScope.trim() ? '(' + V.commitScope.trim() + ')' : '') + ': ' : '') + V.draft.trim();
+    const slug = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+    const autoBranch = () => (V.commitType || 'feat') + '/' + (slug(V.draft.split('\n')[0]) || 'work');
+    const typeSel = h('select', { class: 'input commit-type', 'aria-label': T('Type', 'Type'), onchange: e => { V.commitType = e.target.value; kit.render(); } }, ...types.map(x => h('option', { value: x, selected: x === V.commitType }, x)));
+    const scope = h('input', { class: 'input mono commit-scope', placeholder: T('scope', 'portée'), id: 'commit-scope', value: V.commitScope, oninput: e => { V.commitScope = e.target.value; kit.renderKeepFocus(); } });
+    const msg = h('textarea', { class: 'input', rows: 2, id: 'commit-msg', placeholder: T('What this change does', 'Ce que fait cette modification'), oninput: e => { const was = !!V.draft.trim(); V.draft = e.target.value; if (was !== !!V.draft.trim() || onDefault) kit.renderKeepFocus(); } });
     msg.value = V.draft;
+    const branchIn = onDefault ? h('input', { class: 'input mono', id: 'work-branch', placeholder: autoBranch(), value: V.workBranch || '', oninput: e => { V.workBranch = e.target.value; V.branchTouched = !!e.target.value; } }) : null;
     const picked = files.filter(f => V.picks.has(f.path)).length;
+    const paths = () => [...V.picks];
+    const canCommit = (picked || staged.length) && V.draft.trim();
+    const branchArg = () => (onDefault ? (V.workBranch || '').trim() || autoBranch() : '');
+    const commitBox = panel({ title: T('Save and commit', 'Sauvegarder et commiter'), sub: staged.length ? staged.length + T(' saved, ', ' sauvegardé(s), ') + picked + T(' picked', ' coché(s)') : picked ? picked + T(' picked', ' coché(s)') : '' },
+      h('div', { class: 'panel-b stack sm' },
+        h('div', { class: 'commit-line' }, typeSel, scope, h('span', { class: 'faint mono small' }, ':')),
+        msg,
+        onDefault ? field(T('Work branch to create (you are on ', 'Branche de travail à créer (vous êtes sur ') + s.branch + ')', branchIn, T('Commits never go to the default branch: this branch is created first.', 'Les commits ne vont jamais sur la branche par défaut : cette branche est créée d’abord.')) : null,
+        h('div', { class: 'row' },
+          btn(T('Save', 'Sauvegarder'), () => request('stage', { paths: picked ? paths() : [] }), { icon: 'download', disabled: !files.length, busy: isBusy('stage'), title: T('git add: keeps the work in the index (the picked files, or all), nothing is committed', 'git add : garde le travail dans l’index (les fichiers cochés, ou tous), rien n’est commité') }),
+          btn(T('Commit', 'Commiter'), () => request('save', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'check', disabled: !canCommit, busy: isBusy('save') }),
+          h('span', { class: 'grow' }),
+          btn(T('Commit and publish', 'Commiter et publier'), () => request('quickPush', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'upload', kind: 'primary', disabled: !(canCommit || (s.ahead && !onDefault)), busy: isBusy('quickPush'), title: T('Quick push: save, commit and publish the branch in one go', 'Envoi rapide : sauvegarde, commit et publication de la branche en une fois') })),
+        V.draft.trim() ? h('div', { class: 'small faint mono ellipsis' }, subject() + (onDefault ? '  →  ' + branchArg() : '')) : null));
     return h('div', { class: 'stack' }, errorNote('source'), head,
-      panel({ title: T('Changes', 'Modifications'), sub: files.length ? picked + ' / ' + files.length + ' ' + T('selected', 'sélectionnées') : '', actions: files.length ? [h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: all, onchange: toggleAll }), h('span', null, T('All', 'Tout')))] : [] },
-        list,
-        files.length ? h('div', { class: 'panel-f', style: 'align-items:flex-end' }, h('div', { class: 'grow' }, msg), btn(T('Commit the selection', 'Commiter la sélection'), () => request('save', { message: V.draft, paths: [...V.picks] }), { kind: 'primary', icon: 'check', disabled: !picked || !V.draft.trim(), busy: isBusy('save') })) : null));
+      files.length || s.ahead ? commitBox : null,
+      panel({ title: T('Changes', 'Modifications'), sub: files.length ? picked + ' / ' + files.length + ' ' + T('picked', 'cochées') : '', actions: files.length ? [h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: all, onchange: toggleAll }), h('span', null, T('All', 'Tout'))), staged.length ? btn(T('Take all out of the save', 'Tout retirer de la sauvegarde'), () => request('unstage', { paths: [] }), { small: true, kind: 'quiet' }) : null] : [] },
+        list));
   }
 
   // ---- branches ---------------------------------------------------------------------------------------------------------
@@ -196,19 +244,19 @@ window.corralRepo = kit => {
       const vsDefault = !x.isDefault && (x.aheadDefault !== undefined) ? h('span', { class: 'num', title: T('Against ', 'Par rapport à ') + b.default }, (x.aheadDefault ? '+' + x.aheadDefault : '0') + ' / ' + (x.behindDefault ? '−' + x.behindDefault : '0') + ' ' + b.default) : null;
       return row({
         icon: x.current ? h('span', { class: 'state info', title: T('current branch', 'branche courante') }) : 'branch', cls: x.current ? 'sel' : '', title: x.name, mono: true,
-        sub: [x.isDefault ? tag(T('default', 'par défaut'), 'accent') : null, x.merged ? tag(T('merged', 'fusionnée')) : null, upstream, vsDefault, h('span', { class: 'ellipsis', title: x.last.subject }, x.last.subject), h('span', { class: 'nowrap' }, ago(x.last.date))],
+        sub: [x.isDefault ? tag(T('default', 'par défaut'), 'accent') : null, x.toDelete ? state(T('to delete (merged on the forge)', 'à supprimer (fusionnée sur la forge)'), 'warn') : x.merged ? tag(T('merged', 'fusionnée')) : null, upstream, vsDefault, h('span', { class: 'ellipsis', title: x.last.subject }, x.last.subject), h('span', { class: 'nowrap' }, ago(x.last.date))],
         actions: [
           !x.current ? btn(T('Switch', 'Activer'), () => hostReq('branch:switch', { name: x.name }), { small: true }) : null,
           !x.upstream && !x.gone ? btn(T('Publish', 'Publier'), () => hostReq('branch:publish', { name: x.name }), { small: true, icon: 'upload' }) : null,
           menuBtn([
             !x.isDefault && [T('Compare with ', 'Comparer avec ') + b.default, 'eye', () => hostReq('branch:compare', { name: x.name, base: b.default })],
             [T('New branch from here', 'Nouvelle branche depuis ici'), 'plus', () => newBranch(x.name)],
-            x.current && x.upstream && [T('Open a pull request', 'Ouvrir une pull request'), 'pr', () => request('review')],
+            x.upstream && [T('Open a pull request', 'Ouvrir une pull request'), 'pr', () => openReview()],
             x.current && x.upstream && [T('Synchronize', 'Synchroniser'), 'sync', () => request('sync')],
             'sep',
             [T('Rename', 'Renommer'), 'edit', () => hostReq('branch:rename', { name: x.name })],
             x.upstream && !x.gone && !x.isDefault && [T('Delete on the forge', 'Supprimer sur la forge'), 'trash', () => hostReq('branch:deleteRemote', { name: x.name }), 'danger'],
-            !x.current && !x.isDefault && [T('Delete', 'Supprimer'), 'trash', () => hostReq('branch:delete', { name: x.name }), 'danger'],
+            !x.current && !x.isDefault && [T('Delete', 'Supprimer'), 'trash', () => hostReq('branch:delete', { name: x.name, force: !!x.toDelete }), 'danger'],
           ]),
         ],
       });
@@ -217,7 +265,7 @@ window.corralRepo = kit => {
     const merged = b.local.filter(x => x.merged && !x.current && !x.isDefault).length;
     const cmp = V.compared;
     return h('div', { class: 'stack' },
-      panel({ title: T('Local branches', 'Branches locales'), sub: b.local.length + (merged ? ' · ' + merged + ' ' + T('merged', 'fusionnées') : ''), actions: [merged ? btn(T('Clean up merged', 'Nettoyer les fusionnées'), () => hostReq('branch:prune'), { small: true, icon: 'trash' }) : null] }, rows(...local)),
+      panel({ title: T('Local branches', 'Branches locales'), sub: b.local.length + (merged ? ' · ' + merged + ' ' + T('merged', 'fusionnées') : ''), actions: [b.local.length > 1 || b.remote.some(r => r.name !== b.default) || b.local.some(x => x.toDelete) ? btn(T('Clean up the branches', 'Nettoyer les branches'), () => hostReq('branch:prune'), { small: true, icon: 'trash', title: T('Merged branches, local and on the forge: only the default one stays', 'Branches fusionnées, locales et sur la forge : seule la branche par défaut reste') }) : null] }, rows(...local)),
       cmp ? panel({ title: T('Compare ', 'Comparer ') + cmp.name + ' · ' + cmp.base, actions: [btn('', () => { V.compared = null; kit.render(); }, { icon: 'x', kind: 'quiet', small: true, title: T('Close', 'Fermer') })] },
         h('div', { class: 'cols even', style: 'padding:14px' },
           h('div', { class: 'stack sm' }, h('h4', { class: 'section-title' }, cmp.ahead.length + ' ' + T('commit(s) only on ', 'commit(s) seulement sur ') + cmp.name), ...cmp.ahead.slice(0, 30).map(c => h('div', { class: 'r-sub' }, h('code', null, c.sha), h('span', { class: 'ellipsis' }, c.subject)))),
@@ -262,14 +310,30 @@ window.corralRepo = kit => {
       c.setAttribute('fill', r.parents.length > 1 ? 'var(--bg)' : color(r.lane)); c.setAttribute('stroke', color(r.lane));
       svg.append(c);
     });
+    // plugins (branch-ops) act on the canvas: the menu of a commit, the menu of a branch, a branch dropped on another one
+    const repoNow = repoName();
+    const local = new Set((V.branches?.local || []).map(b => b.name));
+    const branchOf = name => (local.has(name) ? name : null);
+    const canAct = kit.slotActions('branches.commit', {}).length || kit.slotActions('branches.ref', {}).length;
     const refs = r => r.refs.filter(x => x && x !== 'HEAD').map(x => {
       const isTag = x.startsWith('tag: ');
-      const name = x.replace(/^tag: /, '');
-      return h('span', { class: 'ref' + (name.startsWith('HEAD → ') ? ' head' : '') + (isTag ? ' tagref' : '') }, name.replace('HEAD → ', ''));
+      const name = x.replace(/^tag: /, '').replace('HEAD → ', '');
+      const branch = !isTag && branchOf(name);
+      const chip = h('span', { class: 'ref' + (x.startsWith('HEAD → ') ? ' head' : '') + (isTag ? ' tagref' : '') + (branch && canAct ? ' actable' : ''), draggable: branch ? 'true' : undefined, title: branch && canAct ? T('Click: operations · drag onto another branch: merge', 'Clic : opérations · glisser sur une autre branche : fusionner') : undefined,
+        onclick: branch ? e => { e.stopPropagation(); kit.slotRun('branches.ref', { repo: repoNow, ref: branch }, e.currentTarget); } : undefined,
+        ondragstart: branch ? e => { e.dataTransfer.setData('text/x-corral-branch', branch); e.dataTransfer.effectAllowed = 'move'; } : undefined,
+        ondragover: branch ? e => { if ([...e.dataTransfer.types].includes('text/x-corral-branch')) { e.preventDefault(); e.currentTarget.classList.add('drop'); } } : undefined,
+        ondragleave: branch ? e => e.currentTarget.classList.remove('drop') : undefined,
+        ondrop: branch ? e => { e.preventDefault(); e.currentTarget.classList.remove('drop'); const source = e.dataTransfer.getData('text/x-corral-branch'); if (source && source !== branch && !kit.slotRun('branches.drop', { repo: repoNow, source, target: branch }, e.currentTarget)) kit.toast(T('Enable the plugin Branch operations to merge by dragging.', 'Activez le plugin Opérations sur les branches pour fusionner en glissant.'), 'info'); } : undefined }, name);
+      return chip;
     });
-    const list = h('div', { style: 'flex:1;min-width:0' }, ...g.rows.map(r => h('div', { class: 'graph-row', title: r.sha },
-      h('code', { class: 'faint' }, r.short), ...refs(r), h('span', { class: 'subject' }, r.subject), h('span', { class: 'meta' }, r.author + ' · ' + ago(r.date)))));
-    return panel({ title: T('History of every branch', 'Historique de toutes les branches'), sub: g.rows.length + ' commits' }, h('div', { class: 'graph', style: 'display:flex;gap:4px;padding:0 0 0 6px' }, h('div', null, svg), list));
+    const list = h('div', { style: 'flex:1;min-width:0' }, ...g.rows.map(r => {
+      const ref = r.refs.map(x => x.replace(/^tag: /, '').replace('HEAD → ', '')).find(branchOf) || '';
+      return h('div', { class: 'graph-row', title: r.sha, oncontextmenu: canAct ? e => { e.preventDefault(); kit.slotRun('branches.commit', { repo: repoNow, sha: r.sha, ref }, e.currentTarget); } : undefined },
+        h('code', { class: 'faint' }, r.short), ...refs(r), h('span', { class: 'subject' }, r.subject), h('span', { class: 'meta' }, r.author + ' · ' + ago(r.date)),
+        canAct ? btn('', e => kit.slotRun('branches.commit', { repo: repoNow, sha: r.sha, ref }, e.currentTarget), { icon: 'dots', kind: 'quiet', small: true, title: T('Operations on this commit', 'Opérations sur ce commit') }) : null);
+    }));
+    return panel({ title: T('History of every branch', 'Historique de toutes les branches'), sub: g.rows.length + ' commits' + (canAct ? T(' · right click or ⋯ on a commit, click or drag a branch', ' · clic droit ou ⋯ sur un commit, clic ou glisser sur une branche') : ''), actions: canAct ? [kit.pluginBadge((kit.slotActions('branches.commit', {})[0] || kit.slotActions('branches.ref', {})[0]).title)] : [] }, h('div', { class: 'graph', style: 'display:flex;gap:4px;padding:0 0 0 6px' }, h('div', null, svg), list));
   }
 
   function branchesScreen() {
@@ -286,7 +350,7 @@ window.corralRepo = kit => {
 
   // ---- pull requests, issues ---------------------------------------------------------------------------------------------
   const prsScreen = () => h('div', { class: 'stack' }, forgeNote(), errorNote('prs'),
-    h('div', { class: 'toolbar' }, action(T('Open a pull request from the current branch', 'Ouvrir une pull request depuis la branche courante'), 'review', {}, { icon: 'pr', kind: 'primary' }), h('span', { class: 'grow' }), action('', 'pullRequests', {}, { icon: 'refresh', kind: 'quiet', title: T('Refresh', 'Actualiser') })),
+    h('div', { class: 'toolbar' }, btn(T('Open a pull request', 'Ouvrir une pull request'), openReview, { icon: 'pr', kind: 'primary' }), h('span', { class: 'grow' }), btn(T('Tidy update bots', 'Ranger les bots'), () => hostReq('bots:tidy'), { icon: 'branch', title: T('Superseded or long-failing Dependabot and Renovate pull requests closed, leftover branches deleted', 'PR Dependabot et Renovate remplacées ou en échec depuis longtemps fermées, branches restantes supprimées') }), action('', 'pullRequests', {}, { icon: 'refresh', kind: 'quiet', title: T('Refresh', 'Actualiser') })),
     panel({ title: T('Open pull requests', 'Pull requests ouvertes'), sub: results.pullRequests ? String(results.pullRequests.length) : '' }, resultRows(results.pullRequests) || empty('pr', isBusy('pullRequests') ? T('Loading…', 'Chargement…') : T('Not loaded yet', 'Pas encore chargées'), '')));
   const issuesScreen = () => h('div', { class: 'stack' }, forgeNote(), errorNote('issues'),
     h('div', { class: 'toolbar' }, action(T('New issue', 'Nouveau ticket'), 'createIssue', {}, { icon: 'plus', kind: 'primary' }), h('span', { class: 'grow' }), action('', 'issues', {}, { icon: 'refresh', kind: 'quiet', title: T('Refresh', 'Actualiser') })),

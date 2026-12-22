@@ -73,7 +73,7 @@ Quand le dossier de départ contient l'extension (`corral/`, ou `CORRAL_PUBLIC_S
 
 Les cases n'apparaissent qu'après **Sélectionner** (un second clic les cache et vide la sélection). Deux filtres se combinent avec la recherche : la portée (**Flotte**, **Activés**, **Clonés**) et l'état (**Tous**, **À cloner**, **Modifiés**, **En retard**, **Désactivés**). **Sélectionner ce qui est affiché** coche exactement ce qui passe ces filtres, par exemple tous les dépôts clonés et modifiés.
 
-Cochez des dépôts (un clic sur la ligne suffit) : une barre propose **Activer**, **Désactiver**, **Cloner**, **Fetch**, **Pull**, **Vérifier** (conformité), **Ajouter à VS Code** et **Retirer de repos.txt** (une seule confirmation, une seule écriture de `repos.txt`). Les actions longues passent d'un dépôt à l'autre ; un échec n'arrête pas les suivants. En commande : `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder> <dépôt>…`.
+Cochez des dépôts (un clic sur la ligne suffit) : une barre propose **Activer**, **Désactiver**, **Cloner**, **Fetch**, **Pull**, **Vérifier** (conformité), **Ajouter à VS Code**, **Nettoyer les branches** (les branches fusionnées, locales et sur la forge ; une branche non fusionnée reste et est signalée) et **Retirer de repos.txt** (une seule confirmation, une seule écriture de `repos.txt`). Les actions longues passent d'un dépôt à l'autre ; un échec n'arrête pas les suivants. En commande : `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <dépôt>…`.
 <!-- corral:section:end id="s06" -->
 
 <!-- corral:section:start id="s07" type="section" title="Le fichier d'espace de travail suit la flotte" order="7" after="s06" -->
@@ -86,3 +86,17 @@ Une fois écrit, `<CORRAL_ORG>.code-workspace` est tenu à jour sans rien demand
 - s'il n'est pas ouvert, il est fusionné sur le disque : vos réglages (`settings`, `extensions`, `launch`, `tasks`), l'ordre et le nom des dossiers et les dossiers qui ne sont pas des dépôts de la flotte sont gardés ; un dossier ajouté dans une autre fenêtre VS Code y est ajouté ;
 - un fichier illisible (JSON invalide) n'est jamais réécrit : Corral le signale.
 <!-- corral:section:end id="s07" -->
+
+<!-- corral:section:start id="s08" type="section" title="Le départ dans l'écran Dépôts" order="8" after="s07" -->
+## Le départ dans l'écran Dépôts
+
+En tête de l'écran Dépôts, le bandeau **Départ** montre l'état git du dossier de départ (branche, fichiers modifiés, commits à publier ou en retard) et ses opérations : **Fetch**, **Synchroniser** (récupère la branche depuis origin), **Publier** et **Modifications**, qui ouvre l'écran Modifications sur le départ pour sauvegarder et commiter ses fichiers. Le départ est aussi la première entrée du sélecteur de dépôt (« Départ · nom »).
+<!-- corral:section:end id="s08" -->
+
+<!-- corral:section:start id="s09" type="section" title="Bots de mise à jour sans accumulation" order="9" after="s08" -->
+## Bots de mise à jour sans accumulation
+
+`corral deps bots` écrit un `.github/dependabot.yml` qui ne s'accumule pas : chaque semaine, les versions mineures et correctifs d'un dossier arrivent groupés dans une seule pull request, une version majeure arrive seule, 3 pull requests ouvertes au plus, 3 jours d'attente après une publication, messages `build(deps)`. Quand le projet lit des paquets privés (scope sur GitHub Packages, dépendances git), les registres sont déclarés avec des secrets **Dependabot** (`CORRAL_PACKAGES_TOKEN`, `ORG_READ_TOKEN`) : sans eux, chaque passage de Dependabot échoue.
+
+**Ranger les bots** (sélection de la flotte, écran Pull requests, ou `corral deps tidy`) ferme les pull requests remplacées par une plus récente pour la même dépendance, ferme celles dont la CI échoue depuis plus de 7 jours (`--days`) avec un commentaire, et supprime les branches de bots sans pull request ouverte (fusionnées ou fermées). Rien n'est relancé et rien n'est perdu : la version suivante revient comme nouvelle pull request, et `@dependabot reopen` rouvre une pull request fermée. Une pull request en échec récente reste ouverte.
+<!-- corral:section:end id="s09" -->

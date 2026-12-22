@@ -519,3 +519,16 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .plugin-badge svg { width: 10px; height: 10px; flex: none; }
 .btn .plugin-badge { margin-left: 4px; }
 .menu .plugin-badge { margin-left: auto; }
+.commit-line { display: flex; gap: 6px; align-items: center; }
+.commit-type { width: 110px; flex: none; }
+.commit-scope { width: 160px; flex: none; }
+.ref.actable { cursor: pointer; }
+.ref.actable:hover { outline: 1px solid var(--line-strong); }
+.ref.drop { outline: 1px dashed var(--accent); background: var(--selected); }
+.graph-row .btn.icon { margin-left: auto; opacity: 0; }
+.graph-row:hover .btn.icon { opacity: 1; }
+/* tour of a plugin just enabled */
+.tour-card { position: fixed; right: 18px; bottom: 18px; z-index: 950; width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--float); box-shadow: var(--float-shadow); }
+.tour-glow { position: relative; z-index: 5; box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent) !important; animation: tour-pulse 1.6s ease-in-out 3; }
+@keyframes tour-pulse { 50% { box-shadow: 0 0 0 2px var(--accent), 0 0 0 10px color-mix(in srgb, var(--accent) 8%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tour-glow { animation: none; } }

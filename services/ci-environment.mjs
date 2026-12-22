@@ -96,7 +96,7 @@ export function parseEnvironment(doc, problems) {
     }
     return out;
 }
-const q = (s) => (/^[A-Za-z0-9_./@=+,%:-]+$/.test(s) && !/^(true|false|null|yes|no|~|\d+(\.\d+)?)$/i.test(s) ? s : JSON.stringify(s));
+const q = (s) => (/^[A-Za-z0-9_./=+-][A-Za-z0-9_./@=+,%:-]*$/.test(s) && !/^(true|false|null|yes|no|~|\d+(\.\d+)?)$/i.test(s) ? s : JSON.stringify(s));
 /** The lines of the three keys in ci/ci.yml (top level, two-space indent). */
 export function writeEnvironment({ image, env, services } = {}) {
     const out = [];

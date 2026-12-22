@@ -83,6 +83,9 @@ Un plugin peut ajouter des boutons ailleurs que dans l'écran Plugins, par `cont
 | `fleet` | Dépôts, menu de la barre | `names` (les dépôts cochés) |
 | `repo.tools` | Outils du dépôt | `repo` |
 | `repo.ci` | Pipelines, onglet Contrat et pipeline | `repo` |
+| `branches.commit` | Branches, graphe : menu d'un commit | `repo`, `sha`, `ref` |
+| `branches.ref` | Branches, graphe : menu d'une branche | `repo`, `ref` |
+| `branches.drop` | Branches, graphe : une branche glissée sur une autre | `repo`, `source`, `target` |
 | `docs` | Documents, barre | `repo`, `version` |
 | `releases` | Versions, en-tête | `repo`, `tag` |
 | `home` | Accueil, actions rapides | |
@@ -119,16 +122,34 @@ La carte **Dépôt public des plugins** dit si le dépôt existe sur la forge, s
 - **Déplacer** : glisser un nœud le range où l'on veut (position gardée par dépôt) ; glisser un contrôle dans un autre cadre le déplace vers cette piste ou cette voie. Suppr retire l'étape choisie, Ctrl+Z annule.
 - **Écrire ci/ci.yml** : Corral vérifie chaque changement (les problèmes s'affichent en haut, l'écriture reste bloquée tant qu'il y en a), montre le changement et demande avant d'écrire. Le fichier est écrit en version 3 ; ses commentaires sont remplacés par l'en-tête standard. Générez ensuite le pipeline.
 
-Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Graphe du pipeline** dans Outils du dépôt.
+Un contrat en version 1 ou 2 n'est plus lu : le graphe propose **Passer en version 3** (ou `corral ci upgrade`), qui garde les étapes et fait de ses pistes les voies parallèles d'une piste. Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Graphe du pipeline** dans Outils du dépôt.
 <!-- corral:section:end id="s09" -->
 
-<!-- corral:section:start id="s10" type="section" title="Plugin intégré : outils open source" order="10" after="s09" -->
+<!-- corral:section:start id="s10" type="section" title="Plugin intégré : graphe des versions" order="10" after="s09" -->
+## Plugin intégré : graphe des versions
+
+`release-graph` ajoute **Vue graphe** dans Versions : les versions d'un dépôt en graphe, une voie par canal (stable, rc, beta, alpha), un lien vers la version suivante de son canal et d'une préversion vers la version stable qu'elle est devenue. Un clic montre la date, l'auteur et les commits depuis la version précédente.
+<!-- corral:section:end id="s10" -->
+
+<!-- corral:section:start id="s11" type="section" title="Plugin intégré : opérations sur les branches" order="11" after="s10" -->
+## Plugin intégré : opérations sur les branches
+
+`branch-ops` agit sur le graphe des branches (Branches, onglet Graphe) : menu d'un commit, menu d'une branche, et une branche glissée sur une autre pour la fusionner. Il ajoute les emplacements `branches.commit`, `branches.ref` et `branches.drop`, que d'autres plugins peuvent aussi utiliser.
+<!-- corral:section:end id="s11" -->
+
+<!-- corral:section:start id="s12" type="section" title="Visite à l'activation" order="12" after="s11" -->
+## Visite à l'activation
+
+Quand un plugin est activé, Corral montre où il a ajouté quelque chose : une carte en bas à droite passe d'un endroit à l'autre (Suivant, Retour, Terminé) et le bouton du plugin est mis en évidence quand l'écran l'affiche.
+<!-- corral:section:end id="s12" -->
+
+<!-- corral:section:start id="s13" type="section" title="Plugin intégré : outils open source" order="13" after="s12" -->
 ## Plugin intégré : outils open source
 
 `oss-tools` lit, pour un dépôt (Outils du dépôt) ou les dépôts sélectionnés (menu des Dépôts) : les erreurs ouvertes de **GlitchTip** ou **Sentry**, la disponibilité dans une page de statut **Uptime Kuma**, le quality gate et les mesures de **SonarQube**, le dernier pipeline de **Woodpecker CI**. Il déclare aussi une version dans GlitchTip ou Sentry (écran Versions). Chaque outil se configure une fois (adresse, noms avec `{repo}`, jeton gardé par VS Code, lien vers l'endroit où le créer) et se teste sur un dépôt de la flotte. Un outil qui ne répond pas est signalé sur sa ligne, sans arrêter les autres.
-<!-- corral:section:end id="s10" -->
+<!-- corral:section:end id="s13" -->
 
-<!-- corral:section:start id="s11" type="section" title="Plugin intégré : coffre vers les plateformes" order="11" after="s10" -->
+<!-- corral:section:start id="s14" type="section" title="Plugin intégré : coffre vers les plateformes" order="14" after="s13" -->
 ## Plugin intégré : coffre vers les plateformes
 
 `vault-cloud` ajoute **Plateforme d'hébergement…** à côté de Publier, dans l'écran Coffre :
@@ -144,9 +165,9 @@ Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Gr
 | Expo (EAS) | CLI `eas env:push`, installé s'il manque | variables de production, preview ou development |
 
 Les identifiants sont demandés une fois par plateforme et par dépôt (`{repo}` et `{env}` remplacés), avec le lien vers l'endroit où les trouver ; les jetons restent dans VS Code ; les valeurs ne quittent le coffre qu'après votre accord, à chaque envoi. Avec Expo, elles passent par un fichier `.env` temporaire lisible par vous seul, supprimé aussitôt : jamais sur une ligne de commande.
-<!-- corral:section:end id="s11" -->
+<!-- corral:section:end id="s14" -->
 
-<!-- corral:section:start id="s12" type="section" title="Connecteurs" order="12" after="s11" -->
+<!-- corral:section:start id="s15" type="section" title="Connecteurs" order="15" after="s14" -->
 ## Connecteurs
 
 L'onglet **Connecteurs** de l'écran Plugins réunit les outils open source, auto-hébergés ou en ligne, où Corral envoie ce qu'il produit :
@@ -161,15 +182,15 @@ L'onglet **Connecteurs** de l'écran Plugins réunit les outils open source, aut
 | Journaux | Grafana Loki | l'historique de Corral |
 
 Chaque connecteur se configure dans un formulaire détaillé : les étapes à suivre, et pour chaque champ ce qu'il faut y mettre et un lien vers l'endroit où le trouver (tout est dans `data/where-to-get.json`, un seul fichier à tenir à jour). Il se **teste** avant usage. Les réglages sont dans `corral.connectors.json` du dossier de départ (à commiter : toute la flotte utilise les mêmes endroits) ; mots de passe, clés et jetons restent dans le stockage secret de VS Code. Un plugin s'en sert par `corral.connector(id, action, arguments)`, avec la permission `connectors`. Les outils branchés par un plugin (GlitchTip ou Sentry, Uptime Kuma, SonarQube, Woodpecker CI, OpenBao, Infisical, Coolify, Supabase, Cloudflare, Vercel, Netlify, Expo…) sont listés avec leur plugin : un bouton l'active, puis le configure.
-<!-- corral:section:end id="s12" -->
+<!-- corral:section:end id="s15" -->
 
-<!-- corral:section:start id="s13" type="section" title="Plugin intégré : destinations du coffre" order="13" after="s12" -->
+<!-- corral:section:start id="s16" type="section" title="Plugin intégré : destinations du coffre" order="16" after="s15" -->
 ## Plugin intégré : destinations du coffre
 
 `vault-targets` ajoute **Autre destination…** à côté de Publier, dans l'écran Coffre : les valeurs d'un dépôt et d'un environnement partent vers OpenBao ou HashiCorp Vault (un secret KV v2, `corral/{repo}/{env}`), Infisical (un secret par clé, dans l'environnement du projet), Woodpecker CI (secrets du dépôt) ou Coolify (variables d'une application). Les réglages sont demandés la première fois, le jeton reste dans VS Code, et les valeurs ne quittent le coffre qu'après votre accord, à chaque envoi.
-<!-- corral:section:end id="s13" -->
+<!-- corral:section:end id="s16" -->
 
-<!-- corral:section:start id="s14" type="section" title="Plugin intégré : environnements de travail" order="14" after="s13" -->
+<!-- corral:section:start id="s17" type="section" title="Plugin intégré : environnements de travail" order="17" after="s16" -->
 ## Plugin intégré : environnements de travail
 
 `devenv` vérifie et installe ce dont un type de projet a besoin sur l'ordinateur, pour le système détecté :
@@ -182,4 +203,4 @@ Chaque connecteur se configure dans un formulaire détaillé : les étapes à su
 | Types de projet pris en charge | et leurs outils |
 
 Types de projet : Web et Node.js, React Native, Expo, Python, Java, Android, C et C++, Go, Rust, .NET, PHP, Ruby, Flutter, conteneurs, Deno, Bun, Swift. Windows passe par winget, macOS par Homebrew, Linux par apt, dnf ou pacman ; un outil sans commande pour le système (Xcode, Android Studio sous Linux…) donne la page où le prendre. Les outils propres à un système (Xcode, CocoaPods, Watchman) n'apparaissent que sur lui.
-<!-- corral:section:end id="s14" -->
+<!-- corral:section:end id="s17" -->

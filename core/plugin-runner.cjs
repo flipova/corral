@@ -42,6 +42,7 @@ process.on('message', async msg => {
       ci: repo => call('ciContract', { repo }),
       ciRender: (repo, model) => call('ciRender', { repo, model }),
       ciWrite: (repo, model) => call('ciWrite', { repo, model }),
+      ciUpgrade: repo => call('ciUpgrade', { repo }),
       writeFile: (file, text) => call('writeFile', { file, text }),
       run: line => call('run', { line }),
       connector: (id, action, args) => call('connector', { id, action, args }),

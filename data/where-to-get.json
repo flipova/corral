@@ -406,6 +406,11 @@
       "url": "https://code.visualstudio.com/api/working-with-extensions/publishing-extension#get-a-personal-access-token",
       "en": "Only where Trusted Publishing is not available (GitLab): a token with the scope Marketplace, Manage. Global tokens of Azure DevOps were retired on 1 December 2026.",
       "fr": "Seulement là où Trusted Publishing n’existe pas (GitLab) : un jeton de portée Marketplace, Manage. Les jetons globaux d’Azure DevOps ont été retirés le 1er décembre 2026."
+    },
+    "CORRAL_PACKAGES_TOKEN": {
+      "url": "https://github.com/settings/tokens/new?scopes=read:packages&description=Corral%20packages",
+      "en": "A classic token with read:packages (GitHub Packages accepts only classic tokens), as the secret CORRAL_PACKAGES_TOKEN of the organization; locally, NODE_AUTH_TOKEN in the environment. Or, in the settings of each package, Manage Actions access: grant the repositories that install it, and the workflow token is enough.",
+      "fr": "Un jeton classique avec read:packages (GitHub Packages n’accepte que les jetons classiques), en secret CORRAL_PACKAGES_TOKEN de l’organisation ; en local, NODE_AUTH_TOKEN dans l’environnement. Ou, dans les réglages de chaque paquet, Manage Actions access : autorisez les dépôts qui l’installent, et le jeton du workflow suffit."
     }
   }
 }

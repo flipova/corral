@@ -1,5 +1,5 @@
 name: node-install
-description: Installs the dependencies of a Node.js project, with package-lock.json brought in step with package.json first (npm install, then npm ci).
+description: Installs the dependencies of a Node.js project. A scope can come from GitHub Packages, with the git URLs of corral.gitFallback when the registry refuses; package-lock.json is brought in step with package.json first (npm install, then npm ci).
 inputs:
   sync-lock:
     description: "true: npm install, then npm ci; false: npm ci only"
@@ -7,6 +7,15 @@ inputs:
   working-directory:
     description: Folder holding package.json
     default: "."
+  registry-scope:
+    description: "Scope served by GitHub Packages (e.g. @flipova); empty: npmjs only"
+    default: ""
+  packages-token:
+    description: Token with read:packages (default the workflow token)
+    default: "${{ github.token }}"
+  git-fallback:
+    description: "true: when the registry refuses, install the corral.gitFallback dependencies from git"
+    default: "true"
 runs:
   using: composite
   steps:
@@ -15,16 +24,38 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         SYNC_LOCK: ${{ inputs.sync-lock }}
+        NI_SCOPE: ${{ inputs.registry-scope }}
+        NI_TOKEN: ${{ inputs.packages-token }}
+        NI_FALLBACK: ${{ inputs.git-fallback }}
       run: |
         set -euo pipefail
-        if [ "$SYNC_LOCK" = "true" ]; then
-          before=""
-          if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
-          npm install --no-audit --no-fund
-          after=$(sha256sum package-lock.json | cut -d' ' -f1)
-          if [ "$before" != "$after" ]; then
-            echo "::warning file=package-lock.json::package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
-            git diff --stat -- package-lock.json 2>/dev/null || true
-          fi
+        if [ -n "$NI_SCOPE" ]; then
+          [ -n "$NI_TOKEN" ] && echo "::add-mask::$NI_TOKEN"
+          # the scope from GitHub Packages, in the user npmrc of the runner (never in the repository)
+          { echo "$NI_SCOPE:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=$NI_TOKEN"; } >> "$HOME/.npmrc"
         fi
-        npm ci
+        install() {
+          if [ "$SYNC_LOCK" = "true" ]; then
+            before=""
+            if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
+            npm install --no-audit --no-fund
+            after=$(sha256sum package-lock.json | cut -d' ' -f1)
+            if [ "$before" != "$after" ]; then
+              echo "::warning file=package-lock.json::package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
+              git diff --stat -- package-lock.json 2>/dev/null || true
+            fi
+          fi
+          npm ci
+        }
+        log=$(mktemp)
+        if install 2>&1 | tee "$log"; then exit 0; fi
+        # the registry refused (no token, no right, package not published yet): the git URLs of corral.gitFallback
+        if [ -n "$NI_SCOPE" ] && [ "$NI_FALLBACK" = "true" ] && grep -qE 'npm\.pkg\.github\.com|E401|E403|E404|ETARGET|notarget' "$log"; then
+          n=$(node -e "const p=require('./package.json');const f=(p.corral&&p.corral.gitFallback)||{};let n=0;for(const k of ['dependencies','devDependencies','peerDependencies','optionalDependencies'])for(const d of Object.keys(p[k]||{}))if(f[d]){p[k][d]=f[d];n++}require('fs').writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log(n)")
+          if [ "$n" = "0" ]; then echo "::error::GitHub Packages refused and package.json has no corral.gitFallback: run corral deps registry to write it, or give packages-token read:packages"; exit 1; fi
+          echo "::warning::GitHub Packages refused $NI_SCOPE: $n dependencies installed from git (corral.gitFallback). Give packages-token read:packages, or let each package grant this repository read access."
+          rm -f package-lock.json
+          npm install --no-audit --no-fund
+          exit 0
+        fi
+        exit 1

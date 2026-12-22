@@ -294,7 +294,17 @@ function parseTop(doc, problems) {
     }
     return { environments, environment, runtimes, dependencies };
 }
-export function parseContract(text) {
+/** A contract in version 1 or 2: no longer read, `upgradeContract` (corral ci upgrade) rewrites it in version 3. */
+export class LegacyContractError extends Error {
+    constructor(version) { super(`ci/ci.yml is in version ${version}, no longer supported: upgrade it to version ${CONTRACT_VERSION} (tracks) with \`corral ci upgrade\` or Upgrade in the graph of the pipeline`); this.problems = [this.message]; this.legacy = version; }
+}
+/** The text of a version 1 or 2 contract rewritten in version 3: the same steps, its tracks as parallel lanes of one track. */
+export function upgradeContract(text) {
+    const c = parseContract(text, { legacy: true });
+    if (c.version === CONTRACT_VERSION) return String(text);
+    return writeContract(c.steps, { ...keepTop(c), tracks: c.tracks, stages: undefined, version: CONTRACT_VERSION });
+}
+export function parseContract(text, { legacy = false } = {}) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML: every field is checked below
     let doc;
     try {
@@ -308,6 +318,8 @@ export function parseContract(text) {
         throw new ContractError([`${CONTRACT_FILE} must be a mapping with "version" and "steps"`]);
     if (doc.version === CONTRACT_VERSION)
         return parseV3(doc, text);
+    if (!legacy && LEGACY_VERSIONS.includes(doc.version))
+        throw new LegacyContractError(doc.version);
     if (!LEGACY_VERSIONS.includes(doc.version))
         problems.push(`"version" must be ${CONTRACT_VERSION} (${LEGACY_VERSIONS.join(' and ')} are still read: \`corral upgrade\` rewrites them)`);
     const v2 = doc.version === 2;

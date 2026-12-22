@@ -208,7 +208,7 @@
   let repo = null;
   const keep = () => api.setState({ ...api.getState(), screen: S.screen, termHistory: S.termHistory.slice(-200), dock: S.dock, repo: repo?.persist?.() });
 
-  const kit = { pluginBadge: (...a) => pluginBadge(...a), slotButtons: (...a) => slotButtons(...a), slotMenu: (...a) => slotMenu(...a), h, ic, t, T, lang, post, btn, state, tag, panel, rows, row, empty, note, tabs, segmented, field, openMenu, menuBtn, closeFloating, ask, toast, ago, render: () => render(), renderKeepFocus: () => renderKeepFocus(), go: id => go(id), keep: () => keep(), S, api, saved: saved.repo };
+  const kit = { slotRun: (...a) => slotRun(...a), slotActions: (...a) => slotActions(...a), pluginBadge: (...a) => pluginBadge(...a), slotButtons: (...a) => slotButtons(...a), slotMenu: (...a) => slotMenu(...a), h, ic, t, T, lang, post, btn, state, tag, panel, rows, row, empty, note, tabs, segmented, field, openMenu, menuBtn, closeFloating, ask, toast, ago, render: () => render(), renderKeepFocus: () => renderKeepFocus(), go: id => go(id), keep: () => keep(), S, api, saved: saved.repo };
   repo = window.corralRepo ? window.corralRepo(kit) : null;
 
   const screenOf = id => SCREENS.find(s => s.id === id) || SCREENS[0];
@@ -293,7 +293,8 @@
     const list = repo?.repositories() || [];
     const select = h('select', { class: 'repo-pick', 'aria-label': t('repo.pick'), onchange: e => repo?.select(e.target.value) },
       h('option', { value: '' }, list.length ? t('repo.choose') : t('repo.none')),
-      ...list.map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, r.name)));
+      ...list.filter(r => r.starter).map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, T('Starter · ', 'Départ · ') + r.name)),
+      ...list.filter(r => !r.starter).map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, r.name)));
     return h('header', { class: 'bar' },
       h('div', { class: 'title' }, h('h1', null, t('nav.' + sc.id)), h('p', null, t('desc.' + sc.id))),
       h('div', { class: 'bar-actions' },
@@ -304,7 +305,9 @@
           [T('Style of the organization', 'Style de l’organisation') + (look().brand?.name ? ' (' + look().brand.name + ')' : ''), look().style === 'organization' ? 'check' : 'palette', () => post('open:style', { style: 'organization' })],
           [T('Style of Corral', 'Style de Corral'), look().style === 'corral' ? 'check' : 'palette', () => post('open:style', { style: 'corral' })],
           [T('Customize for the organization…', 'Personnaliser pour l’organisation…'), 'edit', () => go('style')],
-        ], { icon: 'palette', small: false, title: T('Appearance', 'Apparence') }),
+          'sep',
+          ...[['auto', T('Language: follow VS Code', 'Langue : suivre VS Code')], ['fr', 'Langue : Français'], ['en', 'Language: English']].map(([id, label]) => [label, (S.fleet?.languageSetting || 'auto') === id ? 'check' : 'globe', () => post('lang:set', { lang: id })]),
+        ], { icon: 'palette', small: false, title: T('Appearance and language', 'Apparence et langue') }),
         menuBtn([[T('Open in its own window', 'Ouvrir dans une fenêtre à part'), 'external', () => post('open:detach')], [T('Bring back to the main window', 'Ramener dans la fenêtre principale'), 'window', () => post('open:attach')]], { icon: 'window', small: false, title: T('Window', 'Fenêtre') }),
         btn('', () => { S.dock = !S.dock; keep(); render(); if (S.dock) focusTerm(); }, { icon: 'terminal', kind: 'quiet' + (S.dock ? ' on' : ''), title: t('dock.toggle') }),
         btn('', () => { post('fleet:refresh'); repo?.refresh(); }, { icon: 'refresh', kind: 'quiet', title: t('refresh') })));
@@ -425,6 +428,20 @@
       h('div', { class: 'panel-b row' }, forgeState, cloneState, upState, p.forge.error ? h('span', { class: 'faint small ellipsis' }, p.forge.error) : null, h('span', { class: 'grow' }), h('span', { class: 'faint small' }, T('From the last commit of ', 'Depuis le dernier commit de ') + p.source.prefix + T('/; nothing is committed in the public repository.', '/ ; rien n’est commité dans le dépôt public.'))));
   }
 
+  // the starter folder's own git state and operations (fetch, sync, publish, its changes in the Changes screen)
+  function starterGitPanel() {
+    if (S.starterGit === undefined) { S.starterGit = null; post('starter:git', { op: 'status' }); }
+    const g = S.starterGit;
+    const entry = (repo?.repositories() || []).find(r => r.starter);
+    const state = !g ? T('Reading…', 'Lecture…') : g.error ? g.error : [g.branch || T('detached', 'détachée'), g.changed ? g.changed + T(' changed', ' modifié(s)') : T('clean', 'propre'), g.ahead ? g.ahead + T(' to publish', ' à publier') : '', g.behind ? g.behind + T(' behind', ' en retard') : '', g.conflict ? T('conflict', 'conflit') : ''].filter(Boolean).join(' · ');
+    const run = op => post('starter:git', { op });
+    return h('div', { class: 'panel' }, h('div', { class: 'panel-h' }, h('h3', null, T('Starter', 'Départ')), h('span', { class: 'muted' }, state), h('span', { class: 'grow' }),
+      btn(T('Fetch', 'Fetch'), () => run('fetch'), { icon: 'download', small: true }),
+      btn(T('Synchronize', 'Synchroniser'), () => run('sync'), { icon: 'sync', small: true, title: T('Pull the branch from origin (rebase), local changes kept', 'Récupère la branche depuis origin (rebase), modifications locales gardées') }),
+      btn(T('Publish', 'Publier'), () => run('publish'), { icon: 'upload', small: true, disabled: !g || !g.ahead }),
+      btn(T('Changes', 'Modifications'), () => { if (entry) { repo.select(entry.id); go('source'); } }, { icon: 'source', small: true, disabled: !entry, title: T('Commit the starter files in the Changes screen', 'Commiter les fichiers du départ dans l’écran Modifications') }),
+      btn('', () => run('status'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Refresh', 'Actualiser') })));
+  }
   function fleetScreen() {
     const s = f();
     if (!s?.where) return noStarter();
@@ -455,8 +472,10 @@
       btn(T('Enable', 'Activer'), () => bulk('on'), { icon: 'eye', small: true }), btn(T('Disable', 'Désactiver'), () => bulk('off'), { icon: 'eyeOff', small: true }),
       btn(t('act.clone'), () => bulk('clone'), { icon: 'clone', small: true }), btn(t('act.fetch'), () => bulk('fetch'), { icon: 'download', small: true }), btn(t('act.pull'), () => bulk('pull'), { icon: 'sync', small: true }),
       btn(t('act.check'), () => bulk('check'), { icon: 'shield', small: true }), btn(T('Add to VS Code', 'Ajouter à VS Code'), () => bulk('folder'), { icon: 'plus', small: true }),
+      btn(T('Tidy update bots', 'Ranger les bots'), () => bulk('bots'), { icon: 'pr', small: true, title: T('Dependabot and Renovate pull requests: superseded or failing for a week closed, leftover branches deleted', 'PR Dependabot et Renovate : remplacées ou en échec depuis une semaine fermées, branches restantes supprimées') }),
+      btn(T('Clean up branches', 'Nettoyer les branches'), () => bulk('prune'), { icon: 'branch', small: true, title: T('Merged branches, local and on the forge', 'Branches fusionnées, locales et sur la forge') }),
       h('span', { class: 'grow' }), btn(t('act.remove'), () => bulk('remove'), { icon: 'trash', small: true, kind: 'danger' }), btn('', toggleSelect, { icon: 'x', kind: 'quiet', small: true, title: T('Stop selecting', 'Arrêter la sélection') })) : null;
-    return h('div', { class: 'stack' },
+    return h('div', { class: 'stack' }, starterGitPanel(),
       h('div', { class: 'toolbar' },
         h('div', { class: 'join' }, input, btn(t('fleet.add'), add, { icon: 'plus', kind: 'primary' })),
         btn(t('fleet.init'), () => post('fleet:init'), { icon: forgeIcon(s.forge) }),
@@ -789,11 +808,18 @@
    */
   function slotActions(name, context = {}) {
     const out = [];
-    for (const p of S.plugins?.items || []) for (const a of p.actions || []) if (a.slot === name) out.push({ label: a.title, icon: 'layers', title: p.name, run: () => runPluginCommand(p, a.command, context) });
+    for (const p of S.plugins?.items || []) for (const a of p.actions || []) if (a.slot === name) out.push({ label: a.title, icon: 'layers', title: p.name, pid: p.id, aid: a.id, run: () => runPluginCommand(p, a.command, context) });
     return out;
   }
-  const slotButtons = (name, context, opts = {}) => slotActions(name, context).map(a => btn(a.label, a.run, { icon: a.icon, small: true, title: T('From the plugin ', 'Du plugin ') + a.title, badge: a.title, ...opts }));
+  const slotButtons = (name, context, opts = {}) => slotActions(name, context).map(a => { const b = btn(a.label, a.run, { icon: a.icon, small: true, title: T('From the plugin ', 'Du plugin ') + a.title, badge: a.title, ...opts }); b.dataset.plugin = a.pid; b.dataset.pluginAction = a.aid; return b; });
   const slotMenu = (name, context) => slotActions(name, context).map(a => [a.label, a.icon, a.run, '', false, a.title]);
+  /** Runs what plugins put in a slot: the action when there is one, a menu at `anchor` when there are several. */
+  function slotRun(name, context, anchor) {
+    const list = slotActions(name, context);
+    if (!list.length) return false;
+    if (list.length === 1) list[0].run(); else openMenu(anchor, list.map(a => [a.label, a.icon, a.run, '', false, a.title]));
+    return true;
+  }
 
   // ---- graph view (a plugin answers { view: { kind: 'graph', nodes, edges, groups } }) -----------------------------
   /**
@@ -1067,7 +1093,7 @@
     const problems = g.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, g.problems.slice(0, 4).join(' · ') + (g.problems.length > 4 ? ' …' : ''))) : null;
     const wrap = h('div', { class: 'gv', role: 'dialog', 'aria-label': g.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       h('div', { class: 'gv-head' }, ic('flow'), h('strong', null, g.title), g.editor ? pluginBadge((S.plugins?.items || []).find(x => x.id === g.editor.plugin)?.name || g.editor.plugin) : null, g.version ? tag('v' + g.version) : null, g.dirty ? state(T('not written', 'non écrit'), 'warn') : g.saved ? state(T('written', 'écrit'), 'ok') : null, g.busy ? h('span', { class: 'faint small' }, T('updating…', 'mise à jour…')) : null, ...(g.notes || []).slice(0, 2).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
-        h('span', { class: 'gv-legend small faint' }, ...['verify', 'security', 'deliver', 'docs'].map(k => h('span', null, h('i', { class: 'gv-key ' + k }), STAGE[k]))),
+        h('span', { class: 'gv-legend small faint' }, ...Object.entries(g.legend || { verify: STAGE.verify, security: STAGE.security, deliver: STAGE.deliver, docs: STAGE.docs }).map(([k, label]) => h('span', null, h('i', { class: 'gv-key ' + k }), label))),
         editable ? btn(T('Add a track', 'Ajouter une piste'), async () => {
           const r = await ask({ title: T('New track', 'Nouvelle piste'), text: T('Tracks run one after the other; the new one runs last.', 'Les pistes s’exécutent l’une après l’autre ; la nouvelle passe en dernier.'), fields: [{ id: 'a', label: T('Name', 'Nom'), required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/, patternHint: T('lowercase letters, digits, -', 'minuscules, chiffres, -') }], confirm: T('Add', 'Ajouter') });
           if (r && !g.model.stages.some(s => s.name === r.a)) graphChange(g, m => { m.stages.push({ name: r.a, steps: { deliver: { skip: T('nothing to deliver yet', 'rien à livrer pour l’instant') } } }); });
@@ -1080,13 +1106,50 @@
         btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
       problems,
       g.legacy && g.dirty ? h('div', { class: 'gv-problems small faint' }, ic('info'), h('span', null, T('Writing moves ci/ci.yml to version 3 (tracks); its comments are replaced by the standard header.', 'L’écriture passe ci/ci.yml en version 3 (pistes) ; ses commentaires sont remplacés par l’en-tête standard.'))) : null,
-      h('div', { class: 'gv-body' }, g.nodes.length ? svg : h('div', { class: 'empty' }, ic('flow'), h('h3', null, T('Nothing to draw', 'Rien à dessiner')), ...(g.notes || []).map(x => h('p', null, x))), side),
+      h('div', { class: 'gv-body' }, g.nodes.length ? svg : h('div', { class: 'empty' }, ic('flow'), h('h3', null, g.legacyVersion ? T('Version ', 'Version ') + g.legacyVersion + T(' is no longer read', ' n’est plus lue') : T('Nothing to draw', 'Rien à dessiner')), ...(g.notes || []).map(x => h('p', null, x)), g.legacyVersion && g.editor ? btn(T('Upgrade to version 3', 'Passer en version 3'), () => graphCall(g, 'upgrade'), { kind: 'primary', icon: 'wand' }) : null), side),
       editable ? h('div', { class: 'gv-foot small faint' }, T('Click a step to edit it, a frame to add a step or lanes; drag a check into another frame to move it; Delete removes the selected step.', 'Cliquez une étape pour la modifier, un cadre pour ajouter une étape ou des voies ; glissez un contrôle dans un autre cadre pour le déplacer ; Suppr retire l’étape choisie.')) : null);
     if (!g.fitted && g.nodes.length) { g.fitted = true; queueMicrotask(fit); }
     return wrap;
   }
 
   /** The public repository of the plugins: where it stands and the button that creates, clones and writes it. */
+  // ---- tour of a plugin just enabled ------------------------------------------------------------------------------------
+  const SLOT_PLACE = {
+    'vault.publish': ['vault', T('next to Publish', 'à côté de Publier')], fleet: ['fleet', T('in the menu ⋯ of the toolbar, and on the selected repositories', 'dans le menu ⋯ de la barre, et sur les dépôts sélectionnés')],
+    'repo.tools': ['projects', T('at the top of the screen', 'en haut de l’écran')], docs: ['docs', T('in the toolbar', 'dans la barre')], releases: ['releases', T('in the header', 'dans l’en-tête')],
+    home: ['home', T('in the quick actions', 'dans les actions rapides')], 'repo.ci': ['ci', T('tab Contract and pipeline', 'onglet Contrat et pipeline')],
+    'branches.commit': ['branches', T('tab Graph: right click or ⋯ on a commit', 'onglet Graphe : clic droit ou ⋯ sur un commit')], 'branches.ref': ['branches', T('tab Graph: click on a branch', 'onglet Graphe : clic sur une branche')], 'branches.drop': ['branches', T('tab Graph: drag a branch onto another one', 'onglet Graphe : glisser une branche sur une autre')],
+  };
+  function startTour(p) {
+    const seen = new Set();
+    const steps = p.actions.map(a => ({ slot: a.slot, label: a.title, place: SLOT_PLACE[a.slot] })).filter(x => x.place && !seen.has(x.slot.split('.')[0] + x.place[0] + x.place[1]) && seen.add(x.slot.split('.')[0] + x.place[0] + x.place[1]));
+    if (!steps.length) return render();
+    S.tour = { plugin: p, steps, i: 0 };
+    tourStep();
+  }
+  function tourStep() {
+    const tr = S.tour; if (!tr) return;
+    const st = tr.steps[tr.i];
+    if (S.screen !== st.place[0]) go(st.place[0]); else render();
+    // the element added by the plugin, when the screen shows it: highlighted
+    setTimeout(() => {
+      document.querySelectorAll('.tour-glow').forEach(e => e.classList.remove('tour-glow'));
+      const el = document.querySelector('[data-plugin="' + tr.plugin.id + '"]');
+      if (el) { el.classList.add('tour-glow'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    }, 120);
+  }
+  function tourCard() {
+    const tr = S.tour; if (!tr) return null;
+    const st = tr.steps[tr.i];
+    const end = () => { S.tour = null; document.querySelectorAll('.tour-glow').forEach(e => e.classList.remove('tour-glow')); render(); };
+    return h('div', { class: 'tour-card', role: 'dialog', 'aria-label': T('New with the plugin', 'Nouveau avec le plugin') },
+      h('div', { class: 'row' }, pluginBadge(tr.plugin.name), h('span', { class: 'grow' }), h('span', { class: 'small faint' }, (tr.i + 1) + ' / ' + tr.steps.length)),
+      h('strong', null, st.label),
+      h('p', { class: 'small muted', style: 'margin:0' }, t('nav.' + st.place[0]) + ' · ' + st.place[1] + (document.querySelector('[data-plugin="' + tr.plugin.id + '"]') ? '' : T(' (choose a repository to see it)', ' (choisissez un dépôt pour le voir)'))),
+      h('div', { class: 'row' }, h('span', { class: 'grow' }), tr.i > 0 ? btn(T('Back', 'Retour'), () => { tr.i--; tourStep(); }, { small: true, kind: 'quiet' }) : null,
+        tr.i < tr.steps.length - 1 ? btn(T('Next', 'Suivant'), () => { tr.i++; tourStep(); }, { small: true, kind: 'primary' }) : btn(T('Done', 'Terminé'), end, { small: true, kind: 'primary' })));
+  }
+
   function pluginsRepoCard() {
     const p = S.pluginsRepo;
     if (!p || p.error) return null;
@@ -1254,6 +1317,7 @@
     if (keepEl?.isConnected) { keepEl.focus({ preventScroll: true }); if (keepRange) { sel.removeAllRanges(); sel.addRange(keepRange); } }
     if (S.palette) root.append(palette());
     if (S.graph) root.append(graphView(S.graph));
+    if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
     queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
   }
   function renderKeepFocus() {
@@ -1291,7 +1355,17 @@
       case 'plugins:repo': S.pluginsRepo = m.data; if (S.screen === 'plugins') render(); break;
       case 'public:state': S.publicState = m.data; if (S.screen === 'fleet') render(); break;
       case 'connectors': S.connectors = m; if (S.screen === 'plugins') render(); break;
-      case 'plugins': S.plugins = m; if (S.screen === 'plugins') render(); break;
+      case 'plugins': {
+        // a plugin just enabled: a short tour of the places where it adds something
+        const before = new Map((S.plugins?.items || []).map(p => [p.id, p.state]));
+        S.plugins = m;
+        const fresh = S.pluginsSeen ? m.items.filter(p => p.state === 'enabled' && before.get(p.id) !== 'enabled' && p.actions.length) : [];
+        S.pluginsSeen = true;
+        if (fresh.length) startTour(fresh[0]);
+        else if (S.screen === 'plugins') render();
+        break;
+      }
+      case 'starter:git': S.starterGit = m.data; render(); break;
       case 'plugin:result': {
         const v = m.value?.view;
         if (m.quiet) {

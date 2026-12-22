@@ -7,10 +7,10 @@ test('parses paths containing spaces and rename records', () => {
   assert.equal(s.branch, 'feat/test'); assert.equal(s.upstream, 'origin/feat/test');
   assert.equal(s.files[0].path, 'file name.txt'); assert.equal(s.files[1].original, 'old name.txt');
 });
-test('sync refuses dirty work without fetch', async () => {
-  const calls = []; const g = createGit({ run: async (_b,_d,a) => { calls.push(a); if(a[0]==='status')return clean+'? local.txt\0'; throw Error('missing ref'); } });
-  await assert.rejects(g.sync('/repo'), /Save your local/);
-  assert.equal(calls.some(a=>a[0]==='fetch'),false);
+test('sync keeps local work: it fetches, and git itself refuses a fast-forward that would overwrite it', async () => {
+  const calls = []; const g = createGit({ run: async (_b,_d,a) => { calls.push(a); if(a[0]==='status')return clean+'? local.txt\0'; if(a[0]==='fetch')return ''; throw Error('missing ref'); } });
+  await g.sync('/repo');
+  assert.equal(calls.some(a=>a[0]==='fetch'),true, 'local changes no longer block the sync');
 });
 test('sync never merges diverged histories', async () => {
   const calls=[]; const g=createGit({run:async(_b,_d,a)=>{calls.push(a);if(a[0]==='status')return clean.replace('+0 -0','+2 -3');if(a[0]==='fetch')return '';throw Error('missing ref');}});

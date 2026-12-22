@@ -360,6 +360,14 @@
     "secret": false
   },
   {
+    "key": "CORRAL_PACKAGES_SCOPE",
+    "default": "",
+    "description": "npm scope served by GitHub Packages (corral deps registry, ci/lib/node-install registry-scope); default @ followed by CORRAL_ORG",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
     "key": "CORRAL_PLUGINS_REPO",
     "default": "corral.plugins",
     "description": "repository of the fleet that receives the plugins (corral plugin publish); default corral.plugins",

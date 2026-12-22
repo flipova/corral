@@ -109,7 +109,21 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
   }
   function guard(s, clean = false) {
     if (!s.branch || s.branch === '(detached)' || s.conflict) throw new Error('Resolve the active Git operation or switch to a branch first.');
-    if (clean && s.files.length) throw new Error('Save your local changes first.');
+    if (clean && s.files.length) throw new Error('Commit the local changes first (Changes: Save, then Commit), or stash them.');
+  }
+  /** On the default branch, a work branch first: the one given, or one named from the message (feat(x): y → feat/y). */
+  async function workBranch(dir, s, message, branch) {
+    const main = await defaultBranch(dir).catch(() => 'main');
+    if (s.branch !== main && !['main', 'master'].includes(s.branch) && !branch) return;
+    let name = branch;
+    if (!name) {
+      const m = /^(\w+)(?:\([^)]*\))?!?:\s*(.+)$/.exec(message.split('\n')[0].trim());
+      const slug = (m ? m[2] : message).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
+      name = (m ? m[1] : 'feat') + '/' + slug;
+    }
+    await g(dir, 'check-ref-format', '--branch', name);
+    if (name === s.branch) return;
+    await g(dir, 'switch', '-c', name);
   }
   /** Operations that change a repository run one after the other (they wait, they never fail for being second). */
   function exclusive(dir, task) {
@@ -192,7 +206,8 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     }),
     branches: dir => g(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'),
     switchBranch: (dir, name) => exclusive(dir, async () => {
-      guard(await status(dir), true);
+      // local changes go along when they do not touch the files that differ; git refuses (and says which) otherwise
+      guard(await status(dir));
       await g(dir, 'check-ref-format', '--branch', name);
       await g(dir, 'show-ref', '--verify', 'refs/heads/' + name);
       await g(dir, 'switch', name); return status(dir);
@@ -243,9 +258,9 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       return checks;
     },
     sync: dir => exclusive(dir, async () => {
-      guard(await status(dir), true);
+      guard(await status(dir));
       await g(dir, 'fetch', '--prune', 'origin');
-      const s = await status(dir); guard(s, true);
+      const s = await status(dir); guard(s);
       if (!s.upstream || !s.upstream.startsWith('origin/')) throw new Error('No origin upstream. Publish the work branch first.');
       if (s.ahead && s.behind) throw new Error('Branches diverged. Review the differences in VS Code; no automatic merge.');
       if (s.behind) await g(dir, 'merge', '--ff-only', s.upstream);
@@ -257,31 +272,110 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       await g(dir, 'check-ref-format', '--branch', name);
       await g(dir, 'switch', '-c', name); return status(dir);
     }),
-    save: (dir, message, paths) => exclusive(dir, async () => {
+    /** Save the work: the files go to the index (git add), ready to be committed; nothing is committed yet. */
+    stage: (dir, paths) => exclusive(dir, async () => {
       const s = await status(dir); guard(s);
-      if (!message.trim() || !Array.isArray(paths) || !paths.length) throw new Error('Select files and enter a commit message.');
-      await protect(dir, s.branch);
       const allowed = new Set(s.files.flatMap(f => [f.path, f.original].filter(Boolean)));
-      if (paths.some(p => typeof p !== 'string' || !allowed.has(p))) throw new Error('File selection changed. Refresh first.');
-      if (s.files.some(f => f.code[0] !== '.' && f.code !== '??' && !paths.includes(f.path))) throw new Error('Other files are staged. Review the index in VS Code first.');
-      await g(dir, '--literal-pathspecs', 'add', '--', ...paths);
+      const list = Array.isArray(paths) && paths.length ? paths : [...allowed];
+      if (list.some(p => typeof p !== 'string' || !allowed.has(p))) throw new Error('File selection changed. Refresh first.');
+      if (list.length) await g(dir, '--literal-pathspecs', 'add', '-A', '--', ...list);
+      return status(dir);
+    }),
+    unstage: (dir, paths) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      const list = Array.isArray(paths) && paths.length ? paths : s.files.filter(f => f.code[0] !== '.' && f.code !== '??').map(f => f.path);
+      if (list.length) await g(dir, '--literal-pathspecs', 'restore', '--staged', '--', ...list).catch(() => g(dir, '--literal-pathspecs', 'reset', '-q', '--', ...list));
+      return status(dir);
+    }),
+    /**
+     * Commit: the files picked (added first) and what is already saved in the index. On the default branch, a work branch
+     * is created first (`branch`, or one named from the message: feat: x → feat/x), so main is never committed to.
+     */
+    save: (dir, message, paths, { branch } = {}) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      if (!message.trim()) throw new Error('Enter a commit message.');
+      const allowed = new Set(s.files.flatMap(f => [f.path, f.original].filter(Boolean)));
+      const list = Array.isArray(paths) ? paths : [];
+      if (list.some(p => typeof p !== 'string' || !allowed.has(p))) throw new Error('File selection changed. Refresh first.');
+      const staged = s.files.some(f => f.code[0] !== '.' && f.code !== '??');
+      if (!list.length && !staged) throw new Error('Nothing to commit: pick files or save them first.');
+      await workBranch(dir, s, message, branch);
+      if (list.length) await g(dir, '--literal-pathspecs', 'add', '-A', '--', ...list);
       await g(dir, 'commit', '-m', message);
       return status(dir);
     }),
-    publish: dir => exclusive(dir, async () => {
-      const s = await status(dir); guard(s, true);
+    /** Quick push: commit (as above) then publish the branch, in one action. */
+    quickPush: (dir, message, paths, { branch } = {}) => exclusive(dir, async () => {
+      const s0 = await status(dir); guard(s0);
+      const list = Array.isArray(paths) ? paths : [];
+      const staged = s0.files.some(f => f.code[0] !== '.' && f.code !== '??');
+      if (list.length || staged) {
+        if (!message.trim()) throw new Error('Enter a commit message.');
+        await workBranch(dir, s0, message, branch);
+        if (list.length) await g(dir, '--literal-pathspecs', 'add', '-A', '--', ...list);
+        await g(dir, 'commit', '-m', message);
+      }
+      const s = await status(dir);
       await protect(dir, s.branch);
       await g(dir, 'push', '--set-upstream', 'origin', 'HEAD:refs/heads/' + s.branch);
       return status(dir);
     }),
-    review: (dir, forge) => exclusive(dir, async () => {
-      const s = await status(dir); guard(s, true);
-      if (!s.upstream || s.ahead || s.behind) throw new Error('Synchronize and publish the branch first.');
+    publish: dir => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
       await protect(dir, s.branch);
-      if (s.upstream !== 'origin/' + s.branch) throw new Error('Publish to the matching origin branch first.');
-      if (forge) return forge.openReview(s.branch, await g(dir, 'log', '-1', '--pretty=%s'));
-      const existing = JSON.parse(await h(dir, 'pr', 'list', '--head', s.branch, '--state', 'open', '--json', 'url'));
-      return existing[0]?.url || await h(dir, 'pr', 'create', '--head', s.branch, '--base', await defaultBranch(dir), '--fill');
+      await g(dir, 'push', '--set-upstream', 'origin', 'HEAD:refs/heads/' + s.branch);
+      return status(dir);
+    }),
+    /** A pull request from `head` (default: the current branch) into `base` (default: the default branch). */
+    review: (dir, forge, { head, base } = {}) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      const from = head || s.branch;
+      const into = base || await defaultBranch(dir);
+      if (from === into) throw new Error('Choose two different branches.');
+      for (const b of [from, into]) await g(dir, 'check-ref-format', '--branch', b);
+      if (from === s.branch) {
+        if (!s.upstream || s.ahead) throw new Error('Publish the branch first.');
+        if (s.upstream !== 'origin/' + s.branch) throw new Error('Publish to the matching origin branch first.');
+      } else if (!await g(dir, 'show-ref', '--verify', '--quiet', 'refs/remotes/origin/' + from).then(() => true, () => false)) throw new Error(from + ' is not published.');
+      const subject = await g(dir, 'log', '-1', '--pretty=%s', 'refs/remotes/origin/' + from).catch(() => from);
+      if (forge) return forge.openReview(from, subject, into);
+      const existing = JSON.parse(await h(dir, 'pr', 'list', '--head', from, '--base', into, '--state', 'open', '--json', 'url'));
+      return existing[0]?.url || await h(dir, 'pr', 'create', '--head', from, '--base', into, '--fill');
+    }),
+    /**
+     * After a merge on the forge: the published branch is gone and its work is in the default branch. The repository
+     * goes back to the default branch (fast-forward), and the local branch is marked "to delete" (git config
+     * branch.<name>.corralDelete), deleted only when the user says so.
+     */
+    afterMerge: dir => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      await g(dir, 'fetch', '--prune', 'origin');
+      const main = await defaultBranch(dir);
+      const marked = [];
+      const rows = (await g(dir, 'for-each-ref', '--format=%(refname:short)%00%(upstream:track)%00%(upstream)', 'refs/heads')).split('\n').filter(Boolean).map(l => l.split('\0'));
+      for (const [name, track, upstream] of rows) {
+        if (name === main || !upstream || !/\[gone\]/.test(track)) continue;
+        // merged: reachable from the default branch, or its changes are all in it (squash merge)
+        const merged = await g(dir, 'merge-base', '--is-ancestor', name, 'origin/' + main).then(() => true, () => false)
+          || !(await g(dir, 'diff', '--name-only', 'origin/' + main + '...' + name).catch(() => 'x')).trim()
+          || !(await g(dir, 'cherry', 'origin/' + main, name).catch(() => '+')).split('\n').some(l => l.startsWith('+'));
+        if (!merged) continue;
+        await g(dir, 'config', 'branch.' + name + '.corralDelete', 'true');
+        marked.push(name);
+      }
+      const now = await status(dir);
+      if (marked.includes(now.branch)) {
+        await g(dir, 'switch', main);
+        await g(dir, 'merge', '--ff-only', 'origin/' + main).catch(() => {});
+      }
+      return { status: await status(dir), marked };
+    }),
+    deleteMarked: (dir, name) => exclusive(dir, async () => {
+      await g(dir, 'check-ref-format', '--branch', name);
+      if ((await g(dir, 'config', '--get', 'branch.' + name + '.corralDelete').catch(() => '')).trim() !== 'true') throw new Error(name + ' is not marked to delete.');
+      if ((await status(dir)).branch === name) throw new Error('Switch to another branch first.');
+      await g(dir, 'branch', '-D', name);
+      return status(dir);
     }),
     runners: async dir => {
       const repository = await githubRepository(dir);

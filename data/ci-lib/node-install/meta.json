@@ -1,14 +1,17 @@
 {
   "id": "node-install",
-  "title": "Node.js install (lock kept in step)",
-  "description": "Installs the dependencies of a Node.js project. By default it first runs `npm install` so that package-lock.json matches package.json, then `npm ci` for a clean install from that lock. When the lock had to change, a warning names the difference: the fix exists in the runner only, so run `npm install` locally and commit the lock. With `sync-lock: false` it is a plain `npm ci`, which fails on a lock out of step.",
+  "title": "Node.js install (GitHub Packages, git fallback, lock kept in step)",
+  "description": "Installs the dependencies of a Node.js project. When a scope is given (registry-scope: @flipova), the packages of that scope come from GitHub Packages (npm.pkg.github.com) with a token that can read them; if the registry refuses or does not have them (401, 403, 404), the dependencies listed in corral.gitFallback of package.json are installed from their git URL instead (`corral deps git`), with a warning, so a missing package never blocks the pipeline. By default it first runs `npm install` so that package-lock.json matches package.json, then `npm ci`.",
   "step": "install",
-  "version": 1,
-  "needs": "Node.js and npm on the runner (the pipeline sets them up before the install)",
+  "version": 2,
+  "needs": "for GitHub Packages: a token with read:packages (packages-token; the workflow token is enough when each package grants this repository read access in its settings). For the git fallback: the step access (ci/lib/git-auth) with a token that can read the repositories",
   "thirdParty": [],
   "inputs": {
     "sync-lock": "true (default): npm install, then npm ci; false: npm ci only",
-    "working-directory": "folder holding package.json (default .)"
+    "working-directory": "folder holding package.json (default .)",
+    "registry-scope": "scope served by GitHub Packages, e.g. @flipova (default: none, npmjs only)",
+    "packages-token": "token with read:packages: pass ${{ secrets.CORRAL_PACKAGES_TOKEN }} (default the workflow token)",
+    "git-fallback": "true (default): on a registry refusal, install the corral.gitFallback dependencies from git"
   },
   "forges": [
     "github",
@@ -18,6 +21,10 @@
     "node:22-bookworm"
   ],
   "example": {
-    "sync-lock": true
-  }
+    "registry-scope": "@flipova",
+    "packages-token": "${{ secrets.CORRAL_PACKAGES_TOKEN }}"
+  },
+  "permissions": [
+    "packages: read"
+  ]
 }

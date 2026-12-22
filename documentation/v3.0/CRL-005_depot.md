@@ -7,7 +7,17 @@ Ces écrans travaillent sur le **dépôt courant**, choisi dans le sélecteur en
 <!-- corral:section:start id="s02" type="section" title="Modifications" order="2" after="s01" -->
 ## Modifications
 
-La branche courante, son état en une phrase (à jour, modifications locales, commits à publier, mises à jour disponibles, divergente, opération git en cours), ↑ avance et ↓ retard. **Synchroniser** (avance rapide), **Publier**, **Pull request**, **Résoudre** en cas de conflit. La liste des fichiers modifiés (code M, N, D…, différences), la sélection et le message, puis **Commiter la sélection**.
+La branche courante, son état en une phrase (à jour, modifications locales, commits à publier, mises à jour disponibles, divergente, opération git en cours), ↑ avance et ↓ retard. **Synchroniser** (avance rapide), **Publier**, **Pull request**, **Résoudre** en cas de conflit. Des modifications locales ne bloquent ni la synchronisation, ni la publication, ni le changement de branche : git refuse seulement s'il devait écraser un fichier, et le dit.
+
+En haut, avant la liste des fichiers, la boîte **Sauvegarder et commiter** :
+
+- le **type** (les types de `corral.work.json` : feat, fix, chore…), une **portée** facultative et le message : le titre du commit en découle (`feat(recherche): filtres`) ;
+- **Sauvegarder** : `git add` des fichiers cochés (ou de tous) ; ils sont marqués « sauvegardé » et vont dans le prochain commit, rien n'est encore commité ;
+- **Commiter** : les fichiers cochés et ce qui est sauvegardé ;
+- **Commiter et publier** (envoi rapide) : commit puis publication de la branche, en une fois ;
+- sur la branche par défaut, la **branche de travail à créer** (proposée depuis le message : `feat/filtres`) : les commits ne vont jamais sur main.
+
+**Pull request** demande la branche source et la branche de destination. Quand la branche publiée a été supprimée sur la forge après une fusion, Corral propose de **revenir sur la branche par défaut** (avance rapide) et marque la branche locale « à supprimer » ; elle est supprimée quand vous le décidez.
 <!-- corral:section:end id="s02" -->
 
 <!-- corral:section:start id="s03" type="section" title="Branches" order="3" after="s02" -->
@@ -15,10 +25,10 @@ La branche courante, son état en une phrase (à jour, modifications locales, co
 
 - **Liste** : chaque branche locale avec son suivi (publiée, à jour, ↑/↓, branche publiée supprimée), sa position par rapport à la branche par défaut (+avance / −retard), fusionnée ou non, son dernier commit. Actions : **Activer**, **Publier**, et dans le menu : comparer avec la branche par défaut (commits de chaque côté, fichiers), nouvelle branche depuis ici, pull request, synchroniser, renommer, supprimer, supprimer sur la forge.
 - **Nouvelle branche** : type proposé par `corral.work.json`, nom, branche de départ.
-- **Nettoyer les fusionnées** : supprime, après choix, les branches locales déjà fusionnées.
+- **Nettoyer les branches** : les branches fusionnées, locales (dont celles marquées après une fusion sur la forge) et sur la forge, cochées ; les branches de la forge non fusionnées sont proposées sans être cochées. Seule la branche par défaut reste. Pour plusieurs dépôts : sélection dans Dépôts, **Nettoyer les branches**.
 - Une branche non fusionnée n'est supprimée qu'après confirmation montrant les commits qui seraient perdus.
 - Les branches **seulement sur la forge** se récupèrent d'un clic.
-- **Graphe** : l'historique de toutes les branches (150 derniers commits), en voies colorées, avec branches et tags.
+- **Graphe** : l'historique de toutes les branches (150 derniers commits), en voies colorées, avec branches et tags. Avec le plugin **Opérations sur les branches** : clic droit ou ⋯ sur un commit (activer, nouvelle branche, cherry-pick, annuler, étiqueter), clic sur une branche (activer, fusionner, rebaser, publier, supprimer), et une branche glissée sur une autre la fusionne. Chaque opération est décrite et confirmée ; un conflit l'arrête, rien n'est forcé.
 
 Les écritures passent par les mêmes contrôles de gouvernance (`corral.policy.json`) que le reste de Corral.
 <!-- corral:section:end id="s03" -->

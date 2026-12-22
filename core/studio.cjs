@@ -35,7 +35,7 @@ async function studio(dir,m,storage,send) {
     const kind=m.name.slice(7,-5);
     if(m.create && Object.hasOwn(config.templates,kind)) {
       // written at once, with every key and its explanation: nothing to save by hand
-      const content=JSON.stringify(config.templateFor(kind,String(vscode.env.language||'').startsWith('fr')?'fr':'en'),null,2)+'\n';
+      const content=JSON.stringify(config.templateFor(kind,require('./lang.cjs').isFr()?'fr':'en'),null,2)+'\n';
       await require('node:fs/promises').writeFile(file,content,{flag:'wx'}).catch(e=>{ if(e.code!=='EEXIST') throw e; });
     }
     await win.showTextDocument(Uri.file(file),{preview:false,viewColumn:vscode.ViewColumn.Beside});

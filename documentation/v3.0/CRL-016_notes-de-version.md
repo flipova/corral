@@ -33,6 +33,11 @@
 - Publication de l'extension sur le Visual Studio Marketplace (Trusted Publishing) et Open VSX par ci/lib/vscode-marketplace.
 - Plugins outils open source (GlitchTip, Sentry, Uptime Kuma, SonarQube, Woodpecker) et coffre vers les plateformes (Supabase, Cloudflare, Vercel, Netlify, Render, Fly.io, Railway, Doppler, Heroku, Expo).
 - Connecteurs : étapes et aide par champ avec le lien où trouver chaque valeur.
+- Langue de l'interface au choix (menu Apparence et langue, réglage corral.language).
+- Modifications : Sauvegarder (git add), Commiter, Commiter et publier en un clic, type et portée de corral.work.json, branche de travail créée depuis main ; pull request avec source et destination ; retour sur main et branche marquée à supprimer après une fusion sur la forge ; Nettoyer les branches (locales et forge, plusieurs dépôts).
+- Plugins graphe des versions et opérations sur les branches (menus et glisser-déposer sur le graphe), visite guidée à l'activation d'un plugin.
+- Contrat ci/ci.yml : version 3 obligatoire, corral ci upgrade.
+- Paquets de l'organisation sur GitHub Packages (corral deps registry, git, publish), node-install v2 avec repli sur les URL git.
 - Le pack d'assets trouvé reste toujours dans l'espace de travail ; le style enregistré est relu depuis le pack.
 - Plugins : retrait, boutons dans les autres écrans (coffre, dépôts, documents, versions, outils du dépôt, accueil), permissions coffre et secrets ; plugin intégré des destinations du coffre (OpenBao, Infisical, Woodpecker CI, Coolify).
 - Liens « Où l'obtenir » pour chaque clé, centralisés dans data/where-to-get.json ; skills dans le dossier choisi.

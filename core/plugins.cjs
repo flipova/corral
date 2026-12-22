@@ -34,6 +34,9 @@ const SLOTS = {
   'fleet': 'Repositories, menu of the toolbar (arguments: names, the selected repositories)',
   'repo.tools': 'Repository tools (arguments: repo)',
   'repo.ci': 'Pipelines of a repository, contract tab (arguments: repo)',
+  'branches.commit': 'Branches, graph: menu of a commit (arguments: repo, sha, ref when a branch points to it)',
+  'branches.ref': 'Branches, graph: menu of a branch (arguments: repo, ref)',
+  'branches.drop': 'Branches, graph: a branch dropped on another one (arguments: repo, source, target)',
   'docs': 'Documents, toolbar (arguments: repo, version)',
   'releases': 'Versions, header (arguments: repo, tag)',
   'home': 'Home, quick actions',
@@ -223,9 +226,11 @@ function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token }
   const decl = plugin.manifest.contributes.commands.find(c => c.id === command);
   if (!decl) return Promise.reject(Error('Unknown command of ' + plugin.id + ': ' + command));
   const granted = new Set(plugin.manifest.permissions || []);
-  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', writeFile: 'files', run: 'corral', connector: 'connectors', vaultResolve: 'vault', secretGet: 'secrets', secretSet: 'secrets' };
+  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', connector: 'connectors', vaultResolve: 'vault', secretGet: 'secrets', secretSet: 'secrets' };
   return new Promise((resolve, reject) => {
-    const child = fork(path.join(__dirname, 'plugin-runner.cjs'), [], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CORRAL_PLUGIN: plugin.id }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], cwd: plugin.dir });
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CORRAL_PLUGIN: plugin.id };
+    delete env.NODE_TEST_CONTEXT; // a plugin is never a test file, even when Corral runs under node --test
+    const child = fork(path.join(__dirname, 'plugin-runner.cjs'), [], { env, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'], cwd: plugin.dir });
     let done = false, stderr = '';
     const finish = (err, value) => { if (done) return; done = true; clearTimeout(timer); cancelSub?.dispose?.(); try { child.kill(); } catch { /* gone */ } err ? reject(err) : resolve(value); };
     const timer = setTimeout(() => finish(Error('The plugin took longer than ' + Math.round(timeout / 60000) + ' min: stopped.')), timeout);

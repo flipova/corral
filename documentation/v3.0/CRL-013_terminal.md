@@ -36,7 +36,7 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 | Commande | Rôle | Écran |
 |---|---|---|
 | `corral repos list` | Comme `corral status`. | fleet |
-| `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
+| `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
 | `corral repos add <name> [--no-clone]` | Ajouter un dépôt à repos.txt, puis le cloner. | fleet |
 | `corral repos rm <name>` | Retirer un dépôt de repos.txt (le dossier reste). | fleet |
 | `corral repos on <name>` | Activer un dépôt. | fleet |
@@ -179,6 +179,22 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 |---|---|---|
 | `corral skill list` | Les skills pour modèles de langage trouvés dans le dossier de départ et les dépôts. | assistant |
 | `corral skill new <name> [--repo name] [--place folder] [--description text]` | Écrire un nouveau skill dans le dossier choisi (suggéré : .claude/skills/<nom>/SKILL.md). | assistant |
+
+### deps
+
+| Commande | Rôle | Écran |
+|---|---|---|
+| `corral deps registry [--repo <name>] [--scope @org]` | Paquets de l’organisation depuis GitHub Packages : les dépendances git deviennent des versions, leurs URL git gardées dans corral.gitFallback (le pipeline y revient au besoin), .npmrc lit NODE_AUTH_TOKEN. | fleet |
+| `corral deps git [--repo <name>]` | Les dépendances de corral.gitFallback de retour sur leur URL git. | fleet |
+| `corral deps bots [--repo <name>] [--scope @org]` | Un .github/dependabot.yml qui ne s’accumule pas : hebdomadaire, mineures et correctifs groupés, 3 pull requests ouvertes, un délai d’attente, les registres privés. | fleet |
+| `corral deps tidy [--repo <name>] [--days 7]` | Les pull requests des bots de mise à jour : les remplacées fermées, celles en échec depuis plus de N jours fermées (la version suivante revient), les branches des fusionnées ou fermées supprimées. | fleet |
+| `corral deps publish [--repo <name>] [--scope @org]` | Les champs qui publient une bibliothèque du scope sur GitHub Packages (publishConfig, repository). | fleet |
+
+### ci
+
+| Commande | Rôle | Écran |
+|---|---|---|
+| `corral ci upgrade [--repo <name>]` | Réécrire ci/ci.yml de version 1 ou 2 en version 3 (pistes) : le changement est montré d’abord ; tous les dépôts clonés sans --repo. | ci |
 
 ### plugin
 

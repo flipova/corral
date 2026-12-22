@@ -5,15 +5,29 @@
       set -e
       (
       cd "${INPUT_WORKING_DIRECTORY:-.}"
-      if [ "${INPUT_SYNC_LOCK:-true}" = "true" ]; then
-        before=""
-        if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
-        npm install --no-audit --no-fund
-        after=$(sha256sum package-lock.json | cut -d' ' -f1)
-        if [ "$before" != "$after" ]; then
-          echo "WARNING: package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
-          git diff --stat -- package-lock.json 2>/dev/null || true
-        fi
+      if [ -n "${INPUT_REGISTRY_SCOPE:-}" ]; then
+        { echo "${INPUT_REGISTRY_SCOPE}:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=${INPUT_PACKAGES_TOKEN:-${CORRAL_PACKAGES_TOKEN:-}}"; } >> "$HOME/.npmrc"
       fi
-      npm ci
+      install() {
+        if [ "${INPUT_SYNC_LOCK:-true}" = "true" ]; then
+          before=""
+          if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
+          npm install --no-audit --no-fund
+          after=$(sha256sum package-lock.json | cut -d' ' -f1)
+          if [ "$before" != "$after" ]; then
+            echo "WARNING: package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
+          fi
+        fi
+        npm ci
+      }
+      log=$(mktemp)
+      if install 2>&1 | tee "$log"; then exit 0; fi
+      if [ -n "${INPUT_REGISTRY_SCOPE:-}" ] && [ "${INPUT_GIT_FALLBACK:-true}" = "true" ] && grep -qE 'npm\.pkg\.github\.com|E401|E403|E404|ETARGET|notarget' "$log"; then
+        node -e "const p=require('./package.json');const f=(p.corral&&p.corral.gitFallback)||{};for(const k of ['dependencies','devDependencies','peerDependencies','optionalDependencies'])for(const d of Object.keys(p[k]||{}))if(f[d])p[k][d]=f[d];require('fs').writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+        echo "WARNING: GitHub Packages refused ${INPUT_REGISTRY_SCOPE}: dependencies installed from git (corral.gitFallback)"
+        rm -f package-lock.json
+        npm install --no-audit --no-fund
+        exit 0
+      fi
+      exit 1
       )

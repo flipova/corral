@@ -118,6 +118,8 @@ function createRepoTools(git) {
     const def = await defaultBranch(dir);
     const merged = new Set(lines(await run(dir, 'branch', '--format=%(refname:short)', '--merged', def).catch(() => '')));
     const mergedRemote = new Set(lines(await run(dir, 'branch', '-r', '--format=%(refname:short)', '--merged', def).catch(() => '')));
+    // branches marked to delete after a merge on the forge (git config branch.<name>.corralDelete true)
+    const marked = new Set(lines(await run(dir, 'config', '--get-regexp', '^branch\\..*\\.corraldelete$').catch(() => '')).filter(l => / true$/.test(l)).map(l => l.replace(/^branch\./, '').replace(/\.corraldelete true$/, '')));
     const local = [], remote = [];
     let current = '';
     for (const r of rows) {
@@ -126,7 +128,7 @@ function createRepoTools(git) {
       const last = { sha, date, author, subject };
       if (ref.startsWith('refs/heads/')) {
         if (head === '*') current = short;
-        local.push({ name: short, upstream, ...parseTrack(track), last, current: head === '*', merged: merged.has(short) && short !== def, isDefault: short === def });
+        local.push({ name: short, upstream, ...parseTrack(track), last, current: head === '*', merged: merged.has(short) && short !== def, isDefault: short === def, toDelete: marked.has(short) });
       } else {
         const name = short.replace(/^[^/]+\//, '');
         remote.push({ name, ref: short, remote: short.split('/')[0], last, merged: mergedRemote.has(short) && name !== def });

@@ -80,7 +80,19 @@ Les opérations d'un même dépôt attendent leur tour, une demande identique en
 Corral s'ouvre au centre, dans un onglet. L'icône de la barre d'activité l'ouvre directement (la barre latérale se referme). L'onglet peut s'ouvrir **dans une fenêtre à part** et y revenir (bouton Fenêtre en haut de l'onglet, ou **Corral : Ouvrir Corral dans une fenêtre à part**, VS Code 1.86 ou plus récent).
 <!-- corral:section:end id="s08" -->
 
-<!-- corral:section:start id="s09" type="section" title="Thème et style de l'organisation" order="9" after="s08" -->
+<!-- corral:section:start id="s09" type="section" title="Langue" order="9" after="s08" -->
+## Langue
+
+L'interface de Corral suit la langue de VS Code. Pour la choisir : menu **Apparence et langue** (icône palette, en haut à droite), **Langue : Français** ou **Language: English**, ou le réglage `corral.language` (auto, fr, en). Le panneau se recharge aussitôt dans la langue choisie.
+<!-- corral:section:end id="s09" -->
+
+<!-- corral:section:start id="s10" type="section" title="Paquets de l'organisation : GitHub Packages, avec repli sur git" order="10" after="s09" -->
+## Paquets de l'organisation : GitHub Packages, avec repli sur git
+
+Les bibliothèques de l'organisation (`@org/…`) se publient en privé sur GitHub Packages : `corral deps publish` écrit `publishConfig` et `repository`, et le contrat les livre avec `deliver: { use: ci/lib/publish-github-packages }`. Les dépôts qui les utilisent passent par `corral deps registry` : chaque dépendance git du scope devient une version (`^1.4.1`), son URL git est gardée dans `corral.gitFallback` de package.json, et `.npmrc` sert le scope depuis `npm.pkg.github.com` avec le jeton lu dans `NODE_AUTH_TOKEN` (jamais écrit). Dans le pipeline, `ci/lib/node-install` (v2, `registry-scope: @org`, `packages-token: ${{ secrets.CORRAL_PACKAGES_TOKEN }}`) installe depuis le registre et, s'il refuse, depuis les URL de `corral.gitFallback`, avec un avertissement. `corral deps git` remet les URL git.
+<!-- corral:section:end id="s10" -->
+
+<!-- corral:section:start id="s11" type="section" title="Thème et style de l'organisation" order="11" after="s10" -->
 ## Thème et style de l'organisation
 
 Le bouton **Apparence** (en haut de l'onglet), les réglages `corral.theme` et `corral.style`, ou `corral theme` et `corral style` dans le terminal :
@@ -102,4 +114,4 @@ Le **style de l'organisation** vient de son pack d'assets. L'écran **Style** (g
 | Arrondis, densité | de 0 à 16 px ; confortable ou compacte |
 
 L'aperçu montre le résultat en clair et en sombre. **Enregistrer dans le pack** écrit `corral/theme.json` avec des **références** (`token:primary.600`, `file:Marianne`, `visuals/logos/mark.svg`) : rien n'est recopié, et un changement du pack se retrouve dans Corral. Commitez le fichier dans le pack : toute l'organisation a le même Corral. Le texte posé sur la couleur (blanc ou presque noir) est choisi pour le contraste.
-<!-- corral:section:end id="s09" -->
+<!-- corral:section:end id="s11" -->

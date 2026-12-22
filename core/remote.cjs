@@ -202,18 +202,17 @@ async function connect(origin, { types = {}, tokenFor = async () => undefined, r
         method: 'PUT', body: JSON.stringify({ permission }),
       });
     },
-    openReview: async (head, title) => {
+    openReview: async (head, title, into) => {
       const repository = await call('');
-      if (!repository?.default_branch || repository.default_branch === head) {
-        throw Error('Create and publish a work branch before opening a review.');
-      }
-      const query = new URLSearchParams({ state: 'open', head, base: repository.default_branch, per_page: '30' });
+      const base = into || repository?.default_branch;
+      if (!base || base === head) throw Error('Choose a source branch different from the destination.');
+      const query = new URLSearchParams({ state: 'open', head, base, per_page: '30' });
       const open = await list('/pulls?' + query);
       const existing = open.find(item => (item.head?.ref ?? item.source_branch) === head
-        && (item.base?.ref ?? item.target_branch) === repository.default_branch);
+        && (item.base?.ref ?? item.target_branch) === base);
       if (existing) return urlOf(existing.html_url);
       const review = await call('/pulls', {
-        method: 'POST', body: JSON.stringify({ head, base: repository.default_branch, title }),
+        method: 'POST', body: JSON.stringify({ head, base, title }),
       });
       return urlOf(review.html_url);
     },

@@ -72,6 +72,9 @@ Un plugin peut ajouter des boutons ailleurs que dans l'écran Plugins, par `cont
 | `fleet` | Dépôts, menu de la barre | `names` (les dépôts cochés) |
 | `repo.tools` | Outils du dépôt | `repo` |
 | `repo.ci` | Pipelines, onglet Contrat et pipeline | `repo` |
+| `branches.commit` | Branches, graphe : menu d'un commit | `repo`, `sha`, `ref` |
+| `branches.ref` | Branches, graphe : menu d'une branche | `repo`, `ref` |
+| `branches.drop` | Branches, graphe : une branche glissée sur une autre | `repo`, `source`, `target` |
 | `docs` | Documents, barre | `repo`, `version` |
 | `releases` | Versions, en-tête | `repo`, `tag` |
 | `home` | Accueil, actions rapides | |
@@ -102,7 +105,19 @@ La carte **Dépôt public des plugins** dit si le dépôt existe sur la forge, s
 - **Déplacer** : glisser un nœud le range où l'on veut (position gardée par dépôt) ; glisser un contrôle dans un autre cadre le déplace vers cette piste ou cette voie. Suppr retire l'étape choisie, Ctrl+Z annule.
 - **Écrire ci/ci.yml** : Corral vérifie chaque changement (les problèmes s'affichent en haut, l'écriture reste bloquée tant qu'il y en a), montre le changement et demande avant d'écrire. Le fichier est écrit en version 3 ; ses commentaires sont remplacés par l'en-tête standard. Générez ensuite le pipeline.
 
-Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Graphe du pipeline** dans Outils du dépôt.
+Un contrat en version 1 ou 2 n'est plus lu : le graphe propose **Passer en version 3** (ou `corral ci upgrade`), qui garde les étapes et fait de ses pistes les voies parallèles d'une piste. Le bouton **Vue graphe** est dans Pipelines, onglet Contrat et pipeline, et **Graphe du pipeline** dans Outils du dépôt.
+
+## Plugin intégré : graphe des versions
+
+`release-graph` ajoute **Vue graphe** dans Versions : les versions d'un dépôt en graphe, une voie par canal (stable, rc, beta, alpha), un lien vers la version suivante de son canal et d'une préversion vers la version stable qu'elle est devenue. Un clic montre la date, l'auteur et les commits depuis la version précédente.
+
+## Plugin intégré : opérations sur les branches
+
+`branch-ops` agit sur le graphe des branches (Branches, onglet Graphe) : menu d'un commit, menu d'une branche, et une branche glissée sur une autre pour la fusionner. Il ajoute les emplacements `branches.commit`, `branches.ref` et `branches.drop`, que d'autres plugins peuvent aussi utiliser.
+
+## Visite à l'activation
+
+Quand un plugin est activé, Corral montre où il a ajouté quelque chose : une carte en bas à droite passe d'un endroit à l'autre (Suivant, Retour, Terminé) et le bouton du plugin est mis en évidence quand l'écran l'affiche.
 
 ## Plugin intégré : outils open source
 
