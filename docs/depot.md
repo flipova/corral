@@ -8,7 +8,7 @@ La branche courante, son état en une phrase (à jour, modifications locales, co
 
 En haut, avant la liste des fichiers, la boîte **Sauvegarder et commiter** :
 
-- le **type** (les types de `corral.work.json` : feat, fix, chore…), une **portée** facultative et le message : le titre du commit en découle (`feat(recherche): filtres`) ;
+- le **type** (les types de `corral.work.json` : feat, fix, chore…), une **portée** facultative et le message : le titre du commit en découle (`feat(recherche): filtres`). À côté du type, une phrase dit quand l'utiliser : celle de `typeDescriptions` dans `corral.work.json` (un texte, ou `{ "en": …, "fr": … }`), sinon celle de Corral pour les types courants (feat, fix, docs, refactor, test, chore, ci, perf, build, style, revert) ;
 - **Sauvegarder** : `git add` des fichiers cochés (ou de tous) ; ils sont marqués « sauvegardé » et vont dans le prochain commit, rien n'est encore commité ;
 - **Commiter** : les fichiers cochés et ce qui est sauvegardé ;
 - **Commiter et publier** (envoi rapide) : commit puis publication de la branche, en une fois ;
@@ -30,7 +30,7 @@ Avant d'agir, Corral montre ce qui part : les commits locaux absents d'origin, o
 ## Branches
 
 - **Liste** : chaque branche locale avec son suivi (publiée, à jour, ↑/↓, branche publiée supprimée), sa position par rapport à la branche par défaut (+avance / −retard), fusionnée ou non, son dernier commit. Actions : **Activer**, **Publier**, et dans le menu : comparer avec la branche par défaut (commits de chaque côté, fichiers), nouvelle branche depuis ici, pull request, synchroniser, renommer, supprimer, supprimer sur la forge.
-- **Nouvelle branche** : type proposé par `corral.work.json`, nom, branche de départ.
+- **Nouvelle branche** : type proposé par `corral.work.json` (avec sa description), nom, branche de départ.
 - **Nettoyer les branches** : les branches fusionnées, locales (dont celles marquées après une fusion sur la forge) et sur la forge, cochées ; les branches de la forge non fusionnées sont proposées sans être cochées. Seule la branche par défaut reste. Pour plusieurs dépôts : sélection dans Dépôts, **Nettoyer les branches**.
 - Une branche non fusionnée n'est supprimée qu'après confirmation montrant les commits qui seraient perdus.
 - Les branches **seulement sur la forge** se récupèrent d'un clic.

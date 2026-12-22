@@ -1,7 +1,7 @@
 {
   "about": "Files written by Corral (public export). Others belong to this repository.",
   "version": "3.0.0",
-  "commit": "b3a6e05",
+  "commit": "7967e4c",
   "files": [
     ".vscodeignore",
     "LICENSE",

@@ -245,6 +245,32 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
    * fires fails ("Unable to write into the file"). Every change goes through this queue and waits for the event.
    * `start` 'end' is the number of folders when the change runs.
    */
+  /**
+   * A workspace file VS Code cannot read: said where (line and excerpt), and mended on request. A copy is kept next to
+   * it first (<name>.bak-<date>); a missing comma is added where it is missing, otherwise the file is written again
+   * from the fleet (its settings are then in the copy).
+   */
+  let repairOffered = '';
+  async function offerWorkspaceRepair(file, problem) {
+    if (repairOffered === file + problem) return; // once per problem, not at every change of folders
+    repairOffered = file + problem;
+    const repair = t('Repair', 'Réparer'), open = t('Open the file', 'Ouvrir le fichier');
+    const pick = await vscode.window.showWarningMessage(t('The workspace file cannot be read by VS Code: ', 'Le fichier d’espace de travail n’est pas lisible par VS Code : ') + path.basename(file) + ' (' + problem + ')', repair, open);
+    if (pick === open) return void vscode.window.showTextDocument(vscode.Uri.file(file));
+    if (pick !== repair) return;
+    const text = await fs.readFile(file, 'utf8');
+    const copy = file + '.bak-' + new Date().toISOString().replace(/[:.]/g, '-');
+    await fs.writeFile(copy, text);
+    let next = starter.repairJsonc(text), how = t('the missing commas added', 'les virgules manquantes ajoutées');
+    if (!next && where && !where.simple) {
+      const merged = starter.mergeWorkspace(where, '', fleet, [], []);
+      next = merged?.text || null; how = t('written again from the fleet (the settings of the old file are in the copy)', 'réécrit depuis la flotte (les réglages de l’ancien fichier sont dans la copie)');
+    }
+    if (!next) return void vscode.window.showErrorMessage(t('Not repaired: correct it by hand (copy kept: ', 'Non réparé : corrigez-le à la main (copie gardée : ') + path.basename(copy) + ').');
+    await withFileLock(file, () => starter.writeAtomic(file, next));
+    repairOffered = '';
+    void vscode.window.showInformationMessage(path.basename(file) + t(' repaired: ', ' réparé : ') + how + t('. Copy kept: ', '. Copie gardée : ') + path.basename(copy));
+  }
   let folderQueue = Promise.resolve();
   function updateFolders(start, deleteCount, ...adds) {
     const step = () => new Promise(resolve => {
@@ -266,7 +292,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const text = await fs.readFile(file.fsPath, 'utf8').catch(() => null);
         let problem = '';
         try { if (text !== null) starter.parseJsonc(text); } catch (e) { problem = e.message; }
-        if (problem) post({ type: 'toast', tone: 'bad', text: t('The workspace file cannot be read by VS Code: ', 'Le fichier d’espace de travail n’est pas lisible par VS Code : ') + path.basename(file.fsPath) + ' (' + problem + ')' });
+        if (problem) void offerWorkspaceRepair(file.fsPath, problem);
       }
       return !!r;
     };
@@ -304,7 +330,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const current = await starter.readText(where.workspaceFile);
     if (current === null && !create) return 'none';
     const merged = starter.mergeWorkspace(where, current, fleet, added, packDir ? [packDir] : []);
-    if (!merged) return 'unreadable';
+    if (!merged) { let problem = ''; try { starter.parseJsonc(current); } catch (e) { problem = e.message; } void offerWorkspaceRepair(where.workspaceFile, problem || 'not JSON'); return 'unreadable'; }
     if (merged.text === current) return 'same';
     await withFileLock(where.workspaceFile, () => starter.writeAtomic(where.workspaceFile, merged.text));
     return 'written';

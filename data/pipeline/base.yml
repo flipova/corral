@@ -182,6 +182,13 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes $flag
           fi
+          # files a step of the delivery left in $RUNNER_TEMP/release-assets (a .vsix, an archive...): attached, with SHA256SUMS
+          a="$RUNNER_TEMP/release-assets"
+          if [ -d "$a" ] && [ -n "$(ls -A "$a")" ]; then
+            (cd "$a" && rm -f SHA256SUMS && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS)
+            gh release upload "$GITHUB_REF_NAME" "$a"/* --clobber
+            echo "Attached: $(ls "$a" | tr '\n' ' ')"
+          fi
 
 @DOCS@
   summary:

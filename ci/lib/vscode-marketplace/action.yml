@@ -1,4 +1,4 @@
-# corral-ci-lib vscode-marketplace v2 sha256:7502c485bc69a2f4
+# corral-ci-lib vscode-marketplace v2 sha256:7a9e7ce1d65860e9
 name: vscode-marketplace
 description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a registry not set up (no Trusted Publishing policy, no token) or refusing skips with a warning, unless required: true.'
 inputs:
@@ -48,16 +48,22 @@ runs:
         publisher=$(node -p "require('./package.json').publisher || ''")
         version=$(node -p "require('./package.json').version")
         [ -n "$publisher" ] || { echo "::error::package.json has no publisher: the Marketplace and Open VSX need one"; exit 1; }
-        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, nothing is published (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
-          exit 0
-        fi
         channel="${RELEASE_CHANNEL:-latest}"
         pre=(); [ "$channel" != "latest" ] && pre=(--pre-release)
         deps=(--no-dependencies); [ "$VM_DEPS" = true ] && deps=()
         vsix="$RUNNER_TEMP/$name-$version.vsix"
         npx --yes "@vscode/vsce@$VM_VSCE" package "${deps[@]}" "${pre[@]}" --out "$vsix"
         echo "Packaged $publisher.$name $version (${channel})"
+        # the files of the GitHub release (attached by the release step of the pipeline): the .vsix and the sources
+        assets="$RUNNER_TEMP/release-assets"; mkdir -p "$assets"
+        cp "$vsix" "$assets/"
+        git archive --format=tar.gz --prefix="$name-$version/" -o "$assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || echo "::notice::no source archive (not a git checkout)"
+        echo "- GitHub release: $name-$version.vsix and $name-$version-source.tar.gz attached, with SHA256SUMS" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::notice::$version is not major.minor.patch: the Marketplace refuses semver prerelease suffixes, the .vsix is only attached to the GitHub release (use an odd minor for pre-releases, e.g. 3.1.0 with an alpha tag)"
+          echo "vsix=$vsix" >> "$GITHUB_OUTPUT" 2>/dev/null || true
+          exit 0
+        fi
         # a registry not set up (or refusing) skips with a warning and a line in the summary, unless required: true
         failed=0
         skip() { # $1 registry, $2 why

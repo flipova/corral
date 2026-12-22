@@ -27,6 +27,14 @@
         "type": "string"
       }
     },
+    "typeDescriptions": {
+      "description": "Type → when to use it, shown next to the type when committing and creating a branch (a text, or { \"en\": …, \"fr\": … }).",
+      "default": {
+        "feat": "A new capability for the users (minor version).",
+        "fix": "A defect corrected, behaviour as intended (patch version)."
+      },
+      "type": "object"
+    },
     "typeByLabel": {
       "description": "Ticket label → branch type, when work starts from a ticket.",
       "default": {

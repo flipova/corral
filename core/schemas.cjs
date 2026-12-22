@@ -30,6 +30,7 @@ const SCHEMAS = {
     en: 'How work is named and sorted: branch types, labels, reviewers, areas.', fr: 'Comment le travail est nommé et rangé : types de branche, étiquettes, relecteurs, zones.',
     fields: [
       F('types', 'list', ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'ci'], 'Branch prefixes offered for new work (feat/…, fix/…).', 'Préfixes de branche proposés pour un nouveau travail (feat/…, fix/…).'),
+      F('typeDescriptions', 'object', { feat: 'A new capability for the users (minor version).', fix: 'A defect corrected, behaviour as intended (patch version).' }, 'Type → when to use it, shown next to the type when committing and creating a branch (a text, or { "en": …, "fr": … }).', 'Type → quand l’utiliser, affiché à côté du type au commit et à la création d’une branche (un texte, ou { "en": …, "fr": … }).'),
       F('typeByLabel', 'object', { bug: 'fix', enhancement: 'feat', documentation: 'docs' }, 'Ticket label → branch type, when work starts from a ticket.', 'Étiquette de ticket → type de branche, quand un travail part d’un ticket.'),
       F('labels', 'object', { inProgress: 'status: in progress', inReview: 'status: in review' }, 'Labels Corral puts on tickets as work moves on.', 'Étiquettes que Corral pose sur les tickets à mesure que le travail avance.'),
       F('reviewers', 'list', [], 'Accounts asked to review every pull request.', 'Comptes sollicités pour relire chaque pull request.'),

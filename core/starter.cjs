@@ -150,17 +150,59 @@ function workspaceJson(where, listed) {
   return JSON.stringify({ folders }, null, 2) + '\n';
 }
 
-/** JSON with comments and trailing commas (what VS Code accepts in a .code-workspace), read without running anything. */
-function parseJsonc(text) {
-  let out = '';
+/**
+ * The text of a JSON with comments as plain JSON, every character at its place: comments and trailing commas become
+ * spaces, so the line and column of an error are those of the file.
+ */
+function jsoncToJson(text) {
+  const out = text.split('');
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '"') { let j = i + 1; while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1; out += text.slice(i, j + 1); i = j; continue; }
-    if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; continue; }
-    if (c === '/' && text[i + 1] === '*') { i = text.indexOf('*/', i + 2); if (i < 0) break; i++; continue; }
-    out += c;
+    if (c === '"') { let j = i + 1; while (j < text.length && text[j] !== '"' && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1; i = j; continue; }
+    if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') out[i++] = ' '; continue; }
+    if (c === '/' && text[i + 1] === '*') { const end = text.indexOf('*/', i + 2); const stop = end < 0 ? text.length : end + 2; for (; i < stop; i++) if (text[i] !== '\n') out[i] = ' '; i--; continue; }
   }
-  return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
+  // trailing commas (outside strings): a comma followed by blanks and ] or }
+  const flat = out.join('');
+  let inStr = false;
+  for (let i = 0; i < flat.length; i++) {
+    const c = flat[i];
+    if (c === '"' && flat[i - 1] !== '\\') inStr = !inStr;
+    if (!inStr && c === ',') { let j = i + 1; while (/\s/.test(flat[j] || '')) j++; if (flat[j] === ']' || flat[j] === '}') out[i] = ' '; }
+  }
+  return out.join('');
+}
+/** JSON with comments and trailing commas (what VS Code accepts in a .code-workspace), read without running anything. */
+function parseJsonc(text) {
+  try { return JSON.parse(jsoncToJson(text)); }
+  catch (e) {
+    const at = +(/position (\d+)/.exec(e.message)?.[1] ?? -1);
+    if (at < 0) throw e;
+    const line = text.slice(0, at).split('\n').length;
+    const excerpt = text.split('\n')[line - 1]?.trim().slice(0, 80) || '';
+    const err = new Error(e.message.replace(/ in JSON at position \d+.*$/, '') + ' (line ' + line + (excerpt ? ': ' + excerpt : '') + ')');
+    err.position = at; err.line = line;
+    throw err;
+  }
+}
+/**
+ * A damaged workspace file mended where the damage is a missing comma (two folders, two properties side by side, as
+ * left by two writes at once): the comma goes after the previous value, nothing else moves. Null when it is not that.
+ */
+function repairJsonc(text) {
+  let cur = String(text);
+  for (let n = 0; n < 50; n++) {
+    try { JSON.parse(jsoncToJson(cur)); return cur; } catch (e) {
+      if (!/Expected ',' or '[\]}]' after (array element|property value)/.test(e.message)) return null;
+      const at = +(/position (\d+)/.exec(e.message)?.[1] ?? -1);
+      if (at < 0) return null;
+      const flat = jsoncToJson(cur);
+      let k = at - 1; while (k >= 0 && /\s/.test(flat[k])) k--;
+      if (k < 0 || flat[k] === ',') return null;
+      cur = cur.slice(0, k + 1) + ',' + cur.slice(k + 1);
+    }
+  }
+  return null;
 }
 
 /**
@@ -198,4 +240,4 @@ function mergeWorkspace(where, currentText, fleet, added = [], keep = []) {
   return { text, folders: folders.filter(f => typeof f.path === 'string').map(f => abs(f.path)) };
 }
 
-module.exports = { REPO_NAME, FILES, parseRepos, serialize, repos, edit, findStarter, layout, compareWorkspace, workspaceJson, mergeWorkspace, parseJsonc, writeAtomic, readText, exists, assertName };
+module.exports = { REPO_NAME, FILES, parseRepos, serialize, repos, edit, findStarter, layout, compareWorkspace, workspaceJson, mergeWorkspace, parseJsonc, repairJsonc, jsoncToJson, writeAtomic, readText, exists, assertName };

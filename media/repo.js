@@ -11,6 +11,26 @@
 window.corralRepo = kit => {
   const { h, ic, T, post, btn, state, tag, panel, rows, row, empty, note, tabs, segmented, field, menuBtn, ask, toast, ago } = kit;
   const lang = kit.lang;
+  // when to use each type of work, unless corral.work.json says it (typeDescriptions): Conventional Commits
+  const TYPE_HELP = {
+    feat: ['A new capability for the users. Releases as a minor version.', 'Une nouvelle possibilité pour les utilisateurs. Donne une version mineure.'],
+    fix: ['A defect corrected: the behaviour becomes the intended one. Releases as a patch version.', 'Un défaut corrigé : le comportement redevient celui prévu. Donne une version corrective.'],
+    docs: ['Documentation only (README, docs/, comments): no code that runs changes.', 'Documentation seulement (README, docs/, commentaires) : aucun code exécuté ne change.'],
+    refactor: ['The code is reorganized, the behaviour stays the same (no feature, no fix).', 'Le code est réorganisé, le comportement reste le même (ni fonctionnalité, ni correction).'],
+    test: ['Tests added or corrected, nothing else.', 'Des tests ajoutés ou corrigés, rien d’autre.'],
+    chore: ['Upkeep that ships nothing to the users: dependencies, tooling, settings, clean-up.', 'De l’entretien sans effet pour les utilisateurs : dépendances, outillage, réglages, ménage.'],
+    ci: ['The pipeline: ci/ci.yml, the generated workflow, the scripts of the CI.', 'Le pipeline : ci/ci.yml, le workflow généré, les scripts de la CI.'],
+    perf: ['Faster or lighter, same behaviour.', 'Plus rapide ou plus léger, même comportement.'],
+    build: ['How the project is built or packaged (bundler, compiler, packaging).', 'La façon dont le projet est construit ou empaqueté (bundler, compilateur, paquets).'],
+    style: ['Formatting only (spaces, quotes, order): no change of meaning.', 'Mise en forme seulement (espaces, guillemets, ordre) : aucun changement de sens.'],
+    revert: ['Undoes an earlier commit (git revert).', 'Annule un commit précédent (git revert).'],
+  };
+  const typeHelp = (work, type) => {
+    const d = work?.typeDescriptions?.[type];
+    if (typeof d === 'string' && d.trim()) return d;
+    if (d && typeof d === 'object') return d[lang] || d.en || d.fr || Object.values(d)[0] || '';
+    const x = TYPE_HELP[type]; return x ? (lang === 'fr' ? x[1] : x[0]) : '';
+  };
 
   let model = { repositories: [], selected: '', state: null, configs: [], flow: {} };
   let cli = null;
@@ -200,7 +220,7 @@ window.corralRepo = kit => {
     const subject = () => (V.commitType ? V.commitType + (V.commitScope.trim() ? '(' + V.commitScope.trim() + ')' : '') + ': ' : '') + V.draft.trim();
     const slug = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const autoBranch = () => (V.commitType || 'feat') + '/' + (slug(V.draft.split('\n')[0]) || 'work');
-    const typeSel = h('select', { class: 'input commit-type', 'aria-label': T('Type', 'Type'), onchange: e => { V.commitType = e.target.value; kit.render(); } }, ...types.map(x => h('option', { value: x, selected: x === V.commitType }, x)));
+    const typeSel = h('select', { class: 'input commit-type', 'aria-label': T('Type', 'Type'), title: typeHelp(work, V.commitType), onchange: e => { V.commitType = e.target.value; kit.render(); } }, ...types.map(x => h('option', { value: x, selected: x === V.commitType, title: typeHelp(work, x) }, x)));
     const scope = h('input', { class: 'input mono commit-scope', placeholder: T('scope', 'portée'), id: 'commit-scope', value: V.commitScope, oninput: e => { V.commitScope = e.target.value; kit.renderKeepFocus(); } });
     const msg = h('textarea', { class: 'input', rows: 2, id: 'commit-msg', placeholder: T('What this change does', 'Ce que fait cette modification'), oninput: e => { const was = !!V.draft.trim(); V.draft = e.target.value; if (was !== !!V.draft.trim() || onDefault) kit.renderKeepFocus(); } });
     msg.value = V.draft;
@@ -211,7 +231,7 @@ window.corralRepo = kit => {
     const branchArg = () => (onDefault ? (V.workBranch || '').trim() || autoBranch() : '');
     const commitBox = panel({ title: T('Save and commit', 'Sauvegarder et commiter'), sub: staged.length ? staged.length + T(' saved, ', ' sauvegardé(s), ') + picked + T(' picked', ' coché(s)') : picked ? picked + T(' picked', ' coché(s)') : '' },
       h('div', { class: 'panel-b stack sm' },
-        h('div', { class: 'commit-line' }, typeSel, scope, h('span', { class: 'faint mono small' }, ':')),
+        h('div', { class: 'commit-line' }, typeSel, scope, h('span', { class: 'faint mono small' }, ':'), typeHelp(work, V.commitType) ? h('span', { class: 'small muted grow type-help' }, typeHelp(work, V.commitType)) : null),
         msg,
         onDefault ? field(T('Work branch to create (you are on ', 'Branche de travail à créer (vous êtes sur ') + s.branch + ')', branchIn, T('Commits never go to the default branch: this branch is created first.', 'Les commits ne vont jamais sur la branche par défaut : cette branche est créée d’abord.')) : null,
         h('div', { class: 'row' },
@@ -233,7 +253,7 @@ window.corralRepo = kit => {
     const r = await ask({
       title: T('New branch', 'Nouvelle branche'), confirm: T('Create and switch', 'Créer et activer'),
       fields: [
-        ...(work?.types?.length ? [{ id: 'type', label: T('Type (corral.work.json)', 'Type (corral.work.json)'), type: 'select', value: work.types[0], options: work.types }] : []),
+        ...(work?.types?.length ? [{ id: 'type', label: T('Type (corral.work.json)', 'Type (corral.work.json)'), type: 'select', value: work.types[0], options: work.types.map(x => ({ value: x, label: x + (typeHelp(work, x) ? ' · ' + typeHelp(work, x) : '') })) }] : []),
         { id: 'name', label: T('Name', 'Nom'), placeholder: work?.types?.length ? 'search-filters' : 'feat/search-filters', mono: true, required: true, pattern: /^[\w./-]+$/, patternHint: T('Letters, digits, / . - _', 'Lettres, chiffres, / . - _') },
         { id: 'base', label: T('From', 'Depuis'), type: 'select', value: base || b?.default || '', options: [...new Set([base, b?.default, ...(b?.local || []).map(x => x.name)].filter(Boolean))] },
       ],

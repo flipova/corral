@@ -19,6 +19,7 @@ async function inspect(kind,data) {
     case 'work':
       check(strings(data.types) && data.types.length && data.types.every(t=>/^[\w-]+$/.test(t)), 'types needs branch prefixes');
       check(map(data.typeByLabel??{},t=>strings(data.types)&&data.types.includes(t)), 'typeByLabel must reference types');
+      check(data.typeDescriptions===undefined || map(data.typeDescriptions,d=>str(d)||(object(d)&&Object.values(d).every(str))) && Object.keys(data.typeDescriptions).every(t=>strings(data.types)&&data.types.includes(t)), 'typeDescriptions: a type of types → when to use it (a text, or { "en": …, "fr": … })');
       check(map(data.labels??{},str) && map(data.areas??{},strings), 'Check labels and area patterns');
       for (const key of ['reviewers','teamReviewers']) check(strings(data[key]??[]),key+' must list names');
       for (const key of ['requireIssue','autoLabel']) check(data[key]===undefined || typeof data[key]==='boolean',key+' must be boolean');
@@ -91,7 +92,7 @@ async function scan(dir, scope = 'repo', lang = 'en') {
       const row={name,kind,issues,scope:SCOPES.starter.includes(kind)?'starter':SCOPES.repo.includes(kind)?'repo':'custom',keys:schemas.missingKeys(kind,data,lang)};
       if (!issues.length) {
         switch(kind) {
-          case 'work': row.data={types:data.types}; break;
+          case 'work': row.data={types:data.types,typeDescriptions:data.typeDescriptions||{}}; break;
           case 'licenses': row.data={deny:data.deny,review:data.review,own:data.own}; break;
           case 'policy': row.data={default:data.default,github:!!data.github,approvals:{required:data.approvals?.required}}; break;
           case 'ai': row.data={selected:data.selected}; break;

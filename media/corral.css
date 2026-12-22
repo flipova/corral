@@ -519,7 +519,8 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .plugin-badge svg { width: 10px; height: 10px; flex: none; }
 .btn .plugin-badge { margin-left: 4px; }
 .menu .plugin-badge { margin-left: auto; }
-.commit-line { display: flex; gap: 6px; align-items: center; }
+.commit-line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.commit-line .type-help { min-width: 220px; }
 .commit-type { width: 110px; flex: none; }
 .commit-scope { width: 160px; flex: none; }
 .ref.actable { cursor: pointer; }
