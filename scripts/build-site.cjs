@@ -14,7 +14,7 @@ const { buildSitePlan } = require('../core/docs-site.cjs');
   if (!latest) throw new Error('No documentation/vX.Y folder.');
   const sources = fs.readdirSync(path.join(docs, latest)).filter(f => f.endsWith('.md')).map(f => 'documentation/' + latest + '/' + f);
   const plan = await buildSitePlan(root, {
-    sources, engineId: 'docusaurus', language: 'fr', translations: [], brandingRoot: null,
+    sources, engineId: 'docusaurus', language: 'fr', translations: ['en'], brandingRoot: null,
     repository: { repo: 'corral', org: 'flipova', url: 'https://github.com/flipova/corral' },
     siteUrl: 'https://flipova.github.io/corral/',
   });
