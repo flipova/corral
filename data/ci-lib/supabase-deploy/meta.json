@@ -1,9 +1,9 @@
 {
   "id": "supabase-deploy",
   "title": "Supabase deployment (migrations and Edge Functions)",
-  "description": "Deploys to a hosted Supabase project: applies the pending migrations (supabase db push) and deploys the Edge Functions. The project is chosen by the GitHub environment of the delivery job, so a prerelease tag reaches staging and a stable tag production, each with its own secrets (SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD) and variable (SUPABASE_PROJECT_REF).",
+  "description": "Deploys to a hosted Supabase project: applies the pending migrations (supabase db push) deploys the Edge Functions and publishes the authentication emails of supabase/config.toml. The project is chosen by the GitHub environment of the delivery job, so a prerelease tag reaches staging and a stable tag production, each with its own secrets (SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD) and variable (SUPABASE_PROJECT_REF).",
   "step": "deliver",
-  "version": 1,
+  "version": 2,
   "needs": "A Supabase access token and the database password as secrets, and the project reference as a variable, in each GitHub environment used by the delivery (see `environments` in ci/ci.yml)",
   "thirdParty": [],
   "inputs": {
@@ -16,6 +16,7 @@
     "functions": "all (default), none, or function names separated by spaces",
     "use-api": "true (default) or false",
     "prune": "true or false (default false)",
+    "emails": "true (default) or false: publishes the subjects and templates of the authentication emails of supabase/config.toml",
     "dry-run": "true or false (default false): only lists the migrations",
     "working-directory": "default ."
   },

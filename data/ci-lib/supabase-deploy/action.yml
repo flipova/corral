@@ -1,5 +1,5 @@
 name: supabase-deploy
-description: 'Deploys to a hosted Supabase project: applies the pending migrations (supabase db push) and deploys the Edge Functions. The project is chosen by the GitHub environment of the delivery job, so a prerelease tag reaches staging and a stable tag production, each with its own secrets (SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD) and variable (SUPABASE_PROJECT_REF).'
+description: 'Deploys to a hosted Supabase project: applies the pending migrations (supabase db push) deploys the Edge Functions and publishes the authentication emails of supabase/config.toml. The project is chosen by the GitHub environment of the delivery job, so a prerelease tag reaches staging and a stable tag production, each with its own secrets (SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD) and variable (SUPABASE_PROJECT_REF).'
 inputs:
   project-ref:
     description: 'Reference of the Supabase project (20 letters). Pass it as a variable of the environment'
@@ -28,6 +28,9 @@ inputs:
   prune:
     description: 'Delete the remote functions that no longer exist in the repository (true or false)'
     default: 'false'
+  emails:
+    description: 'Publish the subjects and templates of the authentication emails declared in supabase/config.toml ([auth.email.template.*], [auth.email.notification.*]) through the Management API, without touching the rest of the auth settings (true or false)'
+    default: 'true'
   dry-run:
     description: 'Only list the migrations that would be applied and deploy nothing (true or false)'
     default: 'false'
@@ -105,3 +108,42 @@ runs:
           args+=("${names[@]}")
         fi
         npx --yes "supabase@$SB_VERSION" "${args[@]}"
+    - name: Publish the authentication emails
+      if: inputs.emails == 'true' && inputs.dry-run != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SB_REF: ${{ inputs.project-ref }}
+        SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
+      run: |
+        set -euo pipefail
+        node - <<'JS'
+        const fs = require('fs');
+        const out = []; let cur = null;
+        for (const raw of fs.readFileSync('supabase/config.toml', 'utf8').split(/\r?\n/)) {
+          const line = raw.trim();
+          const sec = /^\[auth\.email\.(template|notification)\.([a-z_]+)\]$/.exec(line);
+          if (sec) { cur = { kind: sec[1], name: sec[2], subject: '', path: '', enabled: sec[1] === 'template' }; out.push(cur); continue; }
+          if (line.startsWith('[')) { cur = null; continue; }
+          const kv = cur && /^(subject|content_path|enabled)\s*=\s*(.+)$/.exec(line);
+          if (!kv) continue;
+          const v = kv[2].replace(/\s+#.*$/, '');
+          if (kv[1] === 'enabled') cur.enabled = v === 'true'; else cur[kv[1] === 'subject' ? 'subject' : 'path'] = JSON.parse(v);
+        }
+        if (!out.length) { console.log('::notice::no email declared in supabase/config.toml: nothing to publish'); process.exit(0); }
+        const body = {};
+        for (const s of out) {
+          const key = s.kind === 'template' ? s.name : s.name + '_notification';
+          if (s.subject) body['mailer_subjects_' + key] = s.subject;
+          if (s.path) body['mailer_templates_' + key + '_content'] = fs.readFileSync(s.path, 'utf8');
+          if (s.kind === 'notification') body['mailer_notifications_' + s.name + '_enabled'] = s.enabled;
+        }
+        fetch('https://api.supabase.com/v1/projects/' + process.env.SB_REF + '/config/auth', {
+          method: 'PATCH',
+          headers: { authorization: 'Bearer ' + process.env.SUPABASE_ACCESS_TOKEN, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }).then(async (r) => {
+          if (!r.ok) { console.log('::error::Supabase answered ' + r.status + ' to the emails: ' + (await r.text()).slice(0, 300)); process.exit(1); }
+          console.log(out.length + ' email(s) published to ' + process.env.SB_REF);
+        }).catch((e) => { console.log('::error::the emails could not be sent to Supabase: ' + e.message); process.exit(1); });
+        JS
