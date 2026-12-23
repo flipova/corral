@@ -245,6 +245,7 @@ const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)(?:ubuntu-latest|\$\
  */
 const VERIFIED = "${{ needs.integrity.outputs.verified != 'true' }}";
 const DELIVER_IF = "${{ always() && startsWith(github.ref, 'refs/tags/') && needs.integrity.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}";
+const AFTER_IF = "${{ always() && startsWith(github.ref, 'refs/tags/') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}";
 function skipVerified(text) {
     const lines = text.split('\n');
     const out = [];
@@ -255,6 +256,17 @@ function skipVerified(text) {
         if (j) job = j[1];
         if (/^verify/.test(job) && l === '    needs: integrity') { out.push(l, `    if: ${VERIFIED}`); continue; }
         const n = /^    needs: \[?([^\]]*)\]?$/.exec(l);
+        // the jobs after the first deliveries (other lanes, the documentation pages): GitHub skips a job when an
+        // ancestor was skipped, even if its own needs passed; they run when their own needs ran and passed
+        if ((/^deliver/.test(job) || job === 'pages') && n && !/\b(verify[a-z0-9_-]*|security)\b/.test(n[1])) {
+            let k = i + 1;
+            while (/^ {4}#/.test(lines[k] ?? '')) k++;
+            if (lines[k] === "    if: startsWith(github.ref, 'refs/tags/')") {
+                out.push(l, ...lines.slice(i + 1, k), `    if: ${AFTER_IF}`);
+                i = k;
+                continue;
+            }
+        }
         if (/^deliver/.test(job) && n && /\b(verify[a-z0-9_-]*|security)\b/.test(n[1])) {
             const needs = n[1].split(',').map((x) => x.trim()).filter(Boolean);
             out.push(`    needs: [${['integrity', ...needs.filter((x) => x !== 'integrity')].join(', ')}]`);
