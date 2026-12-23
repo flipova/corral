@@ -57,3 +57,9 @@ corral forge logout    # forget the saved token
 corral repos remote    # the repositories of the forge missing from repos.txt
 corral init app        # create the repository on the forge, add it, clone it
 ```
+
+## Where the pipelines run
+
+Every job of a pipeline Corral generates for GitHub reads its runner from the variable `CORRAL_RUNS_ON`: `runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}`. Unset, the jobs run on GitHub's machines (free for public repositories, counted against the included minutes for private ones). Set to `["self-hosted","corral"]`, they run on your own runners, free whatever the repository. The value is read at each run: switching needs no regeneration.
+
+The **runners** plugin of the library does it in one click: it sets the variable on the organization for the **private** repositories only (a public repository stays on GitHub's machines, and a pull request from a fork never runs on your computer), or on one repository; it installs the official runner on this computer (checked against the SHA-256 of its release, registered for the organization with the label `corral`, started as a service on Linux and macOS); and it says when no runner is online, since the jobs then wait. A runner needs Docker for the jobs that run in an image and for the local Supabase of a backend.

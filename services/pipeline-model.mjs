@@ -230,8 +230,15 @@ function composeStages(kind, c) {
 }
 /** `runtimes:` of the contract replaces the versions of the kind's verify matrix (`node: [20, 22]`). */
 const runtimesOf = (strategy, contract) => (contract?.runtimes?.length ? strategy.replace(/^(\s+\w+: )\[[^\]]*\]$/m, `$1[${contract.runtimes.join(', ')}]`) : strategy);
+/**
+ * The runner of every job is the variable CORRAL_RUNS_ON (a JSON string or array, set on the organization or the
+ * repository), GitHub's ubuntu-latest when it is not set: the switch between hosted and self-hosted runners needs no
+ * regeneration (see the runners plugin).
+ */
+export const RUNS_ON = "${{ fromJSON(vars.CORRAL_RUNS_ON || '\"ubuntu-latest\"') }}";
+const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)ubuntu-latest([ \t]*(?:#.*)?)$/gm, `$1${RUNS_ON}$2`);
 export const renderPipeline = (kind = 'node', contract = null) => {
-    const b = body(kind, contract);
+    const b = routed(body(kind, contract));
     return `# corral-pipeline v${PIPELINE_VERSION} kind:${contract?.kind ?? kind}${contract ? ` ci:${contract.fp}` : ''} sha256:${fingerprint(b)}\n${b}`;
 };
 // --- GitLab CI -----------------------------------------------------------------------------------------------------------

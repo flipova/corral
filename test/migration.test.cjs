@@ -97,13 +97,14 @@ test('proposes missing starter files without replacing project configuration', a
   assert.equal(await fs.readFile(path.join(root, 'README.md'), 'utf8'), 'Existing text');
 });
 
-test('optional runner routing preserves generated workflow integrity', async t => {
+test('runner routing (CORRAL_RUNS_ON) is part of every generated workflow', async t => {
   const root = await fixture(t);
   await fs.mkdir(path.join(root, 'ci'));
   await fs.writeFile(path.join(root, 'ci/ci.yml'), 'version: 3\ntracks:\n  main:\n    steps:\n      test: { run: npm test }\n      deliver: { skip: nothing }\n');
   const [plain] = await workflowPlan(root, 'github');
   const [routed] = await workflowPlan(root, 'github', { routeRunners: true });
-  assert.doesNotMatch(plain.content, /vars[.]CORRAL_RUNS_ON/);
+  assert.match(plain.content, /vars[.]CORRAL_RUNS_ON/);
+  assert.equal(plain.content, routed.content);
   assert.match(routed.content, /vars[.]CORRAL_RUNS_ON/);
   await fs.mkdir(path.dirname(path.join(root, routed.path)), { recursive: true });
   await fs.writeFile(path.join(root, routed.path), routed.content);
