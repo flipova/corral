@@ -169,8 +169,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
  * to list everything: one frame per wave (release from left to right), only the links that matter (a dependency
  * already reached through another one is implied and stays in the table), repositories of a wave that need exactly
  * the same ones share a frame that the links reach once. Sober: no theme is forced (the viewer's light or dark one
- * draws the text), outlined cards with no fill, thin grey lines, no click on the cards (it underlines the labels and
- * GitHub ignores it). The links to the forge are in the lists and the table (target="_blank" where the viewer keeps it).
+ * draws the text), outlined cards with no fill, thin grey lines. Each card opens its repository on the forge (click),
+ * as do the lists and the table (target="_blank" where the viewer keeps it).
  */
 function markdown(m, { title = 'Ecosystem' } = {}) {
   const id = (n) => 'r_' + n.replace(/[^A-Za-z0-9_]/g, '_');
@@ -220,7 +220,8 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
   out.push('  linkStyle default stroke:#8b949e,stroke-width:1px');
   out.push(`  class ${linked.map((n) => id(n.name)).join(',')} repo`);
   if (frames.length) out.push(`  class ${frames.map((f) => f.id).join(',')} frame`);
-  // no click: it underlines every label and GitHub ignores it; each repository links to its forge in the tables below
+  // each card opens its repository on the forge (GitHub draws the label as a link; _blank where the viewer allows it)
+  for (const n of linked.filter((x) => x.url)) out.push(`  click ${id(n.name)} href "${n.url}" "${n.name}${n.note ? ': ' + n.note.replace(/"/g, "'") : ''}" _blank`);
   out.push('```', '');
   out.push('## Release order', '');
   m.waves.forEach((w, i) => out.push(`${i + 1}. ${w.map(link).join(', ')}`));
