@@ -35,7 +35,7 @@ runs:
         # A self-hosted runner keeps its HOME between jobs: rewrites written in ~/.gitconfig by an earlier job (with an older
         # token) are taken out, and this job writes its own in a git config of the job only, gone with the job.
         if [ -f "$HOME/.gitconfig" ]; then
-          git config --file "$HOME/.gitconfig" --name-only --get-regexp '^url\..*x-access-token' 2>/dev/null | sed 's/\.insteadof$//I' | sort -u | while IFS= read -r sec; do
+          { git config --file "$HOME/.gitconfig" --name-only --get-regexp '^url\..*x-access-token' 2>/dev/null || true; } | sed 's/\.insteadof$//I' | sort -u | while IFS= read -r sec; do
             git config --file "$HOME/.gitconfig" --remove-section "$sec" 2>/dev/null || true
           done
         fi
