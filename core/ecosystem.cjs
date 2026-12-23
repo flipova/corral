@@ -164,14 +164,13 @@ function model(depsText, reposText, fallbackForge) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-/** The Markdown page: the release order by waves, a table with links, and a Mermaid graph (rendered by GitHub and GitLab). */
 /**
  * ECOSYSTEM.md: the release order, a Mermaid map and the table of the repositories. The map is drawn to be read, not
  * to list everything: one frame per wave (release from left to right), only the links that matter (a dependency
  * already reached through another one is implied and stays in the table), repositories of a wave that need exactly
- * the same ones share a frame that the links reach once, sober colours (white cards, grey lines, the Flipova blue for
- * the arrows). Links open in a new tab wherever the viewer allows it (Mermaid click with _blank, HTML links with
- * target="_blank"); GitHub keeps the links but not the new tab, and makes the Mermaid nodes not clickable.
+ * the same ones share a frame that the links reach once. Sober: no theme is forced (the viewer's light or dark one
+ * draws the text), outlined cards with no fill, thin grey lines, no click on the cards (it underlines the labels and
+ * GitHub ignores it). The links to the forge are in the lists and the table (target="_blank" where the viewer keeps it).
  */
 function markdown(m, { title = 'Ecosystem' } = {}) {
   const id = (n) => 'r_' + n.replace(/[^A-Za-z0-9_]/g, '_');
@@ -190,12 +189,13 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
   const frames = Object.entries(groups).filter(([, l]) => l.length > 1).map(([k, members]) => { const f = { id: `f${++fi}`, wave: +k.split('|')[0], members, deps: direct[members[0]] }; for (const x of members) frameOf[x] = f; return f; });
   const kinds = [...new Set(frames.flatMap((f) => f.members.map((x) => by[x].kind)))];
   const frameTitle = (f) => (kinds.length ? [...new Set(f.members.map((x) => by[x].kind))].map((k) => ({ app: 'apps', site: 'sites', library: 'libraries', service: 'services', tool: 'tools', content: 'content' })[k] || 'repositories').join(' and ') : 'repositories');
-  const card = (n) => `${id(n.name)}("\`**${n.name}**\n*${n.kind === 'other' ? 'repository' : n.kind}*\`")`;
+  const card = (n) => `${id(n.name)}("\`${n.name}\n*${n.kind === 'other' ? 'repository' : n.kind}*\`")`;
 
   const out = [`# ${title}`, '', '<!-- written by corral ecosystem from repos.deps.txt: do not edit by hand -->', ''];
   out.push(`${linked.length} linked repositories in ${m.waves.length} waves${m.isolated.length ? `, ${m.isolated.length} not linked yet` : ''}. An arrow goes from a repository to the ones that need it: release from left to right, a wave after the previous one; the repositories of one wave can go side by side. The interactive map is [ecosystem/index.html](ecosystem/index.html).`, '');
   out.push('## Map', '', '```mermaid');
-  out.push('%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#ffffff", "primaryBorderColor": "#d5d7dc", "primaryTextColor": "#14161c", "lineColor": "#9aa0ab", "clusterBkg": "transparent", "clusterBorder": "#e6e7eb", "titleColor": "#8a909c", "edgeLabelBackground": "transparent"}, "flowchart": {"curve": "basis", "nodeSpacing": 18, "rankSpacing": 64, "padding": 14, "diagramPadding": 8}}}%%');
+  // no theme: the viewer's own (light or dark) draws the text; only quiet lines and outlines are set
+  out.push('%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 18, "rankSpacing": 64, "padding": 14, "diagramPadding": 8}}}%%');
   out.push('flowchart LR');
   // declared in the order of the drawn map (its sweeps keep crossings low): Mermaid keeps that order inside a rank
   const yOf = Object.fromEntries(layout(m).cards.map((c) => [c.name, c.y]));
@@ -213,14 +213,14 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
   const edges = new Set();
   for (const n of linked) for (const d of direct[n.name]) edges.add(`  ${frameOf[d] ? frameOf[d].id : id(d)} --> ${frameOf[n.name] ? frameOf[n.name].id : id(n.name)}`);
   out.push(...edges);
-  out.push('  classDef repo fill:#ffffff,stroke:#e6e7eb,stroke-width:1px,color:#14161c');
-  out.push('  classDef wave fill:transparent,stroke:#e6e7eb,stroke-width:1px,color:#8a909c');
-  out.push('  classDef frame fill:transparent,stroke:#e6e7eb,stroke-dasharray:3 3,stroke-width:1px,color:#8a909c');
+  out.push('  classDef repo fill:transparent,stroke:#8b949e,stroke-width:1px');
+  out.push('  classDef wave fill:transparent,stroke:#8b949e,stroke-width:0.5px');
+  out.push('  classDef frame fill:transparent,stroke:#8b949e,stroke-width:0.5px,stroke-dasharray:3 3');
   out.push(`  class ${m.waves.map((_, i) => `w${i + 1}`).join(',')} wave`);
-  out.push('  linkStyle default stroke:#9aa0ab,stroke-width:1px');
+  out.push('  linkStyle default stroke:#8b949e,stroke-width:1px');
   out.push(`  class ${linked.map((n) => id(n.name)).join(',')} repo`);
   if (frames.length) out.push(`  class ${frames.map((f) => f.id).join(',')} frame`);
-  for (const n of linked.filter((x) => x.url)) out.push(`  click ${id(n.name)} href "${n.url}" "${n.name}${n.note ? ': ' + n.note.replace(/"/g, "'") : ''}" _blank`);
+  // no click: it underlines every label and GitHub ignores it; each repository links to its forge in the tables below
   out.push('```', '');
   out.push('## Release order', '');
   m.waves.forEach((w, i) => out.push(`${i + 1}. ${w.map(link).join(', ')}`));

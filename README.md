@@ -6,6 +6,40 @@ Documentation : **[flipova.github.io/corral](https://flipova.github.io/corral/)*
 
 L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.
 
+## À quoi sert Corral
+
+Une organisation qui grandit finit avec des dizaines de dépôts : une bibliothèque de composants, une API, un backend, des applications, des sites, de la documentation, des outils internes. Chacun a son pipeline copié-collé puis modifié, ses secrets éparpillés entre la forge, des fichiers `.env` et des messages, ses règles de branche plus ou moins appliquées, sa façon de publier une version. Personne n'a la vue d'ensemble, et chaque changement transverse (un nouveau contrôle de sécurité, une variable renommée, une mise à jour de dépendance) devient une tournée de dépôt en dépôt.
+
+Corral donne cette vue d'ensemble, et les moyens d'agir sur toute la flotte depuis un seul endroit : VS Code.
+
+### Ce que ça change, concrètement
+
+| Sans Corral | Avec Corral |
+|---|---|
+| Cloner les dépôts un par un, retrouver lesquels existent | `repos.txt` décrit la flotte ; un clic la clone, la met à jour et écrit l'espace de travail VS Code |
+| Des pipelines qui divergent d'un dépôt à l'autre | un contrat `ci/ci.yml` par dépôt, des briques communes (scan de secrets, Semgrep, CodeQL, audit, déploiements), un pipeline généré et vérifié ; les corrections automatiques (format, audit) arrivent en pull request |
+| Des secrets dans des fichiers et des messages | un coffre chiffré par dépôt et par environnement, publié vers la forge au bon niveau (dépôt, environnement, organisation) |
+| « Ce dépôt a-t-il un README, une licence, Dependabot, la protection de branche ? » | une matrice de conformité de toute la flotte, avec un aperçu de chaque correction ; les réglages de la forge (règles de branche, alertes, détection de secrets) avec le plugin *forge-settings* |
+| Publier dans le bon ordre à la main | la version conseillée d'après les commits, les canaux (latest, rc, beta, alpha), la carte des dépendances de l'écosystème et un flow de release vague par vague (plugin *release-flow*) |
+| Des documents dans des outils séparés | des documents versionnés à partir des modèles de l'organisation, exportables, consolidés pour un audit |
+| Arriver dans l'équipe et chercher comment tout marche | l'accueil montre les étapes de mise en place et la prochaine action ; une visite guidée reprend le parcours |
+
+### Au quotidien, selon le rôle
+
+- **Responsable technique** : l'état de la flotte d'un coup d'œil (conformité, pipelines, versions en attente), les règles communes appliquées partout, l'ordre de release de l'écosystème.
+- **Développeur** : branches, pull requests, tickets, pipelines et versions de chaque dépôt sans quitter l'éditeur ; les secrets du bon environnement injectés pour lancer un service en local.
+- **DevOps et sécurité** : un seul endroit pour les contrats CI, les runners, les secrets publiés, les protections de branche et de tag, le scan des identifiants, l'audit des dépendances.
+- **Produit et documentation** : des documents tenus à jour avec le code, une documentation consolidée par audience (équipe, client, audit).
+- **Nouvel arrivant** : une URL de dépôt de départ suffit ; Corral clone, configure et explique.
+
+### Un exemple
+
+Une organisation type : un design system, quelques bibliothèques partagées, un backend et son API, une application mobile et web, des sites, un portail développeur. `repos.deps.txt` décrit qui dépend de qui ; Corral en tire l'ordre de release par vagues et une carte (gardée dans le dépôt de départ, privée si celui-ci l'est). Chaque dépôt a son contrat CI avec les mêmes briques (scan de secrets gitleaks, Semgrep, audit des dépendances corrigé par pull request, déploiement), le même coffre et les mêmes réglages de forge. Une mise à jour de ces briques se propage à toute la flotte en régénérant les pipelines.
+
+### Extensible
+
+Ce que Corral ne fait pas lui-même, un plugin peut le faire : la [bibliothèque corral.plugins](https://github.com/flipova/corral.plugins) en propose une dizaine (graphe et éditeur de pipeline, runs de la forge et nettoyage en masse, flow de release, réglages de la forge, publication du coffre vers des hébergeurs…), et explique comment écrire et héberger les vôtres.
+
 ## En bref
 
 | | |
@@ -71,7 +105,7 @@ Corral trouve `repos.txt` dans les dossiers ouverts, leurs sous-dossiers et leur
 
 **Outils**
 - **Assistant** : questions et tâches confiées à un modèle (Anthropic, Gemini, OpenAI, Mistral…) qui agit avec les commandes de Corral, pièces jointes, fichiers du projet, skills des dépôts. Détails : `docs/assistant.md`.
-- **Plugins** : ce qui enrichit Corral, versionné dans le dossier de départ et verrouillé par empreinte ; plugin intégré des environnements de travail ; connecteurs vers des outils open source (stockage S3 et WebDAV, messageries, webhooks, BookStack, Outline, Loki). Détails : `docs/plugins.md`.
+- **Plugins** : ce qui enrichit Corral (bibliothèque [corral.plugins](https://github.com/flipova/corral.plugins)), activé pour toute la flotte et verrouillé par empreinte ; connecteurs vers des outils open source (stockage S3 et WebDAV, messageries, webhooks, BookStack, Outline, Loki). Détails : `docs/plugins.md`.
 - **Apparence** : thème clair, sombre ou celui de VS Code ; style de l'organisation (couleurs, nom, symbole et police de son pack d'assets, affinés par `corral/theme.json`) ou celui de Corral.
 - **Sorties** : ce que Corral génère dans `.corral/out` (documentation consolidée, rapports, sauvegardes).
 - **Terminal** : le mini terminal `corral`, aussi en dock sous chaque écran. Référence : `docs/terminal.md`.

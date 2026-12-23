@@ -48,6 +48,7 @@ const SLOTS = {
   'branches.drop': 'Branches, graph: a branch dropped on another one (arguments: repo, source, target)',
   'docs': 'Documents, toolbar (arguments: repo, version)',
   'releases': 'Versions, header (arguments: repo, tag)',
+  'security': 'Security of a repository, Protection card (arguments: repo)',
   'home': 'Home, quick actions',
 };
 const ID = /^[a-z][a-z0-9-]{1,39}$/;

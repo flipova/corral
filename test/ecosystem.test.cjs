@@ -41,7 +41,8 @@ test('ecosystem: the map links every repository to its forge, opened in a new ta
   assert.deepEqual(m.waves, [['foundation'], ['flipova.frontend'], ['flipova.app']]);
   const md = eco.markdown(m);
   assert.match(md, /```mermaid\n%%\{init: [^\n]+\}%%\nflowchart LR/);
-  assert.match(md, /click r_flipova_app href "https:\/\/github.com\/flipova\/flipova.app" "[^"]*" _blank/);
+  assert.doesNotMatch(md, /^\s*click /m); // no click: it underlines the labels and GitHub ignores it
+  assert.doesNotMatch(md, /"theme"/); // the viewer's own theme draws the text
   assert.match(md, /subgraph w1\["Wave 1"\]/);
   assert.match(md, /r_foundation --> r_flipova_frontend/);
   assert.doesNotMatch(md, /r_foundation --> r_flipova_app/); // implied through flipova.frontend: in the table, not drawn
