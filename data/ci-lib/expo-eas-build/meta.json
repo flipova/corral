@@ -1,9 +1,9 @@
 {
   "id": "expo-eas-build",
   "title": "Expo builds for Android and iOS (EAS Build)",
-  "description": "Builds the mobile app on Expo Application Services (eas build) for Android, iOS or both, and optionally submits it to the stores. The build profile follows the release channel (a stable tag uses the production profile, a prerelease tag the preview profile) unless one is given.",
+  "description": "Builds the mobile app on Expo Application Services (eas build) for Android, iOS or both, and optionally submits it to the stores. The build profile follows the release channel (a stable tag uses the production profile, a prerelease tag the preview profile) unless one is given. Without a token the build is skipped with a warning, unless required: true.",
   "step": "deliver",
-  "version": 1,
+  "version": 2,
   "needs": "An Expo access token (secret), an eas.json with the build profiles, and store credentials configured on EAS (for iOS: an Apple account linked to the project)",
   "thirdParty": [],
   "inputs": {
@@ -13,7 +13,8 @@
     "wait": "true (default) or false",
     "submit": "true or false (default false): submit to the stores",
     "working-directory": "default .",
-    "version": "eas-cli version (default 27.5.0)"
+    "version": "eas-cli version (default 27.5.0)",
+    "required": "true: a missing token fails the release; false (default): a warning, the release goes on"
   },
   "forges": [
     "github"

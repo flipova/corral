@@ -1,5 +1,5 @@
 name: expo-eas-build
-description: 'Builds the mobile app on Expo Application Services (eas build) for Android, iOS or both, and optionally submits it to the stores. The build profile follows the release channel (a stable tag uses the production profile, a prerelease tag the preview profile) unless one is given.'
+description: 'Builds the mobile app on Expo Application Services (eas build) for Android, iOS or both, and optionally submits it to the stores. The build profile follows the release channel (a stable tag uses the production profile, a prerelease tag the preview profile) unless one is given. Without a token the build is skipped with a warning, unless required: true.'
 inputs:
   token:
     description: 'Expo access token. Pass it as a secret of the environment'
@@ -22,6 +22,9 @@ inputs:
   version:
     description: 'eas-cli version (npm package eas-cli)'
     default: '27.5.0'
+  required:
+    description: 'true: a missing token fails the release; false (default): a warning and a line in the summary, the release goes on'
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -35,9 +38,15 @@ runs:
         EB_WAIT: ${{ inputs.wait }}
         EB_SUBMIT: ${{ inputs.submit }}
         EXPO_TOKEN: ${{ inputs.token }}
+        EB_REQUIRED: ${{ inputs.required }}
       run: |
         set -euo pipefail
-        [ -n "$EXPO_TOKEN" ] || { echo "::error::token is empty: create the secret EXPO_TOKEN in the GitHub environment of this delivery and pass it as with.token"; exit 1; }
+        if [ -z "$EXPO_TOKEN" ]; then
+          if [ "$EB_REQUIRED" = "true" ]; then echo "::error::token is empty: create the secret EXPO_TOKEN in the GitHub environment of this delivery and pass it as with.token"; exit 1; fi
+          echo "::warning::EXPO_TOKEN is not set: no EAS build for this release (set the secret, or required: true to fail)"
+          echo "EAS build ($EB_PLATFORM) skipped: EXPO_TOKEN is not set." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
         echo "::add-mask::$EXPO_TOKEN"
         case "$EB_PLATFORM" in android|ios|all) ;; *) echo "::error::platform must be android, ios or all"; exit 1 ;; esac
         channel="${RELEASE_CHANNEL:-latest}"
