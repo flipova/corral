@@ -65,9 +65,21 @@ async function inspect(kind,data) {
       if(data.version!==undefined) check(str(data.version)&&require('./project.cjs').semverTag.test(data.version),'Invalid product version');
       if(data.commands!==undefined) check(commands(data.commands),'Invalid product commands');
       break;
-    default: issues.push('Custom configuration · no registered consumer');
+    case 'plugins':
+      check(object(data.plugins), 'plugins: the plugins of the fleet, by id (written by Corral)');
+      for (const [id, p] of Object.entries(object(data.plugins) ? data.plugins : {})) check(object(p) && (p.enabled === undefined || typeof p.enabled === 'boolean'), id + ': enabled must be true or false');
+      break;
+    default:
+      // a file kept by a plugin: its "$plugin" key, or a file a plugin of the library is known to keep
+      if (!pluginOf(kind, data)) issues.push('Custom configuration · no registered consumer');
   }
   return issues;
+}
+/** Files written by plugins of the library (corral.<name>.json → plugin id), for those that do not say it themselves. */
+const PLUGIN_FILES = { 'vault-template': 'vault-template', 'vault-rotation': 'vault-rotate' };
+function pluginOf(kind, data) {
+  const id = typeof data?.$plugin === 'string' && /^[a-z][a-z0-9-]{1,39}$/.test(data.$plugin) ? data.$plugin : PLUGIN_FILES[kind];
+  return id || null;
 }
 /**
  * Where each Corral file belongs (as in the CLI): the starter folder holds what applies to the whole fleet, a
@@ -89,7 +101,7 @@ async function scan(dir, scope = 'repo', lang = 'en') {
       if ((await fs.stat(file)).size>1048576) throw Error('Configuration exceeds 1 MiB');
       const data=JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,''));
       const issues=await inspect(kind,data);
-      const row={name,kind,issues,scope:SCOPES.starter.includes(kind)?'starter':SCOPES.repo.includes(kind)?'repo':'custom',keys:schemas.missingKeys(kind,data,lang)};
+      const row={name,kind,issues,scope:SCOPES.starter.includes(kind)||kind==='plugins'||pluginOf(kind,data)?'starter':SCOPES.repo.includes(kind)?'repo':'custom',keys:schemas.missingKeys(kind,data,lang)};
       if (!issues.length) {
         switch(kind) {
           case 'work': row.data={types:data.types,typeDescriptions:data.typeDescriptions||{}}; break;
@@ -101,6 +113,8 @@ async function scan(dir, scope = 'repo', lang = 'en') {
             break;
           case 'product': row.data={version:data.version,tasks:Object.keys(data.commands||{})}; break;
           case 'release': row.data={kind:data.kind}; break;
+          case 'plugins': { const list=Object.entries(data.plugins||{}); row.data={enabled:list.filter(([,p])=>p.enabled!==false).length,total:list.length}; break; }
+          default: if (pluginOf(kind,data)) row.data={plugin:pluginOf(kind,data)};
         }
       }
       rows.push(row);
@@ -108,4 +122,4 @@ async function scan(dir, scope = 'repo', lang = 'en') {
   }
   return rows.sort((a,b)=>Number(!!a.missing)-Number(!!b.missing));
 }
-module.exports={scan,inspect,templates,templateFor,pattern,SCOPES};
+module.exports={scan,inspect,templates,templateFor,pattern,SCOPES,pluginOf};

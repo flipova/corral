@@ -51,3 +51,11 @@ test('print renderer formats Markdown without active HTML or remote images',()=>
   assert.match(text,/<h1>Header/);
   assert.doesNotMatch(text,/<script|<img/);
 });
+
+test('config: the plugins lock and the files of plugins have a consumer', async () => {
+  const { inspect } = require('../core/config.cjs');
+  assert.deepEqual(await inspect('plugins', { plugins: { a: { enabled: true } } }), []);
+  assert.deepEqual(await inspect('vault-template', { shared: {} }), []);
+  assert.deepEqual(await inspect('anything', { $plugin: 'my-plugin', x: 1 }), []);
+  assert.match((await inspect('anything', { x: 1 }))[0], /no registered consumer/);
+});

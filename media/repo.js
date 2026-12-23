@@ -890,7 +890,8 @@ window.corralRepo = kit => {
       case 'licenses': return d.deny.length + ' ' + T('denied', 'refusées') + ' · ' + d.review.length + ' ' + T('to review', 'à revoir');
       case 'release': return T('Release kind: ', 'Type de version : ') + d.kind;
       case 'product': return [d.version, (d.tasks || []).join(', ')].filter(Boolean).join(' · ');
-      default: return '';
+      case 'plugins': return d.enabled + ' ' + T('plugins enabled', 'plugins activés') + (d.total > d.enabled ? ' · ' + (d.total - d.enabled) + ' ' + T('disabled', 'désactivés') : '') + T(' · written by Corral', ' · écrit par Corral');
+      default: return d.plugin ? T('Kept by the plugin ', 'Tenu par le plugin ') + d.plugin : '';
     }
   };
   const ABOUT = {
