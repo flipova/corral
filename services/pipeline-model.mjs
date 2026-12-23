@@ -237,8 +237,35 @@ const runtimesOf = (strategy, contract) => (contract?.runtimes?.length ? strateg
  */
 export const RUNS_ON = "${{ fromJSON(vars.CORRAL_RUNS_ON || '\"ubuntu-latest\"') }}";
 const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)ubuntu-latest([ \t]*(?:#.*)?)$/gm, `$1${RUNS_ON}$2`);
+/**
+ * A tag already verified by its pull request (the integrity job says so, see base.yml): the first verify jobs (those
+ * that need the integrity) are skipped, the jobs after them follow, and the deliveries that needed them still run when
+ * nothing failed and the integrity passed.
+ */
+const VERIFIED = "${{ needs.integrity.outputs.verified != 'true' }}";
+const DELIVER_IF = "${{ always() && startsWith(github.ref, 'refs/tags/') && needs.integrity.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}";
+function skipVerified(text) {
+    const lines = text.split('\n');
+    const out = [];
+    let job = '';
+    for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        const j = /^  ([a-z0-9_-]+):$/.exec(l);
+        if (j) job = j[1];
+        if (/^verify/.test(job) && l === '    needs: integrity') { out.push(l, `    if: ${VERIFIED}`); continue; }
+        const n = /^    needs: \[?([^\]]*)\]?$/.exec(l);
+        if (/^deliver/.test(job) && n && /\b(verify[a-z0-9_-]*|security)\b/.test(n[1])) {
+            const needs = n[1].split(',').map((x) => x.trim()).filter(Boolean);
+            out.push(`    needs: [${['integrity', ...needs.filter((x) => x !== 'integrity')].join(', ')}]`);
+            if (lines[i + 1] === "    if: startsWith(github.ref, 'refs/tags/')") { out.push(`    if: ${DELIVER_IF}`); i++; }
+            continue;
+        }
+        out.push(l);
+    }
+    return out.join('\n');
+}
 export const renderPipeline = (kind = 'node', contract = null) => {
-    const b = routed(body(kind, contract));
+    const b = routed(skipVerified(body(kind, contract)));
     return `# corral-pipeline v${PIPELINE_VERSION} kind:${contract?.kind ?? kind}${contract ? ` ci:${contract.fp}` : ''} sha256:${fingerprint(b)}\n${b}`;
 };
 // --- GitLab CI -----------------------------------------------------------------------------------------------------------

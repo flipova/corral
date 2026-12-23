@@ -28,9 +28,25 @@ inputs:
   schemas:
     description: Schemas of the generated types (comma-separated)
     default: public
+  cache-images:
+    description: On GitHub-hosted runners, keep the Docker images of the local Supabase in the Actions cache instead of pulling them at each run (true or false); a self-hosted runner keeps them by itself
+    default: 'true'
 runs:
   using: composite
   steps:
+    - name: Restore the images of the local Supabase
+      id: images
+      if: inputs.cache-images == 'true' && runner.environment == 'github-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/corral-supabase-images.tar.zst
+        key: corral-supabase-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+    - name: Load the cached images
+      if: steps.images.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        zstd -dc ~/.cache/corral-supabase-images.tar.zst | docker load -q || echo "::warning::the cached images could not be loaded: they are pulled"
     - name: Start a local Supabase (migrations and seed are applied)
       shell: bash
       env:
@@ -40,6 +56,24 @@ runs:
         set -euo pipefail
         [ -f supabase/config.toml ] || { echo "::error::supabase/config.toml not found: run this in a repository that has a Supabase project"; exit 1; }
         npx --yes "supabase@$SB_VERSION" start -x "$SB_EXCLUDE"
+    - name: Keep the images for the next runs
+      if: inputs.cache-images == 'true' && runner.environment == 'github-hosted' && steps.images.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p ~/.cache
+        images=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/)supabase/' | sort -u || true)
+        [ -n "$images" ] || { echo "no Supabase image to keep"; exit 0; }
+        # shellcheck disable=SC2086
+        docker save $images | zstd -T0 -3 -q -o ~/.cache/corral-supabase-images.tar.zst
+        du -h ~/.cache/corral-supabase-images.tar.zst
+    - name: Save the images in the cache
+      if: inputs.cache-images == 'true' && runner.environment == 'github-hosted' && steps.images.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/corral-supabase-images.tar.zst
+        key: corral-supabase-images-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
     - name: Lint the schema
       if: inputs.lint == 'true'
       shell: bash
