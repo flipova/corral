@@ -11,7 +11,7 @@ inputs:
     description: 'Per-package tags, separated by spaces: @flipova/backend=rc @flipova/frontend=latest'
     default: ''
   keep:
-    description: 'true: keep the versions of package-lock.json (pass ${{ vars.CORRAL_KEEP_VERSIONS }})'
+    description: 'true: keep the versions of package-lock.json (pass the repository variable CORRAL_KEEP_VERSIONS)'
     default: 'false'
   working-directory:
     description: 'Folder holding package.json'
