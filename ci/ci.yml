@@ -12,7 +12,8 @@ tracks:
       install:
         skip: "no runtime dependency: the extension is plain CommonJS"
       test:
-        run: node --experimental-test-isolation=none --test test/*.test.cjs
+        # the plugins are no longer inside the extension: their tests read the library (flipova/corral.plugins)
+        run: "git clone -q --depth 1 https://github.com/flipova/corral.plugins.git \"$RUNNER_TEMP/corral.plugins\" || echo \"::warning::corral.plugins not reachable: its tests are skipped\"\nCORRAL_PLUGINS_DIR=\"$RUNNER_TEMP/corral.plugins/plugins\" node --experimental-test-isolation=none --test test/*.test.cjs\n"
       build:
         run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out "$RUNNER_TEMP/corral.vsix"
       secrets:

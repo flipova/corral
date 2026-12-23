@@ -1,4 +1,4 @@
-# corral-pipeline v4 kind:generic ci:634912341133be60 sha256:0c33e7cfd25b166b
+# corral-pipeline v4 kind:generic ci:aefc946ab63d2877 sha256:0772fb9e5d4f639d
 # Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
 #
 # One pipeline per kind of project (generic here), identical in every repository of that kind, with no logic of its own.
@@ -147,7 +147,9 @@ jobs:
       - uses: actions/checkout@v6
       # install: skipped: no runtime dependency: the extension is plain CommonJS
       - name: test
-        run: "node --experimental-test-isolation=none --test test/*.test.cjs"
+        run: |
+          git clone -q --depth 1 https://github.com/flipova/corral.plugins.git "$RUNNER_TEMP/corral.plugins" || echo "::warning::corral.plugins not reachable: its tests are skipped"
+          CORRAL_PLUGINS_DIR="$RUNNER_TEMP/corral.plugins/plugins" node --experimental-test-isolation=none --test test/*.test.cjs
       - name: build
         run: "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --out \"$RUNNER_TEMP/corral.vsix\""
   verify-marketplace:

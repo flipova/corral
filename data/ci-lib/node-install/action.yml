@@ -33,6 +33,10 @@ runs:
           [ -n "$NI_TOKEN" ] && echo "::add-mask::$NI_TOKEN"
           # the scope from GitHub Packages, in the user npmrc of the runner (never in the repository)
           { echo "$NI_SCOPE:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=$NI_TOKEN"; } >> "$HOME/.npmrc"
+          # a project .npmrc with //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN} (what GitHub documents) wins over the
+          # user npmrc: the token goes in NODE_AUTH_TOKEN too, for this step and the next ones (update, build, delivery)
+          export NODE_AUTH_TOKEN="$NI_TOKEN"
+          [ -n "${GITHUB_ENV:-}" ] && echo "NODE_AUTH_TOKEN=$NI_TOKEN" >> "$GITHUB_ENV"
         fi
         install() {
           if [ "$SYNC_LOCK" = "true" ]; then

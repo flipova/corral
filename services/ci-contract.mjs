@@ -648,7 +648,7 @@ export function deliverEnvironment(contract) {
     return { value: expression ? `\${{ ${expression} }}` : fallback, expression, names: [...new Set([...CHANNELS.map((ch) => map[ch] ?? fallback)])] };
 }
 export const renderDeliver = (contract) => (active(contract, 'deliver') ? renderStep('deliver', contract.steps.deliver).join('\n') : '');
-export const renderInstall = (contract) => [...(active(contract, 'access') ? renderStep('access', contract.steps.access) : []), ...renderStep('install', contract.steps.install)].join('\n');
+export const renderInstall = (contract) => [...(active(contract, 'access') ? renderStep('access', contract.steps.access) : []), ...renderStep('install', contract.steps.install), ...(active(contract, 'update') ? renderStep('update', contract.steps.update) : [])].join('\n');
 export const renderBuild = (contract) => renderStep('build', contract.steps.build).join('\n');
 // --- rendering (GitLab CI) ----------------------------------------------------------------
 const libName = (use) => String(use).replace(/^ci\/lib\//, '');
@@ -678,7 +678,7 @@ export function renderStepGitlab(id, s) {
     const lines = s.blocking === false ? ['(', ...body, `) || echo "WARNING: ${id} failed, and it is not blocking"`] : body;
     return ['    - |', ...lines.map((l) => `      ${l}`)];
 }
-export const renderInstallGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('install', contract.steps.install)].join('\n');
+export const renderInstallGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('install', contract.steps.install), ...(active(contract, 'update') ? renderStepGitlab('update', contract.steps.update) : [])].join('\n');
 export const renderBuildGitlab = (contract) => renderStepGitlab('build', contract.steps.build).join('\n');
 export function renderVerifyStepsGitlab(contract) {
     const lines = [];

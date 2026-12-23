@@ -28,6 +28,18 @@ inputs:
   d1-migrations:
     description: 'D1 databases (binding or name, separated by spaces) whose migrations are applied with wrangler d1 migrations apply --remote before the deployment. Empty - none'
     default: ''
+  name:
+    description: 'Worker name, for a static site without wrangler configuration (used with assets)'
+    default: ''
+  assets:
+    description: 'Static site: the built folder served by the Worker (e.g. dist). Without a wrangler configuration file, one is written for this run (name, assets, compatibility date)'
+    default: ''
+  spa:
+    description: 'Static site: unknown paths answer index.html (single-page application, true) or 404.html (false)'
+    default: 'true'
+  prerelease:
+    description: 'For a prerelease tag (alpha, beta, rc): preview uploads a version reachable at <channel>-<worker>.<subdomain>.workers.dev without touching production; deploy deploys it'
+    default: 'preview'
 runs:
   using: composite
   steps:
@@ -41,6 +53,10 @@ runs:
         CW_KEEP_VARS: ${{ inputs.keep-vars }}
         CW_DRY_RUN: ${{ inputs.dry-run }}
         CW_D1: ${{ inputs.d1-migrations }}
+        CW_NAME: ${{ inputs.name }}
+        CW_ASSETS: ${{ inputs.assets }}
+        CW_SPA: ${{ inputs.spa }}
+        CW_PRERELEASE: ${{ inputs.prerelease }}
         CLOUDFLARE_API_TOKEN: ${{ inputs.api-token }}
         CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account-id }}
       run: |
@@ -48,10 +64,26 @@ runs:
         [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::api-token is empty: create the secret CLOUDFLARE_API_TOKEN in the GitHub environment of this delivery and pass it as with.api-token"; exit 1; }
         echo "::add-mask::$CLOUDFLARE_API_TOKEN"
         [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
-        args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+        # a static site without wrangler configuration: one is written for this run (never committed)
+        if [ -n "$CW_ASSETS" ] && [ -z "$CW_CONFIG" ] && ! ls wrangler.toml wrangler.json wrangler.jsonc >/dev/null 2>&1; then
+          [ -n "$CW_NAME" ] || { echo "::error::name is empty: a static site without wrangler configuration needs the Worker name"; exit 1; }
+          [ -d "$CW_ASSETS" ] || { echo "::error::directory $CW_ASSETS does not exist: build the site before the delivery"; exit 1; }
+          handling=$([ "$CW_SPA" = "true" ] && echo single-page-application || echo 404-page)
+          CW_CONFIG="$RUNNER_TEMP/wrangler.corral.jsonc"
+          printf '{\n  "name": "%s",\n  "compatibility_date": "%s",\n  "assets": { "directory": "%s", "not_found_handling": "%s", "html_handling": "auto-trailing-slash" }\n}\n' \
+            "$CW_NAME" "$(date -u +%F)" "$PWD/$CW_ASSETS" "$handling" > "$CW_CONFIG"
+          echo "static site $CW_ASSETS served by the Worker $CW_NAME ($handling)"
+        fi
+        channel="${RELEASE_CHANNEL:-latest}"
+        if [ "$channel" != "latest" ] && [ "$CW_PRERELEASE" = "preview" ]; then
+          # a prerelease: a new version with a preview address, production untouched
+          args=(versions upload --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}" --preview-alias "$channel")
+        else
+          args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+        fi
         [ -n "$CW_CONFIG" ] && args+=(--config "$CW_CONFIG")
         [ -n "$CW_ENV" ] && args+=(--env "$CW_ENV")
-        [ "$CW_KEEP_VARS" = "true" ] && args+=(--keep-vars)
+        [ "$CW_KEEP_VARS" = "true" ] && [ "${args[0]}" = deploy ] && args+=(--keep-vars)
         [ "$CW_DRY_RUN" = "true" ] && args+=(--dry-run)
         common=()
         [ -n "$CW_CONFIG" ] && common+=(--config "$CW_CONFIG")

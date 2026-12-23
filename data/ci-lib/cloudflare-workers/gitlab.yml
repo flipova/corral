@@ -7,10 +7,20 @@
       export CLOUDFLARE_ACCOUNT_ID="${INPUT_ACCOUNT_ID:-${CLOUDFLARE_ACCOUNT_ID:-}}"
       [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "ERROR: no Cloudflare token: the CI/CD variable CLOUDFLARE_API_TOKEN"; exit 1; }
       [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || unset CLOUDFLARE_ACCOUNT_ID
-      args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+      if [ -n "${INPUT_ASSETS:-}" ] && [ -z "${INPUT_CONFIG:-}" ] && ! ls wrangler.toml wrangler.json wrangler.jsonc >/dev/null 2>&1; then
+        [ -n "${INPUT_NAME:-}" ] || { echo "ERROR: name is empty: a static site without wrangler configuration needs the Worker name"; exit 1; }
+        handling=$([ "${INPUT_SPA:-true}" = true ] && echo single-page-application || echo 404-page)
+        INPUT_CONFIG="${TMPDIR:-/tmp}/wrangler.corral.jsonc"
+        printf '{\n  "name": "%s",\n  "compatibility_date": "%s",\n  "assets": { "directory": "%s", "not_found_handling": "%s" }\n}\n' "$INPUT_NAME" "$(date -u +%F)" "$PWD/$INPUT_ASSETS" "$handling" > "$INPUT_CONFIG"
+      fi
+      if [ "${RELEASE_CHANNEL:-latest}" != latest ] && [ "${INPUT_PRERELEASE:-preview}" = preview ]; then
+        args=(versions upload --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}" --preview-alias "$RELEASE_CHANNEL")
+      else
+        args=(deploy --tag "${RELEASE_VERSION:-manual}" --message "${RELEASE_TAG:-manual deployment}")
+      fi
       [ -n "${INPUT_CONFIG:-}" ] && args+=(--config "$INPUT_CONFIG")
       [ -n "${INPUT_ENV:-}" ] && args+=(--env "$INPUT_ENV")
-      [ "${INPUT_KEEP_VARS:-false}" = true ] && args+=(--keep-vars)
+      [ "${INPUT_KEEP_VARS:-false}" = true ] && [ "${args[0]}" = deploy ] && args+=(--keep-vars)
       [ "${INPUT_DRY_RUN:-false}" = true ] && args+=(--dry-run)
       W="wrangler@${INPUT_VERSION:-4.158.0}"
       common=()

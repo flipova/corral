@@ -3,9 +3,11 @@
  * Plugins of Corral: folders with a manifest (corral-plugin.json) and a CommonJS entry, that add commands to Corral
  * through its API. Built for a team, not for one machine:
  *
- *   where      built-in (shipped with the extension), or in the starter folder (plugins/<id>/), versioned with it, so
- *              every member of the fleet gets the same plugins
- *   lock       corral.plugins.json in the starter: which plugins are enabled, their version, where they come from (a
+ *   where      the library of plugins (the repository corral.plugins: a local clone in the workspace, or the public
+ *              repository cached on this computer; nothing ships inside the extension any more), and the starter folder
+ *              (plugins/<id>/), versioned with it, so every member of the fleet gets the same plugins; a plugin of the
+ *              starter replaces the library's one of the same id
+ *   lock       corral.plugins.json in the starter (in simple mode: in the storage of the extension): which plugins are enabled, their version, where they come from (a
  *              Git URL and its commit) and the SHA-256 of their files. A plugin whose files changed since it was
  *              approved does not run until it is approved again: the same plugins run everywhere, or none
  *   run        each command runs in its own Node process (crash, endless loop or heavy work never freeze VS Code),
@@ -25,7 +27,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { fork } = require('node:child_process');
 
+// the plugins once shipped inside the extension: still read when the folder is there (an older copy of Corral)
 const BUILTIN = path.join(__dirname, '..', 'plugins');
+/** The library found without settings: CORRAL_PLUGINS_DIR, then a corral.plugins clone beside Corral or its starter. */
+function defaultLibrary() {
+  const fsSync = require('node:fs');
+  const list = [process.env.CORRAL_PLUGINS_DIR, BUILTIN, path.join(__dirname, '..', '..', 'corral.plugins', 'plugins'), path.join(__dirname, '..', '..', '..', 'corral.plugins', 'plugins')];
+  return list.find(d => d && fsSync.existsSync(d)) || null;
+}
 const LOCK = 'corral.plugins.json';
 const PERMISSIONS = ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'secrets'];
 /** Where a plugin may add buttons in the screens of Corral; the screen gives the command its context as arguments. */
@@ -81,8 +90,33 @@ function satisfies(version, range) {
   return cmp(v, want) === 0;
 }
 
+// integrity is computed again only when a file of the plugin changed (names, sizes, dates): a restart reads no content
+const integrityCache = new Map();
+async function stampOf(dir) {
+  const parts = [];
+  const walk = async rel => {
+    const entries = (await fs.readdir(path.join(dir, rel), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (e.name === '.git' || e.name === 'node_modules' || e.name === '.DS_Store') continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) await walk(r);
+      else if (e.isFile()) { const st = await fs.stat(path.join(dir, r)); parts.push(r + ':' + st.size + ':' + st.mtimeMs); }
+    }
+  };
+  await walk('');
+  return parts.join('|');
+}
+
 /** SHA-256 of the files of a plugin (names and contents, sorted; .git and node_modules left out). */
 async function integrity(dir) {
+  const stamp = await stampOf(dir).catch(() => '');
+  const known = integrityCache.get(dir);
+  if (stamp && known?.stamp === stamp) return known.value;
+  const value = await hashOf(dir);
+  if (stamp) integrityCache.set(dir, { stamp, value });
+  return value;
+}
+async function hashOf(dir) {
   const hash = crypto.createHash('sha256');
   const walk = async rel => {
     const entries = (await fs.readdir(path.join(dir, rel), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
@@ -107,13 +141,16 @@ async function writeLock(starter, lock) {
 }
 
 /**
- * Every plugin found: built-in, then the starter's (a starter plugin of the same id replaces the built-in one).
- * [{ id, dir, origin: 'builtin'|'starter', manifest, problems, state, integrity, locked }]
+ * Every plugin found: the library's, then the starter's (a starter plugin of the same id replaces the library's one).
+ * [{ id, dir, origin: 'library'|'starter', manifest, problems, state, integrity, locked }]
  * state: enabled | disabled | approve (enabled in the lock but its files changed) | invalid | incompatible
+ * library: the plugins folder of the library (default: defaultLibrary()); lockDir: where corral.plugins.json is
+ * (default: the starter).
  */
-async function discover({ starter, corralVersion }) {
+async function discover({ starter, corralVersion, library, lockDir }) {
   const found = new Map();
-  for (const [origin, root] of [['builtin', BUILTIN], ['starter', starter ? path.join(starter, 'plugins') : null]]) {
+  const lib = library === undefined ? defaultLibrary() : library;
+  for (const [origin, root] of [['library', lib], ['starter', starter ? path.join(starter, 'plugins') : null]]) {
     if (!root) continue;
     for (const e of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
       if (!e.isDirectory()) continue;
@@ -123,7 +160,7 @@ async function discover({ starter, corralVersion }) {
       found.set(e.name, { id: e.name, dir, origin, manifest, problems: validate(manifest, e.name) });
     }
   }
-  const lock = await readLock(starter);
+  const lock = await readLock(lockDir || starter);
   const out = [];
   for (const p of found.values()) {
     const entry = lock.plugins[p.id];
@@ -136,7 +173,7 @@ async function discover({ starter, corralVersion }) {
     else p.state = 'enabled';
     out.push(p);
   }
-  return out.sort((a, b) => (a.origin === b.origin ? a.id.localeCompare(b.id) : a.origin === 'builtin' ? -1 : 1));
+  return out.sort((a, b) => (a.origin === b.origin ? a.id.localeCompare(b.id) : a.origin === 'library' ? -1 : 1));
 }
 
 /** Enables (approves the current files) or disables a plugin in the lock. */
@@ -156,7 +193,7 @@ async function recordSource(starter, id, source) {
 
 /** Removes a plugin of the starter: its folder goes to `backupDir` (never deleted), its entry leaves the lock. */
 async function remove(starter, plugin, backupDir) {
-  if (plugin.origin !== 'starter') throw Error('A built-in plugin cannot be removed: disable it.');
+  if (plugin.origin !== 'starter') throw Error('A plugin of the library cannot be removed: disable it.');
   await fs.mkdir(backupDir, { recursive: true });
   const to = path.join(backupDir, plugin.id + '-' + new Date().toISOString().replace(/[:.]/g, '-'));
   await fs.cp(plugin.dir, to, { recursive: true });
@@ -305,7 +342,7 @@ function catalogOf(list, previous, { corralVersion, now = new Date().toISOString
       versions.push({ version: p.manifest.version, integrity: p.integrity, date: now.slice(0, 10) });
     }
     const m = p.manifest;
-    return { id: p.id, name: m.name, version: m.version, description: m.description || '', author: m.author || '', engines: m.engines || {}, permissions: m.permissions || [], slots: [...new Set((m.contributes?.actions || []).map(a => a.slot))], path: 'plugins/' + p.id, integrity: p.integrity, builtin: p.origin === 'builtin', versions: versions.slice(-30) };
+    return { id: p.id, name: m.name, version: m.version, description: m.description || '', author: m.author || '', engines: m.engines || {}, permissions: m.permissions || [], slots: [...new Set((m.contributes?.actions || []).map(a => a.slot))], path: 'plugins/' + p.id, integrity: p.integrity, builtin: p.origin === 'library', versions: versions.slice(-30) };
   });
   const keep = (previous?.plugins || []).filter(x => !list.some(p => p.id === x.id));
   return { $doc: 'Plugins of Corral: written by `corral plugin publish`. Each folder plugins/<id> is installed with `corral plugin install <this repository>/plugins/<id>`; integrity is the SHA-256 of its files, checked by Corral before it runs.', corral: corralVersion || '', updated: now, plugins: [...plugins, ...keep].sort((a, b) => a.id.localeCompare(b.id)) };
@@ -335,4 +372,4 @@ async function publishInto(list, target, plan, { corralVersion } = {}) {
   return catalog;
 }
 
-module.exports = { publishPlan, publishInto, catalogOf, CATALOG, discover, validate, satisfies, integrity, readLock, writeLock, setEnabled, recordSource, scaffold, installFolder, remove, runCommand, BUILTIN, LOCK, PERMISSIONS, SLOTS };
+module.exports = { defaultLibrary, publishPlan, publishInto, catalogOf, CATALOG, discover, validate, satisfies, integrity, readLock, writeLock, setEnabled, recordSource, scaffold, installFolder, remove, runCommand, BUILTIN, LOCK, PERMISSIONS, SLOTS };

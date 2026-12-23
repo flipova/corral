@@ -476,7 +476,40 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   // ---- plugins ---------------------------------------------------------------------------------------------------------
   const inWorkspace = p => { const w = needStarter(); const full = path.resolve(w.workspace, String(p || '')); const rel = path.relative(w.workspace, full); if (rel.startsWith('..') || path.isAbsolute(rel)) throw Error(t('Outside the workspace: ', 'Hors de l’espace de travail : ') + p); return full; };
-  const pluginList = () => plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION });
+  /**
+   * The library of plugins, outside the extension: the folder set in corral.pluginsFolder, else the clone of
+   * corral.plugins in the workspace (CORRAL_PLUGINS_REPO), else the public repository (corral.pluginsRepository, by
+   * default flipova/corral.plugins) cached in the storage of VS Code. The cache is fetched once, then only on request
+   * (corral plugin library): a restart never downloads nor re-approves anything.
+   */
+  const libraryCache = () => path.join(context.globalStorageUri.fsPath, 'plugins-library');
+  async function libraryDir() {
+    const set = String(cfg().get('pluginsFolder') || '').trim();
+    const candidates = [
+      set && (path.basename(set) === 'plugins' ? set : path.join(set, 'plugins')),
+      where && !where.simple && path.join(where.workspace, pluginsRepoName(), 'plugins'),
+      path.join(libraryCache(), 'plugins'),
+      plugins.defaultLibrary(),
+    ].filter(Boolean);
+    for (const d of candidates) if (await starter.exists(d)) return d;
+    return null;
+  }
+  let libraryTried = false;
+  /** Clones (or pulls) the public repository of plugins into the cache of this computer. */
+  async function fetchLibrary({ quiet = false } = {}) {
+    const url = String(cfg().get('pluginsRepository') || 'https://github.com/flipova/corral.plugins.git');
+    const dir = libraryCache();
+    if (await starter.exists(path.join(dir, '.git'))) await runProcess(gitPath(), ['-C', dir, 'pull', '--ff-only', '-q'], { timeout: 120000 });
+    else { await fs.mkdir(path.dirname(dir), { recursive: true }); await runProcess(gitPath(), ['clone', '--depth', '1', '-q', '--', url, dir], { timeout: 120000 }); }
+    if (!quiet) post({ type: 'toast', tone: 'ok', text: t('Library of plugins up to date: ', 'Bibliothèque de plugins à jour : ') + url });
+    return dir;
+  }
+  async function pluginList() {
+    let library = await libraryDir();
+    // nothing on this computer yet: the public library is fetched once, in the background of this call
+    if (!library && !libraryTried) { libraryTried = true; library = await fetchLibrary({ quiet: true }).then(d => path.join(d, 'plugins')).catch(() => null); }
+    return plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION, library });
+  }
   async function findPlugin(id) { const p = (await pluginList()).find(x => x.id === id); if (!p) throw Error(t('Unknown plugin: ', 'Plugin inconnu : ') + id); return p; }
   /** ci/ci.yml of version 1 or 2 rewritten in version 3 (tracks), after the change is shown. */
   async function ciUpgradeRepo(repo) {
@@ -1243,7 +1276,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       }
       const versionsMoved = list.filter(p => (plan.previous?.plugins || []).find(x => x.id === p.id)?.version !== p.manifest.version);
       if (!plan.add.length && !plan.update.length && !plan.remove.length && !versionsMoved.length) return out(name + t(' already holds these plugins.', ' contient déjà ces plugins.'), 'ok');
-      if (!await confirm(t('Write ', 'Écrire ') + list.length + t(' plugin(s) into ', ' plugin(s) dans ') + name + ' ?', list.map(p => '· ' + p.id + ' ' + p.manifest.version + (p.origin === 'builtin' ? t(' (built-in)', ' (intégré)') : '')).join('\n') + '\n\n' + plan.add.length + t(' new, ', ' nouveaux, ') + plan.update.length + t(' changed, ', ' modifiés, ') + plan.remove.length + t(' removed, in plugins/<id>/ and catalog.json. The rest of the repository is not touched. Nothing is committed.', ' retirés, dans plugins/<id>/ et catalog.json. Le reste du dépôt n’est pas touché. Rien n’est commité.'), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (!await confirm(t('Write ', 'Écrire ') + list.length + t(' plugin(s) into ', ' plugin(s) dans ') + name + ' ?', list.map(p => '· ' + p.id + ' ' + p.manifest.version + (p.origin === 'library' ? t(' (library)', ' (bibliothèque)') : '')).join('\n') + '\n\n' + plan.add.length + t(' new, ', ' nouveaux, ') + plan.update.length + t(' changed, ', ' modifiés, ') + plan.remove.length + t(' removed, in plugins/<id>/ and catalog.json. The rest of the repository is not touched. Nothing is committed.', ' retirés, dans plugins/<id>/ et catalog.json. Le reste du dépôt n’est pas touché. Rien n’est commité.'), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
       const catalog = await plugins.publishInto(list, target, plan, { corralVersion: CORRAL_VERSION });
       out(name + ' · ' + catalog.plugins.length + t(' plugin(s) in catalog.json', ' plugin(s) dans catalog.json'), 'ok');
       out(t('Review and commit from Changes of ', 'Relisez et commitez depuis Modifications de ') + name + t('; install one elsewhere with `corral plugin install <url>#plugins/<id>`.', ' ; installation ailleurs avec `corral plugin install <url>#plugins/<id>`.'), 'info');
@@ -1492,11 +1525,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async pluginRemove(a, { out }) {
       const w = needStarter();
       const p = await findPlugin(a._[0]);
-      if (p.origin !== 'starter') throw Error(t('A built-in plugin cannot be removed: disable it.', 'Un plugin intégré ne se retire pas : désactivez-le.'));
+      if (p.origin !== 'starter') throw Error(t('A plugin of the library cannot be removed: disable it.', 'Un plugin de la bibliothèque ne se retire pas : désactivez-le.'));
       if (!await confirm(t('Remove the plugin ', 'Retirer le plugin ') + p.manifest.name + ' ?', t('Its folder plugins/', 'Son dossier plugins/') + p.id + t(' goes to the backups of Corral (not deleted), and it leaves corral.plugins.json. Commit the change.', ' part dans les sauvegardes de Corral (pas supprimé), et il quitte corral.plugins.json. Commitez le changement.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
       const to = await plugins.remove(w.starter, p, path.join(w.out, 'backups', 'plugins'));
       await record?.('Removed the plugin ' + p.id);
       out(t('Removed: ', 'Retiré : ') + p.id + t(' (copy in ', ' (copie dans ') + to + ')', 'ok');
+      await postPlugins();
+    },
+    async pluginLibrary(_a, { out }) {
+      const dir = await fetchLibrary();
+      out(t('Library of plugins: ', 'Bibliothèque de plugins : ') + dir + t(' (used when no corral.plugins folder is in the workspace or set in corral.pluginsFolder)', ' (utilisée quand aucun dossier corral.plugins n’est dans l’espace de travail ni réglé dans corral.pluginsFolder)'), 'ok');
       await postPlugins();
     },
     async pluginDisable(a, { out }) { const w = needStarter(); const p = await findPlugin(a._[0]); await plugins.setEnabled(w.starter, p, false); out(t('Disabled: ', 'Désactivé : ') + p.id, 'ok'); await postPlugins(); },
@@ -2497,6 +2535,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:remove': await act(api.pluginRemove, A(m.id)); break;
       case 'plugin:new': await act(api.pluginNew, A([])); break;
       case 'plugin:install': await act(api.pluginInstall, A([])); break;
+      case 'plugin:library': await act(api.pluginLibrary, A([])); break;
       // a view of a plugin calls its plugin back (graph editor): no echo in the terminal, the answer goes to the view
       case 'plugin:call': {
         const p = await findPlugin(m.id);
@@ -2506,7 +2545,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         break;
       }
       case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); break;
-      case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'builtin') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
+      case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'library') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
       case 'open:workspaceFile': { const f = inWorkspace(String(m.file || '')); void vscode.window.showTextDocument(vscode.Uri.file(f)); break; }
       case 'lang:set': {
         const v = ['auto', 'en', 'fr'].includes(m.lang) ? m.lang : 'auto';

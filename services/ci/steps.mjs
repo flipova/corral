@@ -16,6 +16,8 @@ export const STEPS = [
     // optional: read access to the private git dependencies (`corral ci add git-auth`), written right before every install
     { id: 'access', stage: 'verify', label: 'authenticate to the private git dependencies, before the install', blocking: true, optional: true },
     { id: 'install', stage: 'verify', task: 'install', label: 'install the dependencies', blocking: true },
+    // optional: right after the install, chosen dependencies brought to their latest published version (`corral ci add npm-update-scoped`)
+    { id: 'update', stage: 'verify', label: 'bring chosen dependencies to their latest published version (never blocks)', blocking: false, optional: true, proposeUse: 'ci/lib/npm-update-scoped' },
     { id: 'format', stage: 'verify', task: 'format', label: 'check the formatting', blocking: true },
     { id: 'lint', stage: 'verify', task: 'lint', label: 'lint', blocking: true },
     { id: 'workflows', stage: 'verify', label: 'the workflow files themselves are valid (actionlint)', blocking: true, optional: true },

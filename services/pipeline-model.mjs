@@ -124,7 +124,7 @@ function body(kind0, contract0 = null) {
 }
 /** The verify steps of every track, step by step: a step every track runs the same way is written once, unguarded. */
 function verifyByTrack(contract, tracks) {
-    const parts = STEPS.filter((s) => s.stage === 'verify' && s.id !== 'install' && s.id !== 'access').map((s) => perTrack(contract, tracks, (c) => renderStep(s.id, c.steps[s.id]).join('\n'))).filter(Boolean);
+    const parts = STEPS.filter((s) => s.stage === 'verify' && s.id !== 'install' && s.id !== 'access' && s.id !== 'update').map((s) => perTrack(contract, tracks, (c) => renderStep(s.id, c.steps[s.id]).join('\n'))).filter(Boolean);
     return parts.some((p) => /^\s+- name:/m.test(p)) ? parts.join('\n') : perTrack(contract, tracks, renderVerifySteps);
 }
 /** The matrix over the tracks, added to a job's strategy (verify: next to the runtimes, never cancelled; deliver: one failure cancels the others). */

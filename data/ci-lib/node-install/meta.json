@@ -3,7 +3,7 @@
   "title": "Node.js install (GitHub Packages, git fallback, lock kept in step)",
   "description": "Installs the dependencies of a Node.js project. When a scope is given (registry-scope: @flipova), the packages of that scope come from GitHub Packages (npm.pkg.github.com) with a token that can read them; if the registry refuses or does not have them (401, 403, 404), the dependencies listed in corral.gitFallback of package.json are installed from their git URL instead (`corral deps git`), with a warning, so a missing package never blocks the pipeline. By default it first runs `npm install` so that package-lock.json matches package.json, then `npm ci`.",
   "step": "install",
-  "version": 2,
+  "version": 3,
   "needs": "for GitHub Packages: a token with read:packages (packages-token; the workflow token is enough when each package grants this repository read access in its settings). For the git fallback: the step access (ci/lib/git-auth) with a token that can read the repositories",
   "thirdParty": [],
   "inputs": {

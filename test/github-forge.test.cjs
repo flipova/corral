@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
+// the plugins live in the library (corral.plugins), beside Corral: CORRAL_PLUGINS_DIR, or a clone next to it
+const LIB = require('../core/plugins.cjs').defaultLibrary();
+if (!LIB) { test('plugins of the library', { skip: 'no corral.plugins clone beside Corral (CORRAL_PLUGINS_DIR)' }, () => {}); return; }
 const assert = require('node:assert');
-const plugin = require('../plugins/github-forge/index.cjs');
+const plugin = require(LIB + '/github-forge/index.cjs');
 const { refsOf, plan, orgLevelAllowed } = require('../core/vaultplan.cjs');
 
 const WF = `on: push

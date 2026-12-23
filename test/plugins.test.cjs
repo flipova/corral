@@ -5,12 +5,14 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const P = require('../core/plugins.cjs');
+// the plugins of the library (corral.plugins) beside Corral: without it, the tests that need them are skipped
+const NO_LIB = P.defaultLibrary() ? false : 'no corral.plugins clone beside Corral (CORRAL_PLUGINS_DIR)';
 
-test('plugins: discovered, enabled with their SHA-256, stopped when their files change, run in their own process', async t => {
+test('plugins: discovered, enabled with their SHA-256, stopped when their files change, run in their own process', { skip: NO_LIB }, async t => {
   const starter = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-plug-'));
   t.after(() => fs.rm(starter, { recursive: true, force: true }));
   let list = await P.discover({ starter, corralVersion: '3.0.0' });
-  assert.equal(list.find(p => p.id === 'devenv').state, 'disabled', 'the built-in plugin is there, off until enabled');
+  assert.equal(list.find(p => p.id === 'devenv').state, 'disabled', 'the plugin of the library is there, off until enabled');
   await P.scaffold(starter, { id: 'hello', name: 'Hello' });
   list = await P.discover({ starter, corralVersion: '3.0.0' });
   const hello = list.find(p => p.id === 'hello');
@@ -47,7 +49,7 @@ test('plugins: permissions are checked, a crash or a hang does not stop Corral',
   assert.equal(P.satisfies('3.2.1', '>=3.0.0'), true); assert.equal(P.satisfies('3.2.1', '^4.0.0'), false);
 });
 
-test('plugins: actions in the screens are checked, a plugin of the starter can be removed (kept in the backups)', async t => {
+test('plugins: actions in the screens are checked, a plugin of the starter can be removed (kept in the backups)', { skip: NO_LIB }, async t => {
   const starter = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-plug-'));
   t.after(() => fs.rm(starter, { recursive: true, force: true }));
   const vt = (await P.discover({ starter, corralVersion: '3.0.0' })).find(p => p.id === 'vault-targets');
@@ -62,5 +64,5 @@ test('plugins: actions in the screens are checked, a plugin of the starter can b
   assert.ok(await fs.stat(path.join(backup, 'corral-plugin.json')));
   assert.equal((await P.discover({ starter, corralVersion: '3.0.0' })).some(x => x.id === 'temp'), false);
   assert.equal(JSON.parse(await fs.readFile(path.join(starter, P.LOCK), 'utf8')).plugins.temp, undefined);
-  await assert.rejects(P.remove(starter, vt, path.join(starter, 'backups')), /built-in/);
+  await assert.rejects(P.remove(starter, vt, path.join(starter, 'backups')), /library/);
 });

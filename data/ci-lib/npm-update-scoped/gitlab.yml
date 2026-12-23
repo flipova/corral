@@ -1,0 +1,102 @@
+.lib-npm-update-scoped:
+  image: node:22-bookworm
+  script:
+    - |
+      set -e
+      (
+      cd "${INPUT_WORKING_DIRECTORY:-.}"
+      UPD_PATTERN="${INPUT_PATTERN:-^@flipova/}" UPD_TAG="${INPUT_TAG:-latest}" UPD_TAGS="${INPUT_TAGS:-}" UPD_KEEP="${INPUT_KEEP:-${CORRAL_KEEP_VERSIONS:-false}}" node - <<'NODE'
+      /**
+       * Brings the dependencies whose name matches a pattern (default ^@flipova/) to the version published under a tag
+       * (default latest, any major), right after the install: no more hand edits of package.json to take a new release of
+       * a library of the ecosystem. Per-package tags: UPD_TAGS="@flipova/backend=rc @flipova/frontend=latest".
+       * Skipped when UPD_KEEP is true (repository variable CORRAL_KEEP_VERSIONS) or when the last commit message holds
+       * [keep versions]. Never blocks: on a refusal (registry, token, conflict) package.json and the lock are put back as
+       * they were and the installed versions stay.
+       * Output: one line per changed package, also written to the step summary.
+       */
+      const { execFileSync, spawnSync } = require('node:child_process');
+      const fs = require('node:fs');
+
+      const env = process.env;
+      const log = (s) => process.stdout.write(`${s}\n`);
+      const summary = (s) => env.GITHUB_STEP_SUMMARY && fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${s}\n`);
+      const warn = (s) => log(env.GITHUB_ACTIONS ? `::warning::${s}` : `WARNING: ${s}`);
+
+      function lastMessage() {
+        try {
+          return execFileSync('git', ['log', '-1', '--format=%B'], { encoding: 'utf8' });
+        } catch {
+          return '';
+        }
+      }
+
+      function main() {
+        if (String(env.UPD_KEEP).toLowerCase() === 'true') return log('versions kept (keep: true / CORRAL_KEEP_VERSIONS)');
+        if (/\[keep[ -]versions\]/i.test(lastMessage())) return log('versions kept ([keep versions] in the last commit message)');
+        let re;
+        try {
+          re = new RegExp(env.UPD_PATTERN || '^@flipova/');
+        } catch {
+          return warn(`pattern is not a regular expression: ${env.UPD_PATTERN}`);
+        }
+        const tags = Object.fromEntries(
+          String(env.UPD_TAGS || '')
+            .split(/[\s,]+/)
+            .filter((x) => x.includes('='))
+            .map((x) => [x.slice(0, x.lastIndexOf('=')), x.slice(x.lastIndexOf('=') + 1)]),
+        );
+        const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+        const own = pkg.name;
+        const groups = { dependencies: [], devDependencies: [], optionalDependencies: [] };
+        for (const field of Object.keys(groups))
+          for (const [name, range] of Object.entries(pkg[field] || {}))
+            // a git URL or a local path is not a registry version: left as it is
+            if (re.test(name) && name !== own && !/^(git\+|git:|github:|file:|link:|https?:)/.test(String(range))) groups[field].push(name);
+        const all = Object.values(groups).flat();
+        if (!all.length) return log(`no dependency matches ${re}`);
+        const before = versions(all);
+        const saved = { pkg: fs.readFileSync('package.json'), lock: fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null };
+        const flags = { dependencies: [], devDependencies: ['--save-dev'], optionalDependencies: ['--save-optional'] };
+        for (const [field, names] of Object.entries(groups)) {
+          if (!names.length) continue;
+          const specs = names.map((n) => `${n}@${tags[n] || env.UPD_TAG || 'latest'}`);
+          log(`npm install ${specs.join(' ')}`);
+          const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], ...specs], { stdio: 'inherit' });
+          if (r.status !== 0) {
+            fs.writeFileSync('package.json', saved.pkg);
+            if (saved.lock) fs.writeFileSync('package-lock.json', saved.lock);
+            spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { stdio: 'inherit' });
+            return warn(`the update of ${re} was refused (registry, token or conflict): the installed versions are kept`);
+          }
+        }
+        const after = versions(all);
+        const changed = all.filter((n) => before[n] !== after[n]);
+        if (!changed.length) return log(`${all.length} package(s) matching ${re}: already at their latest version`);
+        summary(`### Dependencies updated (${re})\n`);
+        for (const n of changed) {
+          log(`${n}: ${before[n] || '·'} -> ${after[n]}`);
+          summary(`- \`${n}\` ${before[n] || '·'} → ${after[n]}`);
+        }
+      }
+
+      /** The installed version of each package (node_modules/<name>/package.json). */
+      function versions(names) {
+        const out = {};
+        for (const n of names) {
+          try {
+            out[n] = JSON.parse(fs.readFileSync(`node_modules/${n}/package.json`, 'utf8')).version;
+          } catch {
+            out[n] = '';
+          }
+        }
+        return out;
+      }
+
+      try {
+        main();
+      } catch (e) {
+        warn(`dependency update skipped: ${e.message}`);
+      }
+      NODE
+      )

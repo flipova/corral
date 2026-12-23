@@ -336,6 +336,16 @@
             "%config.language.fr%"
           ],
           "description": "%config.language%"
+        },
+        "corral.pluginsFolder": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Folder of the library of plugins (a clone of `corral.plugins`, or its `plugins` folder). Empty: the `corral.plugins` clone of the workspace, else the public repository cached on this computer."
+        },
+        "corral.pluginsRepository": {
+          "type": "string",
+          "default": "https://github.com/flipova/corral.plugins.git",
+          "markdownDescription": "Git repository of the library of plugins, fetched into the storage of VS Code when no local folder is found (`corral plugin library` updates it)."
         }
       }
     },

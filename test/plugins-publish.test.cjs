@@ -1,5 +1,8 @@
 'use strict';
 const test = require('node:test');
+// the plugins live in the library (corral.plugins), beside Corral: CORRAL_PLUGINS_DIR, or a clone next to it
+const LIB = require('../core/plugins.cjs').defaultLibrary();
+if (!LIB) { test('plugins of the library', { skip: 'no corral.plugins clone beside Corral (CORRAL_PLUGINS_DIR)' }, () => {}); return; }
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -33,7 +36,7 @@ test('the plugins are written into the public repository with a catalog, and a c
 });
 
 test('the pipeline graph follows the tracks, the lanes, the security job and the delivery', async () => {
-  const { build } = require('../plugins/ci-graph/index.cjs');
+  const { build } = require(LIB + '/ci-graph/index.cjs');
   const { STEPS } = await import('../services/ci/steps.mjs');
   const c = { stages: [{ name: 'build', steps: { install: { run: 'npm ci' }, test: { run: 'npm test' }, sast: { use: 'ci/lib/semgrep' } }, lanes: { ios: { steps: { deliver: { use: 'ci/lib/eas' } } }, android: { steps: { deliver: { skip: 'later' } } } } }, { name: 'web', steps: { build: { run: 'npm run build' }, deliver: { use: 'ci/lib/pages' } } }] };
   const g = build(c, STEPS);
@@ -48,7 +51,7 @@ test('the pipeline graph follows the tracks, the lanes, the security job and the
 test('the built-in plugins are valid, and the platforms of the vault get the requests they expect', async () => {
   const list = await plugins.discover({ starter: null, corralVersion: '3.0.0' });
   for (const id of ['branch-ops', 'ci-graph', 'devenv', 'oss-tools', 'release-graph', 'vault-cloud', 'vault-targets']) assert.deepEqual(list.find(p => p.id === id)?.problems, [], id);
-  const { SEND } = require('../plugins/vault-cloud/index.cjs');
+  const { SEND } = require(LIB + '/vault-cloud/index.cjs');
   const calls = [];
   const corral = { out: () => {}, fetchRaw: async (url, init) => { calls.push({ url, ...init }); return { ok: true, status: 200, text: '{}' }; } };
   const rows = [{ key: 'API_KEY', value: 's3cr3t', secret: true }, { key: 'SUPABASE_URL', value: 'x', secret: false }];
@@ -60,7 +63,7 @@ test('the built-in plugins are valid, and the platforms of the vault get the req
   assert.deepEqual(JSON.parse(calls[1].body)[0].target, ['preview']);
   await SEND.doppler({ project: '{repo}', config: '{env}', token: 't' }, rows.slice(0, 1), 'web', 'prod', corral);
   assert.equal(JSON.parse(calls[2].body).config, 'prd');
-  const { READ } = require('../plugins/oss-tools/index.cjs');
+  const { READ } = require(LIB + '/oss-tools/index.cjs');
   const kuma = { fetchRaw: async url => ({ ok: true, status: 200, text: JSON.stringify(/heartbeat/.test(url) ? { heartbeatList: { 1: [{ status: 1 }], 2: [{ status: 0 }] }, uptimeList: { '1_24': 0.999 } } : { publicGroupList: [{ monitorList: [{ id: 1, name: 'web prod' }, { id: 2, name: 'web api' }] }] }) }) };
   const r = await READ['uptime-kuma']({ url: 'https://s', slug: 'all', match: '{repo}' }, 'web', kuma);
   assert.equal(r.status, '1 down');
@@ -73,7 +76,7 @@ test('the versions graph puts each version in the lane of its channel, and a pre
   const sh = (...a) => execFileSync('git', a, { cwd: dir, env, encoding: 'utf8' });
   sh('init', '-q', '-b', 'main');
   for (const t of ['v1.0.0', 'v1.1.0-beta.1', 'v1.1.0-rc.1', 'v1.1.0']) { await fs.writeFile(path.join(dir, 'f'), t); sh('add', '.'); sh('commit', '-qm', 'for ' + t); sh('tag', '-a', t, '-m', t); }
-  const { graph } = require('../plugins/release-graph/index.cjs');
+  const { graph } = require(LIB + '/release-graph/index.cjs');
   const corral = { fleet: async () => [{ name: 'x', dir, cloned: true }], exec: (p, args, o) => new Promise(res => require('node:child_process').execFile(p, args, { cwd: o.cwd, env }, (e, so, se) => res({ code: e ? 1 : 0, stdout: String(so), stderr: String(se) }))) };
   const { view } = await graph({ repo: 'x' }, corral);
   assert.equal(view.nodes.find(n => n.id === 't/v1.1.0').group, 'ch/stable');
