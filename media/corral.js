@@ -1181,12 +1181,10 @@
     const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
     const table = h('table', { class: 'v-table tv-table' },
       h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), h('th', null, ''))),
-      h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? () => { tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
+      h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
         ...cols.map((c, i) => h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), String(r.cells?.[c.id] ?? '')) : c.state ? state(String(r.cells?.[c.id] ?? ''), r.tone || '') : String(r.cells?.[c.id] ?? ''))),
-        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, disabled: tv.busy })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
-    // a click on a button of a row must not toggle the row
-    table.addEventListener('click', e => { if (e.target.closest('button')) e.stopPropagation(); }, true);
+        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, disabled: tv.busy })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,

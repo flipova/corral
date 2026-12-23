@@ -61,3 +61,20 @@ test('vault: keys to fill are declared without values and never overwrite one', 
   assert.equal(vf.declareEntries(p, [{ scope: 'app', key: 'SUPABASE_URL', envs: ['staging', 'prod'] }]).added.length, 0);
   assert.throws(() => vf.declareEntries(p, [{ scope: 'shared', key: 'bad-key' }]), /Invalid key/);
 });
+
+test('vault: values from a form go where the vault has none; empty ones wait as to fill', () => {
+  const vf = require('../core/vaultfile.cjs');
+  const p = vf.setEntry(vf.empty(), 'app', 'URL', ['prod'], 'https://prod', false);
+  const r = vf.fillEntries(p, [
+    { scope: 'app', key: 'URL', env: 'prod', value: 'https://other' },
+    { scope: 'app', key: 'URL', env: 'staging', value: 'https://staging' },
+    { scope: 'app', key: 'URL', env: 'dev', value: '' },
+    { scope: 'shared', key: 'TOKEN', env: 'prod', value: 's3cret', secret: true },
+  ]);
+  assert.deepEqual([r.set.length, r.pending.length, r.kept.length], [2, 1, 1]);
+  assert.equal(vf.get(r.payload, 'app', 'URL', 'prod'), 'https://prod');
+  assert.equal(vf.get(r.payload, 'app', 'URL', 'staging'), 'https://staging');
+  const k = vf.inventory(r.payload).find(s => s.scope === 'app').keys[0];
+  assert.deepEqual([k.envs, k.pending], [['staging', 'prod'], ['dev']]);
+  assert.equal(vf.inventory(r.payload).find(s => s.scope === 'shared').keys[0].secret, true);
+});

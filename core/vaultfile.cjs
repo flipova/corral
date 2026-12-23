@@ -160,6 +160,34 @@ function declareEntries(payload, list) {
   }
   return { payload: next, added };
 }
+/**
+ * Values given before they go into the vault (a template filled in a form): for each { scope, key, env, value, secret,
+ * note, url }, a value is written only where the environment has none yet; an empty value declares the key to fill
+ * (declareEntries). Returns { payload, set, pending, kept } (names and environments only).
+ */
+function fillEntries(payload, list) {
+  let next = normalize(payload);
+  const set = [], pending = [], kept = [];
+  for (const d of list || []) {
+    assertKey(d.key); assertEnv(d.env);
+    if (d.scope !== 'shared') assertScope(d.scope);
+    const has = valueOf(bucket(next, d.scope, false)?.[d.key], d.env) !== undefined;
+    if (has) { kept.push({ scope: d.scope, key: d.key, env: d.env }); continue; }
+    if (typeof d.value === 'string' && d.value !== '') {
+      const fresh = !bucket(next, d.scope, false)?.[d.key];
+      next = setEntry(next, d.scope, d.key, [d.env], d.value, fresh ? (d.secret ?? true) : undefined);
+      const e = bucket(next, d.scope, false)[d.key];
+      if (d.note && !e.note) e.note = String(d.note).slice(0, 300);
+      if (d.url && /^https:\/\//.test(d.url) && !e.url) e.url = d.url;
+      set.push({ scope: d.scope, key: d.key, env: d.env });
+    } else {
+      const r = declareEntries(next, [{ scope: d.scope, key: d.key, envs: [d.env], secret: d.secret, note: d.note, url: d.url }]);
+      next = r.payload;
+      if (r.added.length) pending.push({ scope: d.scope, key: d.key, env: d.env });
+    }
+  }
+  return { payload: next, set, pending, kept };
+}
 const assertScope = s => { if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(s))) throw Error('Invalid scope: shared or a repository name.'); };
 
 /** Removes KEY in one environment, or entirely (env null). */
@@ -259,5 +287,5 @@ function environmentDoc(payload, repo) {
 
 module.exports = {
   ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
-  setEntry, declareEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
+  setEntry, declareEntries, fillEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
 };
