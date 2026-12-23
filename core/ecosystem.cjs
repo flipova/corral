@@ -190,12 +190,12 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
   const frames = Object.entries(groups).filter(([, l]) => l.length > 1).map(([k, members]) => { const f = { id: `f${++fi}`, wave: +k.split('|')[0], members, deps: direct[members[0]] }; for (const x of members) frameOf[x] = f; return f; });
   const kinds = [...new Set(frames.flatMap((f) => f.members.map((x) => by[x].kind)))];
   const frameTitle = (f) => (kinds.length ? [...new Set(f.members.map((x) => by[x].kind))].map((k) => ({ app: 'apps', site: 'sites', library: 'libraries', service: 'services', tool: 'tools', content: 'content' })[k] || 'repositories').join(' and ') : 'repositories');
-  const card = (n) => `${id(n.name)}["\`**${n.name}**\n${n.kind === 'other' ? '' : n.kind}\`"]`;
+  const card = (n) => `${id(n.name)}("\`**${n.name}**\n*${n.kind === 'other' ? 'repository' : n.kind}*\`")`;
 
   const out = [`# ${title}`, '', '<!-- written by corral ecosystem from repos.deps.txt: do not edit by hand -->', ''];
   out.push(`${linked.length} linked repositories in ${m.waves.length} waves${m.isolated.length ? `, ${m.isolated.length} not linked yet` : ''}. An arrow goes from a repository to the ones that need it: release from left to right, a wave after the previous one; the repositories of one wave can go side by side. The interactive map is [ecosystem/index.html](ecosystem/index.html).`, '');
   out.push('## Map', '', '```mermaid');
-  out.push('%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#ffffff", "primaryBorderColor": "#d5d7dc", "primaryTextColor": "#14161c", "lineColor": "#6a6af4", "clusterBkg": "#f6f6f8", "clusterBorder": "#e6e7eb", "titleColor": "#5d6370", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 22, "rankSpacing": 70, "padding": 12}}}%%');
+  out.push('%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#ffffff", "primaryBorderColor": "#d5d7dc", "primaryTextColor": "#14161c", "lineColor": "#9aa0ab", "clusterBkg": "transparent", "clusterBorder": "#e6e7eb", "titleColor": "#8a909c", "edgeLabelBackground": "transparent"}, "flowchart": {"curve": "basis", "nodeSpacing": 18, "rankSpacing": 64, "padding": 14, "diagramPadding": 8}}}%%');
   out.push('flowchart LR');
   // declared in the order of the drawn map (its sweeps keep crossings low): Mermaid keeps that order inside a rank
   const yOf = Object.fromEntries(layout(m).cards.map((c) => [c.name, c.y]));
@@ -213,8 +213,11 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
   const edges = new Set();
   for (const n of linked) for (const d of direct[n.name]) edges.add(`  ${frameOf[d] ? frameOf[d].id : id(d)} --> ${frameOf[n.name] ? frameOf[n.name].id : id(n.name)}`);
   out.push(...edges);
-  out.push('  classDef repo fill:#ffffff,stroke:#d5d7dc,stroke-width:1px,color:#14161c,rx:8,ry:8');
-  out.push('  classDef frame fill:#ffffff,stroke:#e6e7eb,stroke-dasharray:4 3,color:#5d6370');
+  out.push('  classDef repo fill:#ffffff,stroke:#e6e7eb,stroke-width:1px,color:#14161c');
+  out.push('  classDef wave fill:transparent,stroke:#e6e7eb,stroke-width:1px,color:#8a909c');
+  out.push('  classDef frame fill:transparent,stroke:#e6e7eb,stroke-dasharray:3 3,stroke-width:1px,color:#8a909c');
+  out.push(`  class ${m.waves.map((_, i) => `w${i + 1}`).join(',')} wave`);
+  out.push('  linkStyle default stroke:#9aa0ab,stroke-width:1px');
   out.push(`  class ${linked.map((n) => id(n.name)).join(',')} repo`);
   if (frames.length) out.push(`  class ${frames.map((f) => f.id).join(',')} frame`);
   for (const n of linked.filter((x) => x.url)) out.push(`  click ${id(n.name)} href "${n.url}" "${n.name}${n.note ? ': ' + n.note.replace(/"/g, "'") : ''}" _blank`);
