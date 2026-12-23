@@ -92,7 +92,8 @@ async function buildSitePlan(root, { sources, engineId, repository, siteUrl, lan
     langs.push({ code, label: langName(code), docs: translated, ui: {} });
   }
   const options = {
-    repo: repository.repo, org: repository.org, name: repository.repo, description: '',
+    // the product name: given, else the repository name with a capital (corral → Corral)
+    repo: repository.repo, org: repository.org, name: repository.name || repository.repo.charAt(0).toUpperCase() + repository.repo.slice(1), description: repository.description || '',
     repoUrl: repository.url, url: publicUrl.origin, baseUrl: publicUrl.pathname.replace(/\/?$/, '/'),
     siteDir: 'website', lang: language,
     defaultLang: { code: language, label: langName(language) },

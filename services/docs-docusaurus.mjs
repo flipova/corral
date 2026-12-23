@@ -92,7 +92,7 @@ export function sidebarOf(docs, lead = [], ui = {}, lang = undefined) {
 /** An index page when the repository has no documentation index of its own (FLP-000-…). */
 export function introPage({ name, description, docs, version, introLabel = 'Introduction', lang }) {
     const lines = [...docs].sort((a, b) => a.ref.localeCompare(b.ref)).map((d) => `- [${d.title}](./${d.ref}.md): \`${d.ref}\``);
-    return `---\nid: "intro"\ntitle: ${q(name)}\nsidebar_label: ${q(introLabel)}\nslug: "/"\n---\n\n${notesFor(lang).intro}\n\n${description ? `${description}\n\n` : ''}Documentation ${version}.\n\n${lines.join('\n')}\n`;
+    return `---\nid: "intro"\ntitle: ${q(name)}\nsidebar_label: ${q(introLabel)}\nslug: "/"\n---\n\n${notesFor(lang).intro}\n\n${description ? `${description}\n\n` : ''}${version ? `Documentation ${version}.\n\n` : ''}${lines.join('\n')}\n`;
 }
 export const mix = (c, pct, with_) => `color-mix(in srgb, ${c} ${pct}%, ${with_})`;
 /** Brand stylesheet: the pack's @font-face, and the Infima variables fed by the charter (colours, fonts). */

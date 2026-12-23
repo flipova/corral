@@ -1,13 +1,13 @@
 ---
 id: "intro"
-title: "corral"
+title: "Corral"
 sidebar_label: "Introduction"
 slug: "/"
 ---
 
 <!-- Généré par « corral docs docusaurus » : ne pas modifier. -->
 
-Documentation .
+Piloter toute une flotte de dépôts depuis VS Code, sur GitHub, GitLab, Gitea ou Forgejo : repos.txt, clonage, conformité, corral.env, le coffre chiffré, pipelines, versions et un terminal corral. Guidé.
 
 - [Présentation de Corral 3 pour VS Code](./CRL-001.md): `CRL-001`
 - [Prise en main](./CRL-002.md): `CRL-002`
