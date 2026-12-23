@@ -29,10 +29,17 @@ runs:
         NI_FALLBACK: ${{ inputs.git-fallback }}
       run: |
         set -euo pipefail
+        # an npm user config of this job only: a self-hosted runner keeps its HOME between jobs, so a scope written in
+        # ~/.npmrc by a job of another repository would send @scope to GitHub Packages here too (npm then refuses the
+        # registry.npmjs.org tarballs of package-lock.json: EALLOWREMOTE). Kept for the next steps of the job.
+        rc="${RUNNER_TEMP:-$(mktemp -d)}/corral-npmrc"
+        : > "$rc"
+        export NPM_CONFIG_USERCONFIG="$rc"
+        [ -n "${GITHUB_ENV:-}" ] && echo "NPM_CONFIG_USERCONFIG=$rc" >> "$GITHUB_ENV"
         if [ -n "$NI_SCOPE" ]; then
           [ -n "$NI_TOKEN" ] && echo "::add-mask::$NI_TOKEN"
-          # the scope from GitHub Packages, in the user npmrc of the runner (never in the repository)
-          { echo "$NI_SCOPE:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=$NI_TOKEN"; } >> "$HOME/.npmrc"
+          # the scope from GitHub Packages, in the npm config of this job (never in the repository)
+          { echo "$NI_SCOPE:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=$NI_TOKEN"; } >> "$rc"
           # a project .npmrc with //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN} (what GitHub documents) wins over the
           # user npmrc: the token goes in NODE_AUTH_TOKEN too, for this step and the next ones (update, build, delivery)
           export NODE_AUTH_TOKEN="$NI_TOKEN"
