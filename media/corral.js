@@ -122,6 +122,43 @@
    * A form in a dialog (webviews have no prompt()). fields: [{ id, label, value, placeholder, hint, type: text|textarea|select,
    * options, required, pattern, patternHint, mono }]. Resolves with the values, or null when cancelled.
    */
+  /**
+   * A choice among many, with a search and levels: options [{ value, label, path: ['level 1', 'level 2'], hint }], grouped
+   * by their path (a repository, then an environment, then the keys). An option with an empty value stands for "none".
+   * Returns { el, input }: input holds the value chosen, for the form.
+   */
+  function picker(f) {
+    const input = h('input', { type: 'hidden', value: f.value ?? '' });
+    const opts = (f.options || []).map(o => (typeof o === 'object' ? o : { value: o, label: o }));
+    const labelOf = v => { const o = opts.find(x => String(x.value) === String(v)); return o ? [...(o.path || []), o.label].join(' · ') : ''; };
+    const none = opts.find(o => o.value === '');
+    const shown = h('span', { class: 'grow ellipsis' }, labelOf(input.value) || f.placeholder || none?.label || T('Choose', 'Choisir'));
+    const list = h('div', { class: 'picker-list', role: 'listbox' });
+    const search = h('input', { class: 'input picker-search', placeholder: T('Search a repository, an environment or a key', 'Chercher un dépôt, un environnement ou une clé'), autocomplete: 'off', spellcheck: 'false' });
+    const closed = new Set();
+    const box = h('div', { class: 'picker-pop', hidden: true }, search, list);
+    const choose = v => { input.value = v; shown.textContent = labelOf(v) || none?.label || T('Choose', 'Choisir'); box.hidden = true; input.dispatchEvent(new Event('change')); };
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const hit = o => !q || [...(o.path || []), o.label, o.hint || ''].join(' ').toLowerCase().includes(q);
+      const items = opts.filter(o => o.value !== '' && hit(o));
+      const tree = new Map();
+      for (const o of items) { const [a = '', b = ''] = o.path || []; if (!tree.has(a)) tree.set(a, new Map()); const m = tree.get(a); if (!m.has(b)) m.set(b, []); m.get(b).push(o); }
+      const item = o => h('button', { class: 'picker-item' + (String(o.value) === input.value ? ' on' : ''), type: 'button', role: 'option', onclick: () => choose(String(o.value)) }, h('code', null, o.label), o.hint ? h('span', { class: 'faint small' }, o.hint) : null);
+      const group = (key, title, count, children, depth) => {
+        const open = q || !closed.has(key);
+        return h('div', { class: 'picker-group d' + depth }, h('button', { class: 'picker-head', type: 'button', onclick: () => { closed.has(key) ? closed.delete(key) : closed.add(key); draw(); } }, ic(open ? 'chevronDown' : 'chevron'), h('span', { class: 'grow' }, title), h('span', { class: 'count' }, String(count))), open ? children() : null);
+      };
+      list.replaceChildren(...(none ? [h('button', { class: 'picker-item none' + (input.value === '' ? ' on' : ''), type: 'button', onclick: () => choose('') }, none.label)] : []),
+        ...[...tree.entries()].map(([a, envs]) => a ? group(a, a, [...envs.values()].reduce((n, l) => n + l.length, 0), () => h('div', null, ...[...envs.entries()].map(([b, l]) => (b ? group(a + '|' + b, b, l.length, () => h('div', null, ...l.map(item)), 1) : h('div', null, ...l.map(item))))), 0) : h('div', null, ...[...envs.values()].flat().map(item))),
+        ...(items.length ? [] : [h('p', { class: 'faint small', style: 'margin:6px 8px' }, T('Nothing matches', 'Rien ne correspond'))]));
+    };
+    search.addEventListener('input', draw);
+    search.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const first = list.querySelector('.picker-item:not(.none)'); if (first) first.click(); } });
+    const btnEl = h('button', { class: 'input picker-btn', type: 'button', onclick: () => { box.hidden = !box.hidden; if (!box.hidden) { draw(); search.focus(); } } }, shown, ic('chevronDown'));
+    return { el: h('div', { class: 'picker' }, btnEl, box, input), input };
+  }
+
   function ask({ title, text, fields: defs = [], confirm = t('save'), danger = false, wide = false }) {
     return new Promise(resolve => {
       closeFloating();
@@ -130,6 +167,7 @@
       const body = h('div', { class: 'panel-b stack sm' }, text ? (typeof text === 'string' ? h('p', { class: 'muted', style: 'margin:0' }, text) : text) : null);
       for (const f of defs) {
         let c;
+        if (f.type === 'picker') { const pk = picker(f); c = pk.input; controls[f.id] = c; body.append(field(f.label, pk.el, f.hint)); continue; }
         if (f.type === 'select') c = h('select', { class: 'input' }, ...f.options.map(o => h('option', { value: o.value ?? o, selected: (o.value ?? o) === f.value }, o.label ?? o)));
         else if (f.type === 'textarea') c = h('textarea', { class: 'input' + (f.mono ? ' mono' : ''), rows: f.rows || 5, placeholder: f.placeholder || '' });
         else c = h('input', { class: 'input' + (f.mono ? ' mono' : ''), type: f.type === 'password' ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off', spellcheck: 'false' });
@@ -1215,11 +1253,51 @@
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
         ...cols.map((c, i) => { const v = r.cells?.[c.id]; return h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, v && typeof v === 'object' ? (v.text ? state(String(v.text), v.tone || '') : h('span', { class: 'faint' }, '·')) : i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c)) : c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c)); }),
         h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
+    if (tv.layout === 'vault') return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
+      head, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
+      h('div', { class: 'tv-body' }, vaultLayout(tv, shown, cols, check, all)), tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
       tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
+  }
+
+  /**
+   * A table laid out as the Vault screen: tabs per value of `tv.tabs` (a facet, with All and the counts), then one panel
+   * with the keys. A cell may be { text, kind: code | tag | dots | state, tone, sub, action }: an action opens the form of
+   * that cell (one environment) through the plugin.
+   */
+  function vaultLayout(tv, shown, cols, check, all) {
+    const facetOf = r => String(r.facets?.[tv.tabs] ?? '');
+    const tabs = [...new Set((tv.rows || []).map(facetOf))].sort((a, b) => (a === 'shared' ? -1 : b === 'shared' ? 1 : a.localeCompare(b)));
+    tv.tab ||= '*';
+    if (tv.tab !== '*' && !tabs.includes(tv.tab)) tv.tab = '*';
+    const rows = shown.filter(r => tv.tab === '*' || facetOf(r) === tv.tab);
+    const visible = cols.filter(c => !(tv.tab !== '*' && c.id === tv.tabs));
+    const cellOf = (r, c) => {
+      const v = r.cells?.[c.id];
+      if (v == null || typeof v !== 'object') return h('td', { 'data-label': c.label }, String(v ?? ''));
+      const act = v.action ? () => tableAction(tv, v.action, [r.id]) : null;
+      let inner;
+      if (v.kind === 'code') inner = [h('code', null, v.text), v.sub ? h('div', { class: 'faint small' }, v.sub) : null];
+      else if (v.kind === 'tag') inner = [h('span', { class: 'tag' }, v.text)];
+      else if (!v.text) return h('td', { class: 'v-env none', 'data-label': c.label }, h('span', { class: 'faint' }, '·'));
+      else if (v.kind === 'dots') inner = [h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, v.text), act ? h('span', { class: 'v-tools' }, btn('', act, { icon: 'edit', kind: 'quiet', small: true, title: v.action.label, busy: calling(tv, callKey(v.action, [r.id])) })) : null)];
+      else inner = [h('div', { class: 'v-val' }, act ? h('button', { class: 'tag action ' + (v.tone || ''), onclick: act, title: v.title || v.action.label }, v.text) : state(v.text, v.tone || ''))];
+      return h('td', { class: c.id === 'key' ? 'v-key' : /^(dev|staging|prod)$/.test(c.id) ? 'v-env' + (v.tone === 'warn' || v.tone === 'bad' ? ' todo' : '') : '', 'data-label': c.label }, ...inner);
+    };
+    const count = x => (tv.rows || []).filter(r => x === '*' || facetOf(r) === x).length;
+    const table = rows.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table tv-table' },
+      h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(rows.length && rows.every(r => tv.sel.has(r.id)), on => { for (const r of rows) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...visible.map(c => h('th', null, c.label)), h('th', { class: 'v-act' }, ''))),
+      h('tbody', null, ...rows.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '' },
+        tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
+        ...visible.map(c => cellOf(r, c)),
+        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, ...(r.actions || []).map(a => btn(a.text ? a.label : '', () => tableAction(tv, a, [r.id]), { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open', 'Ouvrir') }) : null)))))))
+      : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')));
+    return h('div', { class: 'stack', style: 'padding:12px 16px' },
+      tv.tabs ? h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...tabs].map(x => h('button', { class: 'v-scope' + (tv.tab === x ? ' active' : ''), role: 'tab', 'aria-selected': tv.tab === x ? 'true' : 'false', onclick: () => { tv.tab = x; render(); } }, ic(x === '*' ? 'table' : x === 'shared' ? 'layers' : 'source'), h('span', null, x === '*' ? T('All', 'Tout') : x), h('span', { class: 'count' }, String(count(x)))))) : null,
+      panel({ title: tv.tab === '*' ? (tv.allTitle || T('Every key', 'Toutes les clés')) : tv.tab, sub: rows.length + ' ' + T(rows.length === 1 ? 'key' : 'keys', rows.length === 1 ? 'clé' : 'clés') }, table));
   }
 
   /** The public repository of the plugins: where it stands and the button that creates, clones and writes it. */
@@ -1547,7 +1625,7 @@
           if (!g && !S.table) break;
           if (S.table && m.id === S.table.source) {
             settle(S.table, m);
-            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, filter: old.filter, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
+            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, filter: old.filter, tab: old.tab, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
             render();
             break;
           }

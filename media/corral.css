@@ -172,6 +172,7 @@ textarea.input { height: auto; padding: 7px 9px; resize: vertical; width: 100%; 
 .tag.accent { border-color: color-mix(in srgb, var(--accent) 45%, var(--bg)); color: var(--fg); }
 .tag.action { cursor: pointer; } .tag.action:hover { background: var(--hover); color: var(--fg); }
 .tag.warn { color: var(--warn, #b45309); border-color: currentColor; } .v-env.todo .v-val { gap: 4px; }
+.tag.bad { color: var(--bad, #b91c1c); border-color: currentColor; }
 .tags { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .num { font-variant-numeric: tabular-nums; }
 
@@ -595,3 +596,18 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 /* a view of a plugin in a window of its own: the whole window, no close button (the tab closes it) */
 .gv.solo { position: fixed; inset: 0; border-radius: 0; border: 0; }
 .gv.solo .gv-head > .btn:last-child { display: none; }
+
+/* a choice among many, with a search and levels (repository, environment, key) */
+.picker { position: relative; }
+.picker-btn { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; cursor: pointer; }
+.picker-pop { margin-top: 4px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); padding: 6px; }
+.picker-pop[hidden] { display: none; }
+.picker-search { width: 100%; margin-bottom: 6px; }
+.picker-list { max-height: 260px; overflow: auto; }
+.picker-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: var(--fg); padding: 4px 6px; border-radius: 6px; cursor: pointer; font-weight: 600; text-align: left; }
+.picker-group.d1 > .picker-head { font-weight: 500; color: var(--muted); padding-left: 18px; }
+.picker-group.d1 .picker-item { padding-left: 36px; }
+.picker-head:hover, .picker-item:hover { background: var(--hover); }
+.picker-item { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; color: var(--fg); padding: 4px 6px 4px 20px; border-radius: 6px; cursor: pointer; text-align: left; }
+.picker-item.none { padding-left: 6px; color: var(--muted); }
+.picker-item.on { background: var(--sunken); font-weight: 600; }
