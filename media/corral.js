@@ -601,6 +601,9 @@
       const has = k.envs.includes(e);
       const id = k.scope + '|' + k.key + '|' + e;
       const shown = S.revealed[id];
+      if (!has && (k.pending || []).includes(e)) return h('td', { class: 'v-env todo', 'data-label': e },
+        h('div', { class: 'v-val' }, h('button', { class: 'tag action warn', onclick: () => post('vault:set', { scope: k.scope, key: k.key, env: e, plain: !k.secret }), title: k.note || T('Fill in', 'Remplir') }, T('to fill', 'à remplir')),
+          k.url ? h('span', { class: 'v-tools' }, btn('', () => post('open:url', { url: k.url }), { icon: 'external', kind: 'quiet', small: true, title: (k.note ? k.note + ' · ' : '') + T('Where to find it', 'Où la trouver') })) : null));
       if (!has) return h('td', { class: 'v-env none', 'data-label': e }, h('span', { class: 'faint' }, '·'));
       return h('td', { class: 'v-env', 'data-label': e },
         h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, shown !== undefined ? shown : '••••••'),
@@ -611,7 +614,7 @@
     const keys = entries.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' },
       h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), all ? h('th', null, T('Scope', 'Portée')) : null, h('th', null, T('Kind', 'Nature')), ...['dev', 'staging', 'prod'].map(e => h('th', null, e)), h('th', { class: 'v-act' }, ''))),
       h('tbody', null, ...entries.map(k => h('tr', null,
-        h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, k.key)),
+        h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, k.key), k.note ? h('div', { class: 'faint small' }, k.note) : null),
         all ? h('td', { 'data-label': T('Scope', 'Portée') }, h('button', { class: 'tag action', onclick: () => { S.vaultScope = k.scope; S.resolved = null; render(); } }, scopeName(k.scope))) : null,
         h('td', { 'data-label': T('Kind', 'Nature') }, h('button', { class: 'tag action', onclick: () => post('vault:secret', { scope: k.scope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
         ...['dev', 'staging', 'prod'].map(e => cell(k, e)),

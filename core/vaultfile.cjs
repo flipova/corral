@@ -4,7 +4,11 @@
  *
  *   envelope (JSON)  { v: 1, alg: 'aes-256-gcm', kdf: 'scrypt', salt, iv, tag, data }   (base64 fields)
  *   payload          { v: 2, shared: { KEY: entry }, repos: { <repo>: { KEY: entry } } }
- *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string, value?: string }
+ *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string, value?: string,
+ *                      pending?: env[], note?: string, url?: string }
+ *
+ * `pending` lists the environments where the key is expected but has no value yet (declared from a template, see
+ * declareEntries): never resolved, never published, shown as "to fill" with `note` and `url` (where to find it).
  *
  * A repository's own entry always wins over a shared one. `value` (an older form) applies to every environment.
  * The passphrase comes from CORRAL_VAULT_KEY, then ~/.corral/key, then the caller (a hidden prompt). Values are never
@@ -126,10 +130,37 @@ function setEntry(payload, scope, key, envs, value, secret) {
   const entry = b[key] || { secret: secret ?? true };
   if (typeof entry.value === 'string') { for (const e of ENVS) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
   for (const e of envs) entry[e] = value;
+  if (Array.isArray(entry.pending)) { entry.pending = entry.pending.filter(e => !envs.includes(e)); if (!entry.pending.length) delete entry.pending; }
   if (typeof secret === 'boolean') entry.secret = secret;
   b[key] = entry;
   return next;
 }
+
+/**
+ * Declares keys to fill, from a template: for each { scope, key, envs, secret, note, url }, the environments that have
+ * no value yet become `pending`. A value already there is never touched; the secret flag is only set on a new entry;
+ * note and url are written when given. Returns { payload, added: [{ scope, key, envs }] }.
+ */
+function declareEntries(payload, list) {
+  const next = structuredClone(normalize(payload));
+  const added = [];
+  for (const d of list || []) {
+    assertKey(d.key);
+    const envs = (d.envs?.length ? d.envs : ENVS).filter(e => { assertEnv(e); return true; });
+    if (d.scope !== 'shared') assertScope(d.scope);
+    const b = bucket(next, d.scope, true);
+    const fresh = !b[d.key];
+    const entry = b[d.key] || { secret: d.secret ?? true };
+    const missing = envs.filter(e => valueOf(entry, e) === undefined && !(entry.pending || []).includes(e));
+    if (missing.length) { entry.pending = [...new Set([...(entry.pending || []), ...missing])].sort((x, y) => ENVS.indexOf(x) - ENVS.indexOf(y)); added.push({ scope: d.scope, key: d.key, envs: missing }); }
+    if (typeof d.note === 'string' && d.note) entry.note = d.note.slice(0, 300);
+    if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) entry.url = d.url;
+    if (fresh && !missing.length) continue;
+    b[d.key] = entry;
+  }
+  return { payload: next, added };
+}
+const assertScope = s => { if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(s))) throw Error('Invalid scope: shared or a repository name.'); };
 
 /** Removes KEY in one environment, or entirely (env null). */
 function unsetEntry(payload, scope, key, env) {
@@ -164,6 +195,9 @@ function inventory(payload) {
     keys: Object.entries(entries || {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => ({
       key, secret: entry?.secret !== false,
       envs: ENVS.filter(e => valueOf(entry, e) !== undefined),
+      ...(entry?.pending?.length ? { pending: entry.pending.filter(e => valueOf(entry, e) === undefined) } : {}),
+      ...(entry?.note ? { note: entry.note } : {}),
+      ...(entry?.url ? { url: entry.url } : {}),
     })),
   }));
 }
@@ -210,7 +244,7 @@ function environmentDoc(payload, repo) {
   const rows = new Map();
   for (const [origin, entries] of [['shared', p.shared], ['this repo', p.repos[repo]]])
     for (const [key, entry] of Object.entries(entries || {}))
-      rows.set(key, { origin, envs: ENVS.filter(e => valueOf(entry, e) !== undefined), secret: entry.secret !== false });
+      rows.set(key, { origin, envs: ENVS.filter(e => valueOf(entry, e) !== undefined || (entry.pending || []).includes(e)), secret: entry.secret !== false });
   const lines = [
     '# Environment', '',
     'The values live in the encrypted Corral vault (`corral.vault`), never in this repository.',
@@ -225,5 +259,5 @@ function environmentDoc(payload, repo) {
 
 module.exports = {
   ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
-  setEntry, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
+  setEntry, declareEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
 };

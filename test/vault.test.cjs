@@ -39,3 +39,25 @@ test('imports shared and project entries per environment without overwriting exi
   assert.equal((await getEnvironment(storage, '/repo', 'prod')).get('TOKEN').value, 'override');
   assert.equal((await getEnvironment(storage, '/repo', 'dev')).size, 0);
 });
+
+test('vault: keys to fill are declared without values and never overwrite one', () => {
+  const vf = require('../core/vaultfile.cjs');
+  let p = vf.setEntry(vf.empty(), 'app', 'SUPABASE_URL', ['prod'], 'https://x.supabase.co', false);
+  const r = vf.declareEntries(p, [
+    { scope: 'app', key: 'SUPABASE_URL', envs: ['staging', 'prod'], secret: false, note: 'Project settings, API', url: 'https://supabase.com/dashboard' },
+    { scope: 'shared', key: 'CLOUDFLARE_API_TOKEN', envs: ['staging', 'prod'] },
+    { scope: 'shared', key: 'CLOUDFLARE_API_TOKEN', envs: ['staging'] },
+  ]);
+  assert.deepEqual(r.added.map(a => a.scope + ':' + a.key + ':' + a.envs.join('+')), ['app:SUPABASE_URL:staging', 'shared:CLOUDFLARE_API_TOKEN:staging+prod']);
+  assert.equal(vf.get(r.payload, 'app', 'SUPABASE_URL', 'prod'), 'https://x.supabase.co');
+  assert.deepEqual(vf.resolve(r.payload, 'app', 'staging').map(x => x.key), []);
+  const inv = vf.inventory(r.payload);
+  const k = inv.find(s => s.scope === 'app').keys[0];
+  assert.deepEqual([k.envs, k.pending, k.note], [['prod'], ['staging'], 'Project settings, API']);
+  assert.equal(inv.find(s => s.scope === 'shared').keys[0].secret, true);
+  // filling one environment removes it from what is pending
+  p = vf.setEntry(r.payload, 'app', 'SUPABASE_URL', ['staging'], 'https://s.supabase.co');
+  assert.equal(vf.inventory(p).find(s => s.scope === 'app').keys[0].pending, undefined);
+  assert.equal(vf.declareEntries(p, [{ scope: 'app', key: 'SUPABASE_URL', envs: ['staging', 'prod'] }]).added.length, 0);
+  assert.throws(() => vf.declareEntries(p, [{ scope: 'shared', key: 'bad-key' }]), /Invalid key/);
+});

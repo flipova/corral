@@ -641,6 +641,21 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (p.entries.length) await record?.('Vault: ' + p.entries.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
         return JSON.parse(JSON.stringify(p));
       },
+      // names only (never a value): every scope, its keys, their environments, what is still to fill
+      vaultInventory: async () => vaultfile.inventory(await unlock()),
+      // keys to fill, without values (a template): what already has a value is never touched
+      vaultDeclare: async ({ entries }) => {
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 2000).map(e => ({ scope: String(e.scope || ''), key: String(e.key || ''), envs: Array.isArray(e.envs) ? e.envs.map(String) : [], secret: e.secret === undefined ? undefined : !!e.secret, note: e.note ? String(e.note) : '', url: e.url ? String(e.url) : '' }));
+        const payload = await unlock();
+        const r = vaultfile.declareEntries(payload, list);
+        if (!r.added.length) return { added: [] };
+        const sample = r.added.slice(0, 12).map(a => a.scope + ' · ' + a.key + ' (' + a.envs.join(', ') + ')').join('\n') + (r.added.length > 12 ? '\n…' : '');
+        if (!await confirm(name + t(' wants to add ', ' veut ajouter ') + r.added.length + t(' key(s) to fill to the vault (no value: you fill them in)', ' clé(s) à remplir au coffre (sans valeur : vous les remplissez)'), sample, t('Add', 'Ajouter'))) throw Error(t('The user refused.', 'L’utilisateur a refusé.'));
+        await saveVault(r.payload);
+        await record?.('Vault: ' + r.added.length + ' key(s) to fill declared by the plugin ' + plugin.id);
+        await push(false);
+        return { added: r.added };
+      },
       vaultKeys: async ({ repo }) => { starter.assertName(repo); const payload = await unlock(); const keys = {}; for (const e of ['dev', 'staging', 'prod']) for (const r of vaultfile.resolve(payload, repo, e)) (keys[r.key] ||= { secret: !!r.secret, envs: [] }).envs.push(e); return keys; },
       // the map of the ecosystem (repos.deps.txt checked against repos.txt): nodes, waves, links, forge addresses
       ecosystem: async () => {
