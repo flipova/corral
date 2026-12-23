@@ -233,10 +233,11 @@ const runtimesOf = (strategy, contract) => (contract?.runtimes?.length ? strateg
 /**
  * The runner of every job is the variable CORRAL_RUNS_ON (a JSON string or array, set on the organization or the
  * repository), GitHub's ubuntu-latest when it is not set: the switch between hosted and self-hosted runners needs no
- * regeneration (see the runners plugin).
+ * regeneration (see the runners plugin). A pull request from a fork always runs on GitHub's machines: the code of a
+ * stranger never reaches a self-hosted runner.
  */
-export const RUNS_ON = "${{ fromJSON(vars.CORRAL_RUNS_ON || '\"ubuntu-latest\"') }}";
-const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)ubuntu-latest([ \t]*(?:#.*)?)$/gm, `$1${RUNS_ON}$2`);
+export const RUNS_ON = "${{ fromJSON((github.event.pull_request.head.repo.fork && '\"ubuntu-latest\"') || vars.CORRAL_RUNS_ON || '\"ubuntu-latest\"') }}";
+const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)(?:ubuntu-latest|\$\{\{ fromJSON\(vars\.CORRAL_RUNS_ON \|\| '"ubuntu-latest"'\) \}\})([ \t]*(?:#.*)?)$/gm, `$1${RUNS_ON}$2`);
 /**
  * A tag already verified by its pull request (the integrity job says so, see base.yml): the first verify jobs (those
  * that need the integrity) are skipped, the jobs after them follow, and the deliveries that needed them still run when
