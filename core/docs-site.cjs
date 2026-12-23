@@ -89,7 +89,7 @@ async function buildSitePlan(root, { sources, engineId, repository, siteUrl, lan
       if (missing) untranslated.push({ name: doc.ref, detail: code + ' · ' + missing + ' untranslated segments' });
       return { ...doc, body: docsCore.redact(body.text, 'public'), title: docsCore.redact(title.text, 'public') };
     });
-    langs.push({ code, label: langName(code), docs: translated, ui: {} });
+    langs.push({ code, label: langName(code), docs: translated, ui: {}, description: repository.descriptions?.[code] });
   }
   const options = {
     // the product name: given, else the repository name with a capital (corral → Corral)

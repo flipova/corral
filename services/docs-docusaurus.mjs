@@ -301,7 +301,7 @@ export function docusaurusFiles(o) {
         for (const d of l.docs)
             generated[`${base}/${d.ref}.md`] = docPage({ ...d, lang: l.code, slug: d.ref === lIndex ? '/' : undefined });
         if (!lIndex)
-            generated[`${base}/intro.md`] = introPage({ name: o.name, description: o.description, docs: l.docs, version: o.version ?? '', introLabel: l.ui?.Introduction ?? 'Introduction', lang: l.code });
+            generated[`${base}/intro.md`] = introPage({ name: o.name, description: l.description ?? o.description, docs: l.docs, version: o.version ?? '', introLabel: l.ui?.Introduction ?? 'Introduction', lang: l.code });
         const labels = [...new Set(o.docs.filter((d) => !classify(d.ref).index).map((d) => classify(d.ref).label))];
         generated[`${base}.json`] = `${JSON.stringify(Object.fromEntries(labels.map((lab) => [`sidebar.docs.category.${dui[lab] ?? lab}`, { message: l.ui?.[lab] ?? lab, description: `The label for category ${dui[lab] ?? lab} in sidebar docs` }])), null, 2)}\n`;
     }
