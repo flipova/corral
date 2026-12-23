@@ -579,7 +579,14 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         // a value given on the standard input (a secret for gh secret set) never shows in the list of processes
         if (input !== undefined) child.stdin?.end(String(input)); else child.stdin?.end();
       }),
-      terminal: ({ name: title, lines }) => { const term = vscode.window.createTerminal({ name: String(title || name).slice(0, 60) }); term.show(); for (const l of [].concat(lines || []).slice(0, 50)) term.sendText(String(l)); return true; },
+      // window: true opens the terminal in an editor moved to a floating window of its own (a log to watch beside the work)
+      terminal: async ({ name: title, lines, window: floating }) => {
+        const term = vscode.window.createTerminal({ name: String(title || name).slice(0, 60), ...(floating ? { location: vscode.TerminalLocation.Editor } : {}) });
+        term.show();
+        if (floating) await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow').then(() => {}, () => {});
+        for (const l of [].concat(lines || []).slice(0, 50)) term.sendText(String(l));
+        return true;
+      },
       fetchJson: async ({ url }) => {
         const u = new URL(String(url));
         if (u.protocol !== 'https:') throw Error('fetchJson: https only');
@@ -1626,7 +1633,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const p = await findPlugin(id);
       const args = { ...a.flags };
       ctx.out('▸ ' + p.manifest.name + ' · ' + command, 'info');
-      const value = await plugins.runCommand(p, command, args, pluginHost(p, ctx.out), { token: ctx.token });
+      const value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }), { token: ctx.token });
       if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
       post({ type: 'plugin:result', id, command, value });
       // a plugin that changed a repository says which one: its screens read it again
@@ -2684,11 +2691,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:call': {
         const p = await findPlugin(m.id);
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); })); post({ type: 'plugin:result', id: p.id, command: m.command, value, quiet: true }); }
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); post({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); post({ type: 'plugin:result', id: p.id, command: m.command, value, quiet: true }); }
         catch (e) { post({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); post({ type: 'plugin:result', id: p.id, command: m.command, value: null, error: e.message, quiet: true }); }
         break;
       }
-      case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); break;
+      case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); post({ type: 'plugin:done', id: m.id, command: m.command }); break;
       case 'plugin:open': { const p = await findPlugin(m.id); if (p.origin === 'library') void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p.dir)); else void vscode.window.showTextDocument(vscode.Uri.file(path.join(p.dir, 'corral-plugin.json'))); break; }
       case 'open:workspaceFile': { const f = inWorkspace(String(m.file || '')); void vscode.window.showTextDocument(vscode.Uri.file(f)); break; }
       case 'lang:set': {

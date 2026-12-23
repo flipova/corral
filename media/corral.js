@@ -816,7 +816,8 @@
       args = { ...args, ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== '')) };
     }
     S.pluginResult = { id: p.id, command: c.id, running: true };
-    if (S.screen !== 'plugins') toast(T('Plugin ', 'Plugin ') + p.name + ' · ' + c.title + T(': running, the output is in the terminal at the bottom.', ' : en cours, la sortie est dans le terminal en bas.'), 'info');
+    // a small card in a corner while it runs (the screen stays usable), with the last line the plugin wrote
+    S.pending = { id: p.id, command: c.id, title: p.name + ' · ' + c.title, line: '', started: Date.now() };
     render();
     post('plugin:run', { id: p.id, command: c.id, args });
   }
@@ -1173,7 +1174,7 @@
     const ids = [...tv.sel].filter(id => (tv.rows || []).some(r => r.id === id));
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
-    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small' }, T('working…', 'en cours…')) : null,
+    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
       ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
       h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
       ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: tv.busy || (a.selection && !ids.length), title: a.title })),
@@ -1220,6 +1221,20 @@
       if (el) { el.classList.add('tour-glow'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }, 120);
   }
+  /** What a plugin is doing, in a corner: its name, the time, its last line; the screen stays usable meanwhile. */
+  function pendingCard() {
+    const p = S.pending;
+    return h('div', { class: 'pending-card', role: 'status', 'aria-live': 'polite' },
+      h('span', { class: 'spin' }), h('div', { class: 'grow' }, h('strong', { class: 'small' }, p.title), h('div', { class: 'small faint ellipsis pending-line' }, p.line || T('working…', 'en cours…'))),
+      h('span', { class: 'small faint num pending-time' }, ''),
+      btn('', () => { S.pending = null; render(); }, { icon: 'x', kind: 'quiet', small: true, title: T('Hide (it goes on)', 'Masquer (ça continue)') }));
+  }
+  function updatePending() {
+    const p = S.pending; if (!p) return;
+    const line = document.querySelector('.pending-line'); if (line) line.textContent = p.line || T('working…', 'en cours…');
+    const time = document.querySelector('.pending-time'); if (time) { const s = Math.round((Date.now() - p.started) / 1000); time.textContent = s >= 3 ? s + ' s' : ''; }
+  }
+  setInterval(() => { if (S.pending) updatePending(); }, 1000);
   function tourCard() {
     const tr = S.tour; if (!tr) return null;
     const st = tr.steps[tr.i];
@@ -1411,6 +1426,7 @@
     if (S.palette) root.append(palette());
     if (S.graph) root.append(graphView(S.graph));
     if (S.table) root.append(tableView(S.table));
+    if (S.pending) root.append(pendingCard());
     if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
     queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
   }
@@ -1463,8 +1479,19 @@
         break;
       }
       case 'starter:git': S.starterGit = m.data; render(); break;
+      case 'plugin:done': if (S.pending && S.pending.id === m.id) { S.pending = null; render(); } break;
+      case 'plugin:progress': {
+        if (S.pending && S.pending.id === m.id) { S.pending.line = m.text; S.pending.tone = m.tone; updatePending(); }
+        if (S.table && S.table.source === m.id && S.table.busy) { S.table.line = m.text; const el = document.querySelector('.tv-line'); if (el) el.textContent = m.text; }
+        break;
+      }
       case 'plugin:result': {
         const v = m.value?.view;
+        if (!m.quiet && S.pending && S.pending.id === m.id) {
+          const took = Math.round((Date.now() - S.pending.started) / 1000);
+          if (!v && !m.error) toast(S.pending.title + T(': done', ' : terminé') + (took > 2 ? ' (' + took + ' s)' : ''), 'ok');
+          S.pending = null;
+        }
         if (m.quiet) {
           const g = S.graph;
           if (!g && !S.table) break;
