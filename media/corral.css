@@ -533,7 +533,8 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .graph-row .btn.icon { margin-left: auto; opacity: 0; }
 .graph-row:hover .btn.icon { opacity: 1; }
 /* tour of a plugin just enabled */
-.pending-card { position: fixed; right: 18px; bottom: 18px; z-index: 940; width: 340px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--float); box-shadow: var(--float-shadow); }
+.pending-stack { position: fixed; right: 18px; bottom: 18px; z-index: 940; display: flex; flex-direction: column; gap: 8px; }
+.pending-card { width: 340px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--float); box-shadow: var(--float-shadow); }
 .pending-card .grow { min-width: 0; }
 .tour-card { position: fixed; right: 18px; bottom: 18px; z-index: 950; width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-panel); background: var(--float); box-shadow: var(--float-shadow); }
 .tour-glow { position: relative; z-index: 5; box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent) !important; animation: tour-pulse 1.6s ease-in-out 3; }

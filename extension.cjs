@@ -611,7 +611,7 @@ function activate(context) {
           return;
         }
         if (m.type === 'runnerService') {
-          if (process.platform !== 'linux') throw Error('User service control requires systemd on the extension host.');
+          if (process.platform !== 'linux') throw Error('The service control of this button is for systemd (Linux). On this computer, start the runner from the CI runners plugin (Start, in a window of its own).');
           const units = configuredServices();
           const unit = await vscode.window.showQuickPick(units, { placeHolder: 'Runner service from your user settings' });
           if (!unit) {

@@ -817,7 +817,7 @@
     }
     S.pluginResult = { id: p.id, command: c.id, running: true };
     // a small card in a corner while it runs (the screen stays usable), with the last line the plugin wrote
-    S.pending = { id: p.id, command: c.id, title: p.name + ' · ' + c.title, line: '', started: Date.now() };
+    (S.pending ||= new Map()).set(p.id + ':' + c.id, { id: p.id, command: c.id, title: p.name + ' · ' + c.title, line: '', started: Date.now() });
     render();
     post('plugin:run', { id: p.id, command: c.id, args });
   }
@@ -1198,7 +1198,7 @@
   const SLOT_PLACE = {
     'vault.publish': ['vault', T('next to Publish', 'à côté de Publier')], fleet: ['fleet', T('in the menu ⋯ of the toolbar, and on the selected repositories', 'dans le menu ⋯ de la barre, et sur les dépôts sélectionnés')],
     'repo.tools': ['projects', T('at the top of the screen', 'en haut de l’écran')], docs: ['docs', T('in the toolbar', 'dans la barre')], releases: ['releases', T('in the header', 'dans l’en-tête')],
-    home: ['home', T('in the quick actions', 'dans les actions rapides')], 'repo.ci': ['ci', T('tab Contract and pipeline', 'onglet Contrat et pipeline')],
+    home: ['home', T('in the quick actions', 'dans les actions rapides')], 'repo.ci': ['ci', T('tab Contract and pipeline', 'onglet Contrat et pipeline')], 'repo.runners': ['ci', T('tab Runners', 'onglet Runners')],
     'branches.commit': ['branches', T('tab Graph: right click or ⋯ on a commit', 'onglet Graphe : clic droit ou ⋯ sur un commit')], 'branches.ref': ['branches', T('tab Graph: click on a branch', 'onglet Graphe : clic sur une branche')], 'branches.drop': ['branches', T('tab Graph: drag a branch onto another one', 'onglet Graphe : glisser une branche sur une autre')],
   };
   function startTour(p) {
@@ -1221,20 +1221,21 @@
       if (el) { el.classList.add('tour-glow'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }, 120);
   }
-  /** What a plugin is doing, in a corner: its name, the time, its last line; the screen stays usable meanwhile. */
-  function pendingCard() {
-    const p = S.pending;
-    return h('div', { class: 'pending-card', role: 'status', 'aria-live': 'polite' },
+  /** What the plugins are doing, in a corner, one line each (several run side by side); the screen stays usable. */
+  function pendingCards() {
+    return h('div', { class: 'pending-stack', role: 'status', 'aria-live': 'polite' }, ...[...S.pending.entries()].map(([key, p]) => h('div', { class: 'pending-card', 'data-key': key },
       h('span', { class: 'spin' }), h('div', { class: 'grow' }, h('strong', { class: 'small' }, p.title), h('div', { class: 'small faint ellipsis pending-line' }, p.line || T('working…', 'en cours…'))),
       h('span', { class: 'small faint num pending-time' }, ''),
-      btn('', () => { S.pending = null; render(); }, { icon: 'x', kind: 'quiet', small: true, title: T('Hide (it goes on)', 'Masquer (ça continue)') }));
+      btn('', () => { S.pending.delete(key); render(); }, { icon: 'x', kind: 'quiet', small: true, title: T('Hide (it goes on)', 'Masquer (ça continue)') }))));
   }
   function updatePending() {
-    const p = S.pending; if (!p) return;
-    const line = document.querySelector('.pending-line'); if (line) line.textContent = p.line || T('working…', 'en cours…');
-    const time = document.querySelector('.pending-time'); if (time) { const s = Math.round((Date.now() - p.started) / 1000); time.textContent = s >= 3 ? s + ' s' : ''; }
+    for (const [key, p] of S.pending || []) {
+      const card = document.querySelector('.pending-card[data-key="' + CSS.escape(key) + '"]'); if (!card) continue;
+      card.querySelector('.pending-line').textContent = p.line || T('working…', 'en cours…');
+      const s = Math.round((Date.now() - p.started) / 1000); card.querySelector('.pending-time').textContent = s >= 3 ? s + ' s' : '';
+    }
   }
-  setInterval(() => { if (S.pending) updatePending(); }, 1000);
+  setInterval(() => { if (S.pending?.size) updatePending(); }, 1000);
   function tourCard() {
     const tr = S.tour; if (!tr) return null;
     const st = tr.steps[tr.i];
@@ -1426,7 +1427,7 @@
     if (S.palette) root.append(palette());
     if (S.graph) root.append(graphView(S.graph));
     if (S.table) root.append(tableView(S.table));
-    if (S.pending) root.append(pendingCard());
+    if (S.pending?.size) root.append(pendingCards());
     if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
     queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
   }
@@ -1479,18 +1480,19 @@
         break;
       }
       case 'starter:git': S.starterGit = m.data; render(); break;
-      case 'plugin:done': if (S.pending && S.pending.id === m.id) { S.pending = null; render(); } break;
+      case 'plugin:done': if (S.pending?.delete(m.id + ':' + m.command)) render(); break;
       case 'plugin:progress': {
-        if (S.pending && S.pending.id === m.id) { S.pending.line = m.text; S.pending.tone = m.tone; updatePending(); }
+        const pend = S.pending?.get(m.id + ':' + m.command); if (pend) { pend.line = m.text; updatePending(); }
         if (S.table && S.table.source === m.id && S.table.busy) { S.table.line = m.text; const el = document.querySelector('.tv-line'); if (el) el.textContent = m.text; }
         break;
       }
       case 'plugin:result': {
         const v = m.value?.view;
-        if (!m.quiet && S.pending && S.pending.id === m.id) {
-          const took = Math.round((Date.now() - S.pending.started) / 1000);
-          if (!v && !m.error) toast(S.pending.title + T(': done', ' : terminé') + (took > 2 ? ' (' + took + ' s)' : ''), 'ok');
-          S.pending = null;
+        const done = !m.quiet && S.pending?.get(m.id + ':' + m.command);
+        if (done) {
+          const took = Math.round((Date.now() - done.started) / 1000);
+          if (!v && !m.error) toast(done.title + T(': done', ' : terminé') + (took > 2 ? ' (' + took + ' s)' : ''), 'ok');
+          S.pending.delete(m.id + ':' + m.command);
         }
         if (m.quiet) {
           const g = S.graph;

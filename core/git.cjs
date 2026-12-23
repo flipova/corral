@@ -424,11 +424,13 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     }),
     runners: async dir => {
       const repository = await githubRepository(dir);
-      const output = await run(gh, dir, [
-        'api', '--paginate', 'repos/' + repository + '/actions/runners', '--jq', '.runners[] | @json',
-      ]);
+      // the runners of the repository, then those of its organization (they serve it too; reading them needs admin:org)
+      const own = await run(gh, dir, ['api', '--paginate', 'repos/' + repository + '/actions/runners', '--jq', '.runners[] | @json']).catch(() => '');
+      const org = await run(gh, dir, ['api', '--paginate', 'orgs/' + repository.split('/')[0] + '/actions/runners', '--jq', '.runners[] | @json']).catch(() => '');
+      const output = [own, org].filter(Boolean).join('\n').trim();
       if (!output) return [];
-      return output.split('\n').map(line => {
+      const seen = new Set();
+      return output.split('\n').filter(line => { const id = JSON.parse(line).id; if (seen.has(id)) return false; seen.add(id); return true; }).map(line => {
         const runner = JSON.parse(line);
         return {
           name: runner.name,

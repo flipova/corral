@@ -43,6 +43,7 @@ const SLOTS = {
   'fleet': 'Repositories, menu of the toolbar (arguments: names, the selected repositories)',
   'repo.tools': 'Repository tools (arguments: repo)',
   'repo.ci': 'Pipelines of a repository, contract tab (arguments: repo)',
+  'repo.runners': 'Pipelines of a repository, Runners tab (arguments: repo)',
   'branches.commit': 'Branches, graph: menu of a commit (arguments: repo, sha, ref when a branch points to it)',
   'branches.ref': 'Branches, graph: menu of a branch (arguments: repo, ref)',
   'branches.drop': 'Branches, graph: a branch dropped on another one (arguments: repo, source, target)',

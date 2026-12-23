@@ -80,6 +80,7 @@ A plugin can add buttons elsewhere than in the Plugins screen, through `contribu
 | `fleet` | Repositories, toolbar menu | `names` (the ticked repositories) |
 | `repo.tools` | Repository tools | `repo` |
 | `repo.ci` | Pipelines, Contract and pipeline tab | `repo` |
+| `repo.runners` | Pipelines, Runners tab | `repo` |
 | `branches.commit` | Branches, graph: menu of a commit | `repo`, `sha`, `ref` |
 | `branches.ref` | Branches, graph: menu of a branch | `repo`, `ref` |
 | `branches.drop` | Branches, graph: a branch dropped on another one | `repo`, `source`, `target` |

@@ -100,42 +100,43 @@ const CorralGraph = (() => {
     return res;
   }
   /**
-   * The path of one wire from (x1, y1) to (x2, y2) that keeps out of the boxes [x0, y0, x1, y1] it would cross: a
-   * curve when the way is free, else a route along a free horizontal channel above or below the boxes in its way,
-   * with rounded corners. `lane` shifts the channel so that wires sharing it run side by side, not on top of each other.
+   * The path of one wire from (x1, y1) to (x2, y2) that keeps out of the boxes [x0, y0, x1, y1] it would cross. Every
+   * wire has the same look: straight runs joined by rounded corners (never a mix of curves and lines). When the way is
+   * free it is one elbow in the middle of the gap; else it runs along a free horizontal channel above or below the
+   * boxes in its way. `lane` shifts the elbow or the channel so that wires sharing it run side by side.
    */
+  const R = 8;
   function route(x1, y1, x2, y2, boxes = [], lane = 0) {
-    const curve = () => { const d = Math.max(36, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`; };
     const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
     const between = boxes.filter(b => b[2] > lo + 4 && b[0] < hi - 4);
     const hits = yy => between.some(b => yy > b[1] - 2 && yy < b[3] + 2);
-    // a curve stays between its two ends: free when no box sits in the band it sweeps
     const top = Math.min(y1, y2), bot = Math.max(y1, y2);
-    if (x2 > x1 + 24 && !between.some(b => b[3] > top - 2 && b[1] < bot + 2)) return curve();
-    if (!between.length && x2 > x1) return curve();
+    if (x2 > x1 + 16 && !between.some(b => b[3] > top - 2 && b[1] < bot + 2)) {
+      if (Math.abs(y2 - y1) < 1) return `M${x1},${y1} L${x2},${y2}`;
+      const mx = Math.round(x1 + (x2 - x1) / 2 + (lane % 3 - 1) * 6);
+      return rounded([[x1, y1], [mx, y1], [mx, y2], [x2, y2]], R);
+    }
     const above = Math.min(...between.map(b => b[1]), top) - 12 - lane * 8;
     const below = Math.max(...between.map(b => b[3]), bot) + 12 + lane * 8;
     let cy = Math.abs(above - (y1 + y2) / 2) <= Math.abs(below - (y1 + y2) / 2) ? above : below;
     if (hits(cy)) cy = cy === above ? below : above;
-    const ox = x1 + 10 + lane * 6, ix = x2 - 10 - lane * 6, r = 6;
-    const pts = [[x1, y1], [ox, y1], [ox, cy], [ix, cy], [ix, y2], [x2, y2]];
-    return rounded(pts, r);
+    const ox = x1 + 10 + lane * 6, ix = x2 - 10 - lane * 6;
+    return rounded([[x1, y1], [ox, y1], [ox, cy], [ix, cy], [ix, y2], [x2, y2]], R);
   }
   /**
    * The path of a wire that crosses columns through free slots its plugin reserved: `slots` are [x, y, width], each a
-   * horizontal run left free between the boxes of a column. Between two runs (and the ends) the wire is a curve that
-   * stays in the gap between columns, so it never goes over a box.
+   * horizontal run left free between the boxes of a column. Between two runs (and the ends) the wire turns with one
+   * elbow in the gap between columns, so it never goes over a box; the same rounded corners as every other wire.
    */
   function through(x1, y1, slots, x2, y2) {
-    const pts = [[x1, y1], ...slots.flatMap(([x, y, w]) => [[x, y], [x + w, y]]), [x2, y2]];
-    let d = `M${x1},${y1}`;
-    for (let i = 1; i < pts.length; i++) {
-      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
-      if (i % 2 === 0) { d += ` L${bx},${by}`; continue; } // the run through a slot
-      const k = Math.max(18, (bx - ax) / 2);
-      d += ` C${ax + k},${ay} ${bx - k},${by} ${bx},${by}`;
-    }
-    return d;
+    const pts = [[x1, y1]];
+    let [px, py] = [x1, y1];
+    const step = (x, y) => { if (Math.abs(y - py) >= 1) { const mx = Math.round(px + (x - px) / 2); pts.push([mx, py], [mx, y]); } pts.push([x, y]); };
+    for (const [x, y, w] of slots) { step(x, y); pts.push([x + w, y]); [px, py] = [x + w, y]; }
+    step(x2, y2);
+    // collinear points add nothing
+    const clean = pts.filter((p, i) => i === 0 || i === pts.length - 1 || !((pts[i - 1][0] === p[0] && pts[i + 1][0] === p[0]) || (pts[i - 1][1] === p[1] && pts[i + 1][1] === p[1])));
+    return rounded(clean, R);
   }
   function rounded(pts, r) {
     let d = `M${pts[0][0]},${pts[0][1]}`;
