@@ -1225,7 +1225,8 @@
   function tourCard() {
     const tr = S.tour; if (!tr) return null;
     const st = tr.steps[tr.i];
-    const end = () => { S.tour = null; document.querySelectorAll('.tour-glow').forEach(e => e.classList.remove('tour-glow')); render(); };
+    // the tour ends where it started: the Plugins screen
+    const end = () => { S.tour = null; document.querySelectorAll('.tour-glow').forEach(e => e.classList.remove('tour-glow')); if (S.screen !== 'plugins') go('plugins'); else render(); };
     return h('div', { class: 'tour-card', role: 'dialog', 'aria-label': T('New with the plugin', 'Nouveau avec le plugin') },
       h('div', { class: 'row' }, pluginBadge(tr.plugin.name), h('span', { class: 'grow' }), h('span', { class: 'small faint' }, (tr.i + 1) + ' / ' + tr.steps.length)),
       h('strong', null, st.label),
@@ -1456,7 +1457,8 @@
         // a plugin just enabled: a short tour of the places where it adds something
         const before = new Map((S.plugins?.items || []).map(p => [p.id, p.state]));
         S.plugins = m;
-        const fresh = S.pluginsSeen ? m.items.filter(p => p.state === 'enabled' && before.get(p.id) !== 'enabled' && p.actions.length) : [];
+        // only a plugin enabled for the first time: one already enabled whose new files were just approved (approve) has no tour
+        const fresh = S.pluginsSeen ? m.items.filter(p => p.state === 'enabled' && !['enabled', 'approve'].includes(before.get(p.id)) && p.actions.length) : [];
         S.pluginsSeen = true;
         if (fresh.length) startTour(fresh[0]);
         else if (S.screen === 'plugins') render();
