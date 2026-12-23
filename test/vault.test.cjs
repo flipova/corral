@@ -102,3 +102,15 @@ test('vault: a transport file is sealed by its own password and merges without l
   assert.equal(all.payload.exported, undefined);
   assert.equal(vf.get(all.payload, 'shared', 'TOKEN', 'prod'), 'tok-123');
 });
+
+test('vault: a value copied from another entry is read inside the vault, and a missing source waits as to fill', () => {
+  const vf = require('../core/vaultfile.cjs');
+  const p = vf.setEntry(vf.empty(), 'shared', 'TOKEN', ['prod'], 's3cret', true);
+  const r = vf.fillEntries(p, [
+    { scope: 'app', key: 'TOKEN', env: 'prod', from: { scope: 'shared', key: 'TOKEN', env: 'prod' } },
+    { scope: 'app', key: 'TOKEN', env: 'dev', from: { scope: 'shared', key: 'TOKEN', env: 'dev' } },
+  ]);
+  assert.equal(vf.get(r.payload, 'app', 'TOKEN', 'prod'), 's3cret');
+  assert.deepEqual([r.set.length, r.pending.length, r.copied.length, r.missing.length], [1, 1, 1, 1]);
+  assert.ok(!JSON.stringify(r.copied).includes('s3cret'));
+});

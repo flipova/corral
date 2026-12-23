@@ -1181,12 +1181,18 @@
     tv.sel ||= new Set();
     const cols = tv.columns || [];
     const q = (tv.q || '').toLowerCase();
-    const shown = (tv.rows || []).filter(r => !q || cols.some(c => String(r.cells?.[c.id] ?? '').toLowerCase().includes(q)));
+    // filters of the view: { id, label, options: [{ value, label }] }, matched against row.facets[id] (a value or a list)
+    tv.filter ||= {};
+    const facet = (r, f) => { const v = r.facets?.[f.id]; return Array.isArray(v) ? v.map(String) : v == null ? [] : [String(v)]; };
+    const shown = (tv.rows || []).filter(r => (!q || cols.some(c => String(r.cells?.[c.id] ?? '').toLowerCase().includes(q))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
     const ids = [...tv.sel].filter(id => (tv.rows || []).some(r => r.id === id));
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
     const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
       ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+      ...(tv.filters || []).map(f => h('select', { class: 'input tv-filter', 'aria-label': f.label, title: f.label, onchange: e => { tv.filter[f.id] = e.target.value; render(); } },
+        h('option', { value: '', selected: !tv.filter[f.id] }, f.label + T(': all', ' : tous')),
+        ...(f.options || []).map(o => { const n = (tv.rows || []).filter(r => facet(r, f).includes(String(o.value))).length; return h('option', { value: String(o.value), selected: tv.filter[f.id] === String(o.value) }, (o.label || o.value) + ' (' + n + ')'); }))),
       h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
       ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: a.selection && !ids.length, title: a.title })),
       btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
@@ -1424,6 +1430,8 @@
   }
   function render() {
     const scroll = document.querySelector('.shell-body')?.scrollTop || 0;
+    // the scroll of an open table or graph view, kept across renders (an action must not bring it back to the top)
+    const tvScroll = document.querySelector('.tv-body')?.scrollTop || 0;
     // a rich text block keeps its DOM between renders: its caret is put back after
     const sel = window.getSelection();
     const keepEl = document.activeElement?.closest?.('[data-keep]') || null;
@@ -1438,6 +1446,7 @@
       root.replaceChildren(S.graph ? graphView(S.graph) : S.table ? tableView(S.table) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
       root.querySelector('.gv')?.classList.add('solo');
       if (S.pending?.size) root.append(pendingCards());
+      const tb = root.querySelector('.tv-body'); if (tb && tvScroll) tb.scrollTop = tvScroll;
       return;
     }
     root.replaceChildren(h('div', { class: 'app' }, rail(), main), toastBox);
@@ -1447,7 +1456,7 @@
     if (S.table) root.append(tableView(S.table));
     if (S.pending?.size) root.append(pendingCards());
     if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
-    queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
+    queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; const tb = document.querySelector('.tv-body'); if (tb && tvScroll) tb.scrollTop = tvScroll; repo?.afterRender?.(); });
   }
   function renderKeepFocus() {
     const a = document.activeElement;
@@ -1526,7 +1535,7 @@
           if (!g && !S.table) break;
           if (S.table && m.id === S.table.source) {
             settle(S.table, m);
-            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
+            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, filter: old.filter, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
             render();
             break;
           }

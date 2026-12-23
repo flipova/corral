@@ -167,12 +167,19 @@ function declareEntries(payload, list) {
  */
 function fillEntries(payload, list) {
   let next = normalize(payload);
-  const set = [], pending = [], kept = [];
-  for (const d of list || []) {
+  const set = [], pending = [], kept = [], copied = [], missing = [];
+  for (let d of list || []) {
     assertKey(d.key); assertEnv(d.env);
     if (d.scope !== 'shared') assertScope(d.scope);
     const has = valueOf(bucket(next, d.scope, false)?.[d.key], d.env) !== undefined;
     if (has) { kept.push({ scope: d.scope, key: d.key, env: d.env }); continue; }
+    // a value copied from another entry of the vault (scope, env, key): read here, never handed to the caller
+    if (d.from && typeof d.from === 'object') {
+      if (d.from.scope !== 'shared') assertScope(d.from.scope);
+      const v = valueOf(bucket(next, d.from.scope, false)?.[d.from.key], d.from.env);
+      if (v === undefined) { missing.push({ scope: d.scope, key: d.key, env: d.env, from: { scope: d.from.scope, key: d.from.key, env: d.from.env } }); d = { ...d, value: '' }; }
+      else { d = { ...d, value: v }; copied.push({ scope: d.scope, key: d.key, env: d.env, from: { scope: d.from.scope, key: d.from.key, env: d.from.env } }); }
+    }
     if (typeof d.value === 'string' && d.value !== '') {
       const fresh = !bucket(next, d.scope, false)?.[d.key];
       next = setEntry(next, d.scope, d.key, [d.env], d.value, fresh ? (d.secret ?? true) : undefined);
@@ -186,7 +193,7 @@ function fillEntries(payload, list) {
       if (r.added.length) pending.push({ scope: d.scope, key: d.key, env: d.env });
     }
   }
-  return { payload: next, set, pending, kept };
+  return { payload: next, set, pending, kept, copied, missing };
 }
 const assertScope = s => { if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(s))) throw Error('Invalid scope: shared or a repository name.'); };
 

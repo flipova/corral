@@ -674,15 +674,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       },
       // values typed in a form of the plugin: written only where the vault has none, an empty one waits as "to fill"
       vaultFill: async ({ entries }) => {
-        const list = (Array.isArray(entries) ? entries : []).slice(0, 500).map(e => ({ scope: String(e.scope || ''), key: String(e.key || ''), env: String(e.env || ''), value: typeof e.value === 'string' ? e.value : '', secret: e.secret === undefined ? undefined : !!e.secret, note: e.note ? String(e.note) : '', url: e.url ? String(e.url) : '' }));
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 500).map(e => ({ scope: String(e.scope || ''), key: String(e.key || ''), env: String(e.env || ''), value: typeof e.value === 'string' ? e.value : '', secret: e.secret === undefined ? undefined : !!e.secret, note: e.note ? String(e.note) : '', url: e.url ? String(e.url) : '', ...(e.from && typeof e.from === 'object' ? { from: { scope: String(e.from.scope || ''), key: String(e.from.key || ''), env: String(e.from.env || '') } } : {}) }));
         const r = vaultfile.fillEntries(await unlock(), list);
-        if (!r.set.length && !r.pending.length) return { set: [], pending: [], kept: r.kept };
-        const lines = [...r.set.map(x => x.scope + ' · ' + x.key + ' · ' + x.env + t(' (value)', ' (valeur)')), ...r.pending.map(x => x.scope + ' · ' + x.key + ' · ' + x.env + t(' (to fill)', ' (à remplir)'))];
+        if (!r.set.length && !r.pending.length) return { set: [], pending: [], kept: r.kept, copied: [], missing: r.missing };
+        const from = x => r.copied.find(c => c.scope === x.scope && c.key === x.key && c.env === x.env)?.from;
+        const lines = [...r.set.map(x => x.scope + ' · ' + x.key + ' · ' + x.env + (from(x) ? t(' (copied from ', ' (copiée de ') + from(x).key + ' · ' + from(x).scope + ' · ' + from(x).env + ')' : t(' (value)', ' (valeur)'))), ...r.pending.map(x => x.scope + ' · ' + x.key + ' · ' + x.env + t(' (to fill)', ' (à remplir)'))];
         if (!await confirm(name + t(' wants to write to the vault', ' veut écrire dans le coffre') + ': ' + r.set.length + t(' value(s), ', ' valeur(s), ') + r.pending.length + t(' key(s) to fill', ' clé(s) à remplir'), lines.slice(0, 14).join('\n') + (lines.length > 14 ? '\n…' : '') + (r.kept.length ? '\n\n' + r.kept.length + t(' value(s) already there are kept.', ' valeur(s) déjà présente(s) gardée(s).') : ''), t('Write', 'Écrire'))) throw Error(t('The user refused.', 'L’utilisateur a refusé.'));
         await saveVault(r.payload);
         await record?.('Vault: ' + r.set.length + ' value(s) and ' + r.pending.length + ' key(s) to fill written by the plugin ' + plugin.id);
         await push(false);
-        return { set: r.set, pending: r.pending, kept: r.kept };
+        return { set: r.set, pending: r.pending, kept: r.kept, copied: r.copied.map(c => ({ scope: c.scope, key: c.key, env: c.env, from: c.from })), missing: r.missing };
       },
       vaultKeys: async ({ repo }) => { starter.assertName(repo); const payload = await unlock(); const keys = {}; for (const e of ['dev', 'staging', 'prod']) for (const r of vaultfile.resolve(payload, repo, e)) (keys[r.key] ||= { secret: !!r.secret, envs: [] }).envs.push(e); return keys; },
       // the map of the ecosystem (repos.deps.txt checked against repos.txt): nodes, waves, links, forge addresses
