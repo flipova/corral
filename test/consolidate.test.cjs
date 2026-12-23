@@ -17,7 +17,7 @@ test('consolidated documentation goes to .corral/out/docs/<repo>, dressed with t
   await D.createDocument({ repoDir: repo, pack, key: '22', ref: 'FLP-001', facts });
   await D.createDocument({ repoDir: repo, pack, key: '28', ref: 'FLP-002', facts });
   const source = await fs.readFile(path.join(repo, 'documentation/v0.1/FLP-001_Compte_Rendu_de_Reunion_v0.1.md'), 'utf8');
-  await fs.appendFile(path.join(repo, 'documentation/v0.1/FLP-001_Compte_Rendu_de_Reunion_v0.1.md'), '\nContact: ana@flipova.com token ghp_abcdefghijklmnopqrstuvwxyz0123456789\n'); // pragma: allowlist secret (test data)
+  await fs.appendFile(path.join(repo, 'documentation/v0.1/FLP-001_Compte_Rendu_de_Reunion_v0.1.md'), '\nContact: ana@flipova.fr token ghp_abcdefghijklmnopqrstuvwxyz0123456789\n'); // pragma: allowlist secret (test data)
   const out = path.join(ws, 'starter', '.corral', 'out');
   const r = await C.consolidate({ repoDir: repo, repo: 'flipova.api', outRoot: out, pack, audience: 'public' });
   assert.equal(r.dir, path.join(out, 'docs', 'flipova.api'));
