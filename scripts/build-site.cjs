@@ -15,7 +15,7 @@ const { buildSitePlan } = require('../core/docs-site.cjs');
   const sources = fs.readdirSync(path.join(docs, latest)).filter(f => f.endsWith('.md')).map(f => 'documentation/' + latest + '/' + f);
   const plan = await buildSitePlan(root, {
     sources, engineId: 'docusaurus', language: 'fr', translations: ['en'], brandingRoot: null,
-    repository: { repo: 'corral', name: 'Corral', description: require('../package.nls.fr.json').description, org: 'flipova', url: 'https://github.com/flipova/corral' },
+    repository: { repo: 'corral', name: 'Corral', description: require('../package.nls.fr.json').description, descriptions: { en: require('../package.nls.json').description }, org: 'flipova', url: 'https://github.com/flipova/corral' },
     siteUrl: 'https://flipova.github.io/corral/',
   });
   const changes = Array.isArray(plan) ? plan : plan.changes;
