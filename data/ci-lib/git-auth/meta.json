@@ -3,7 +3,7 @@
   "title": "Read access to private git dependencies",
   "description": "Lets `npm ci` fetch the private repositories your package.json depends on (git+https://github.com/<org>/<repo>.git). Without it the runner has no right to read them and npm falls back to ssh: \"Permission denied (publickey)\". The token (a fine-grained personal access token or a GitHub App token with read access to the contents of those repositories) is passed as `with: token: ${{ secrets.ORG_READ_TOKEN }}`; it is masked, kept out of the checkout and used only through git's URL rewriting, ssh and https forms included. Fails early, with the fix, when the token is missing or cannot read the dependencies.",
   "step": "access",
-  "version": 2,
+  "version": 3,
   "needs": "a secret holding the token (corral vault publish github), declared with `with: token`",
   "thirdParty": [],
   "inputs": {

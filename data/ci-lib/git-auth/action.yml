@@ -32,6 +32,18 @@ runs:
         echo "::add-mask::$GIT_AUTH_TOKEN"
         host="$GIT_AUTH_HOST"
         base="https://x-access-token:${GIT_AUTH_TOKEN}@${host}/"
+        # A self-hosted runner keeps its HOME between jobs: rewrites written in ~/.gitconfig by an earlier job (with an older
+        # token) are taken out, and this job writes its own in a git config of the job only, gone with the job.
+        if [ -f "$HOME/.gitconfig" ]; then
+          git config --file "$HOME/.gitconfig" --name-only --get-regexp '^url\..*x-access-token' 2>/dev/null | sed 's/\.insteadof$//I' | sort -u | while IFS= read -r sec; do
+            git config --file "$HOME/.gitconfig" --remove-section "$sec" 2>/dev/null || true
+          done
+        fi
+        gc="${RUNNER_TEMP:-$(mktemp -d)}/corral-gitconfig"
+        # the rest of the runner's own config (safe.directory, name...) still applies
+        if [ -f "$HOME/.gitconfig" ]; then printf '[include]\n\tpath = %s\n' "$HOME/.gitconfig" > "$gc"; else : > "$gc"; fi
+        export GIT_CONFIG_GLOBAL="$gc"
+        [ -n "${GITHUB_ENV:-}" ] && echo "GIT_CONFIG_GLOBAL=$gc" >> "$GITHUB_ENV"
         # every spelling of the same repository goes through the token: https, ssh://, git+ssh://, scp-like
         git config --global url."$base".insteadOf "https://${host}/"
         git config --global --add url."$base".insteadOf "ssh://git@${host}/"
