@@ -481,6 +481,8 @@ input.pick { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); 
 .gv-group text { fill: var(--muted); font-size: 11px; font-family: var(--font); }
 .gv-wire { fill: none; stroke: color-mix(in srgb, var(--fg) 32%, var(--bg)); stroke-width: 1.5; }
 .gv-wire.on { stroke: var(--accent); stroke-width: 2; }
+.gv-arrow { fill: color-mix(in srgb, var(--fg) 32%, var(--bg)); }
+.gv-arrow-on { fill: var(--accent); }
 .gv-node { cursor: pointer; }
 .gv-node rect { fill: var(--bg); stroke: color-mix(in srgb, var(--fg) 28%, var(--bg)); stroke-width: 1; }
 .gv-node.on rect { stroke: var(--accent); }

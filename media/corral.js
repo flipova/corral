@@ -883,9 +883,15 @@
   }
   /** An action of a plugin's graph (a button of the view or of a node): its command runs, its answer redraws the view. */
   async function graphAction(g, a) {
-    if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
+    // fields: what the action asks first (a channel, a kind of version...), sent with its arguments
+    let more = {};
+    if (a.fields?.length) {
+      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, fields: a.fields.map(f => ({ ...f, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
+      if (!r) return;
+      more = r;
+    } else if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
     g.busy = true; render();
-    post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, args: { repo: g.repo, ...(a.args || {}) } });
+    post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, args: { repo: g.repo, ...(a.args || {}), ...more } });
   }
   function graphChange(g, fn, focus) {
     if (!g.model) return;
@@ -1031,6 +1037,8 @@
         return el('path', { d, class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
       }));
     };
+    // an arrow at the end of every wire: the flow reads in the direction it runs
+    const drawWiresArrows = () => { drawWires(); for (const w of wires.children) w.setAttribute('marker-end', w.classList.contains('on') ? 'url(#gv-arrow-on)' : 'url(#gv-arrow)'); };
     const nodeEls = {};
     for (const n of g.nodes) {
       const round = n.kind === 'trigger' || n.kind === 'end';
@@ -1049,9 +1057,9 @@
       nodeEls[n.id] = ge;
       nodesG.append(ge);
     }
-    drawGroups(); drawWires();
+    drawGroups(); drawWiresArrows();
     const scene = el('g', { transform: `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})` }, groupBoxes, wires, nodesG);
-    const svg = el('svg', { class: 'gv-svg', width: '100%', height: '100%', tabindex: '0' }, el('defs', {}, el('pattern', { id: 'gv-dots', width: 16, height: 16, patternUnits: 'userSpaceOnUse' }, el('circle', { cx: 1, cy: 1, r: 1, class: 'gv-dot' }))), el('rect', { width: '100%', height: '100%', fill: 'url(#gv-dots)', class: 'gv-bg' }), scene);
+    const svg = el('svg', { class: 'gv-svg', width: '100%', height: '100%', tabindex: '0' }, el('defs', {}, ...['gv-arrow', 'gv-arrow-on'].map(id => el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, el('path', { d: 'M0,1 L9,5 L0,9 z', class: id }))), el('pattern', { id: 'gv-dots', width: 16, height: 16, patternUnits: 'userSpaceOnUse' }, el('circle', { cx: 1, cy: 1, r: 1, class: 'gv-dot' }))), el('rect', { width: '100%', height: '100%', fill: 'url(#gv-dots)', class: 'gv-bg' }), scene);
     const apply = () => scene.setAttribute('transform', `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})`);
     const movable = n => editable && n?.at && n.kind !== 'trigger' && n.kind !== 'end' && n.at.step !== 'deliver' && n.stage === 'verify';
     const dropTarget = (n, id) => { const [cx, cy] = [P[id][0] + W / 2, P[id][1] + H / 2]; return boxes.find(b => b.at && !b.at.area && b.id !== n.group && cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1) || null; };
@@ -1072,7 +1080,7 @@
         const n = g.nodes.find(x => x.id === drag.id);
         const target = movable(n) ? dropTarget(n, drag.id) : null;
         g.dropGroup = target?.id || null;
-        drawWires(); drawGroups();
+        drawWiresArrows(); drawGroups();
       } else { g.pan = [drag.start[0] + dx, drag.start[1] + dy]; apply(); }
     });
     svg.addEventListener('pointerup', () => {

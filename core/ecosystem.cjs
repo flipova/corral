@@ -165,23 +165,64 @@ function model(depsText, reposText, fallbackForge) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 /** The Markdown page: the release order by waves, a table with links, and a Mermaid graph (rendered by GitHub and GitLab). */
+/**
+ * ECOSYSTEM.md: the release order, a Mermaid map and the table of the repositories. The map is drawn to be read, not
+ * to list everything: one frame per wave (release from left to right), only the links that matter (a dependency
+ * already reached through another one is implied and stays in the table), repositories of a wave that need exactly
+ * the same ones share a frame that the links reach once, sober colours (white cards, grey lines, the Flipova blue for
+ * the arrows). Links open in a new tab wherever the viewer allows it (Mermaid click with _blank, HTML links with
+ * target="_blank"); GitHub keeps the links but not the new tab, and makes the Mermaid nodes not clickable.
+ */
 function markdown(m, { title = 'Ecosystem' } = {}) {
-  const id = (n) => n.replace(/[^A-Za-z0-9_]/g, '_');
-  const link = (n) => { const nd = m.nodes.find((x) => x.name === n); return nd?.url ? `[${n}](${nd.url})` : n; };
+  const id = (n) => 'r_' + n.replace(/[^A-Za-z0-9_]/g, '_');
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const by = Object.fromEntries(m.nodes.map((n) => [n.name, n]));
+  const link = (n) => (by[n]?.url ? `<a href="${esc(by[n].url)}" target="_blank" rel="noopener">${esc(n)}</a>` : esc(n));
+  const linked = m.nodes.filter((n) => !n.isolated);
+  const deps = Object.fromEntries(linked.map((n) => [n.name, n.deps.filter((d) => by[d])]));
+  const reach = (n, seen = new Set()) => { for (const d of deps[n] || []) if (!seen.has(d)) { seen.add(d); reach(d, seen); } return seen; };
+  const direct = Object.fromEntries(linked.map((n) => [n.name, deps[n.name].filter((d) => !deps[n.name].some((o) => o !== d && reach(o).has(d)))]));
+  // frames: leaves of one wave with the same direct dependencies (two or more)
+  const groups = {};
+  for (const n of linked) if (!n.dependents.length && direct[n.name].length) (groups[`${n.wave}|${[...direct[n.name]].sort().join(',')}`] ||= []).push(n.name);
+  const frameOf = {};
+  let fi = 0;
+  const frames = Object.entries(groups).filter(([, l]) => l.length > 1).map(([k, members]) => { const f = { id: `f${++fi}`, wave: +k.split('|')[0], members, deps: direct[members[0]] }; for (const x of members) frameOf[x] = f; return f; });
+  const kinds = [...new Set(frames.flatMap((f) => f.members.map((x) => by[x].kind)))];
+  const frameTitle = (f) => (kinds.length ? [...new Set(f.members.map((x) => by[x].kind))].map((k) => ({ app: 'apps', site: 'sites', library: 'libraries', service: 'services', tool: 'tools', content: 'content' })[k] || 'repositories').join(' and ') : 'repositories');
+  const card = (n) => `${id(n.name)}["\`**${n.name}**\n${n.kind === 'other' ? '' : n.kind}\`"]`;
+
   const out = [`# ${title}`, '', '<!-- written by corral ecosystem from repos.deps.txt: do not edit by hand -->', ''];
-  out.push('## Release order', '', 'Release each wave after the previous one; the repositories of one wave can go side by side.', '');
-  m.waves.forEach((w, i) => out.push(`${i + 1}. ${w.map(link).join(', ')}`));
-  if (m.isolated.length) out.push('', `No link in the ecosystem yet: ${m.isolated.map(link).join(', ')}.`);
-  out.push('', '## Map', '', '```mermaid', 'flowchart LR');
-  for (const nd of m.nodes.filter((n) => !n.isolated)) out.push(`  ${id(nd.name)}["${nd.name}"]`);
-  for (const [a, b] of m.edges) out.push(`  ${id(a)} --> ${id(b)}`);
-  if (m.isolated.length) {
-    out.push('  subgraph unlinked["Not linked yet"]', '    direction TB');
-    for (const n of m.isolated) out.push(`    ${id(n)}["${n}"]`);
+  out.push(`${linked.length} linked repositories in ${m.waves.length} waves${m.isolated.length ? `, ${m.isolated.length} not linked yet` : ''}. An arrow goes from a repository to the ones that need it: release from left to right, a wave after the previous one; the repositories of one wave can go side by side. The interactive map is [ecosystem/index.html](ecosystem/index.html).`, '');
+  out.push('## Map', '', '```mermaid');
+  out.push('%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "primaryColor": "#ffffff", "primaryBorderColor": "#d5d7dc", "primaryTextColor": "#14161c", "lineColor": "#6a6af4", "clusterBkg": "#f6f6f8", "clusterBorder": "#e6e7eb", "titleColor": "#5d6370", "edgeLabelBackground": "#ffffff"}, "flowchart": {"curve": "basis", "nodeSpacing": 22, "rankSpacing": 70, "padding": 12}}}%%');
+  out.push('flowchart LR');
+  // declared in the order of the drawn map (its sweeps keep crossings low): Mermaid keeps that order inside a rank
+  const yOf = Object.fromEntries(layout(m).cards.map((c) => [c.name, c.y]));
+  m.waves.forEach((w0, i) => {
+    const w = [...w0].sort((a, b) => (yOf[a] ?? 0) - (yOf[b] ?? 0));
+    out.push(`  subgraph w${i + 1}["Wave ${i + 1}"]`, '    direction TB');
+    for (const f of frames.filter((x) => x.wave === i)) {
+      out.push(`    subgraph ${f.id}["${frameTitle(f)}"]`, '      direction LR'); // LR stacks cards with no link between them
+      for (const x of f.members) out.push('      ' + card(by[x]));
+      out.push('    end');
+    }
+    for (const n of w.map((x) => by[x]).filter((n) => !frameOf[n.name])) out.push('    ' + card(n));
     out.push('  end');
-  }
-  for (const nd of m.nodes.filter((n) => n.url)) out.push(`  click ${id(nd.name)} "${nd.url}" _blank`);
-  out.push('```', '', '## Repositories', '', '| # | Repository | Kind | Needs | Needed by | Wave |', '| --- | --- | --- | --- | --- | --- |');
+  });
+  const edges = new Set();
+  for (const n of linked) for (const d of direct[n.name]) edges.add(`  ${frameOf[d] ? frameOf[d].id : id(d)} --> ${frameOf[n.name] ? frameOf[n.name].id : id(n.name)}`);
+  out.push(...edges);
+  out.push('  classDef repo fill:#ffffff,stroke:#d5d7dc,stroke-width:1px,color:#14161c,rx:8,ry:8');
+  out.push('  classDef frame fill:#ffffff,stroke:#e6e7eb,stroke-dasharray:4 3,color:#5d6370');
+  out.push(`  class ${linked.map((n) => id(n.name)).join(',')} repo`);
+  if (frames.length) out.push(`  class ${frames.map((f) => f.id).join(',')} frame`);
+  for (const n of linked.filter((x) => x.url)) out.push(`  click ${id(n.name)} href "${n.url}" "${n.name}${n.note ? ': ' + n.note.replace(/"/g, "'") : ''}" _blank`);
+  out.push('```', '');
+  out.push('## Release order', '');
+  m.waves.forEach((w, i) => out.push(`${i + 1}. ${w.map(link).join(', ')}`));
+  if (m.isolated.length) out.push('', '## Not linked yet', '', 'In repos.txt, with no dependency in the ecosystem and nothing that needs them: they can be released at any time.', '', m.isolated.map(link).join(' · '));
+  out.push('', '## Repositories', '', '| # | Repository | Kind | Needs | Needed by | Wave |', '| --- | --- | --- | --- | --- | --- |');
   for (const nd of m.nodes) out.push(`| ${nd.step} | ${link(nd.name)}${nd.enabled ? '' : ' (disabled)'} | ${nd.kind} | ${nd.deps.join(', ') || '·'} | ${nd.dependents.join(', ') || '·'} | ${nd.wave === null ? '·' : nd.wave + 1} |`);
   return out.join('\n') + '\n';
 }
