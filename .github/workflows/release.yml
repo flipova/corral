@@ -1,4 +1,4 @@
-# corral-pipeline v4 kind:generic ci:ea0e97e86e5a3bd0 sha256:cc68d889cf0237c7
+# corral-pipeline v4 kind:generic ci:ea0e97e86e5a3bd0 sha256:f0bd04193659dc9d
 # Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
 #
 # One pipeline per kind of project (generic here), identical in every repository of that kind, with no logic of its own.
@@ -49,7 +49,7 @@ jobs:
   release:
     name: new version
     if: github.event_name == 'workflow_dispatch' && inputs.release != 'checks only' && !startsWith(github.ref, 'refs/tags/')
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     permissions:
       contents: write
@@ -113,7 +113,7 @@ jobs:
   integrity:
     name: model integrity
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release != 'checks only' && !startsWith(github.ref, 'refs/tags/')) }}
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -172,7 +172,7 @@ jobs:
     name: github · verify
     needs: integrity
     if: ${{ needs.integrity.outputs.verified != 'true' }}
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 40
     permissions:
       contents: write
@@ -240,7 +240,7 @@ jobs:
   verify-marketplace:
     name: marketplace · verify
     needs: verify-github
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
@@ -254,7 +254,7 @@ jobs:
     needs: [verify-github, verify-marketplace]
     # not for Dependabot PRs: a dependency bump gets verify; the security steps of ci/ci.yml run on every other PR and on every tag
     if: (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]') || startsWith(github.ref, 'refs/tags/')
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -266,7 +266,7 @@ jobs:
     name: github · deliver (production)
     needs: [integrity, security, verify-github, verify-marketplace]
     if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.integrity.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
     environment: production
     permissions:
@@ -315,7 +315,7 @@ jobs:
     name: marketplace · deliver (production)
     needs: deliver-github
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
     environment: production
     permissions:
@@ -364,7 +364,7 @@ jobs:
   docs:
     name: documentation site
     needs: integrity
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -383,7 +383,7 @@ jobs:
     needs: [docs, deliver-marketplace]
     # every tag publishes the site, prereleases included: the documentation follows the version that was just delivered
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     permissions:
       pages: write
@@ -411,7 +411,7 @@ jobs:
     name: summary
     if: always()
     needs: [integrity, verify-github, verify-marketplace, security, deliver-github, deliver-marketplace, docs, pages]
-    runs-on: ${{ fromJSON(vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       actions: read
