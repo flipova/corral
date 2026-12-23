@@ -367,7 +367,10 @@
           T('Use the full mode', 'Utiliser le mode complet'), () => post('mode:set', { mode: 'full' }))));
   }
   const noStarter = () => {
-    const mode = S.fleet?.mode || '';
+    // the first state of the fleet is not there yet: a quiet wait, not the choice of the mode (it would flash);
+    // the mode already chosen comes with the page (body data-mode), so it never asks again
+    const mode = S.fleet?.mode || document.body.dataset.mode || '';
+    if (!S.fleet) return h('div', { class: 'empty' }, h('span', { class: 'spin' }));
     if (!mode) return modeChoice();
     if (mode === 'simple') return panel({}, empty('folder', T('No git repository open', 'Aucun dépôt git ouvert'), T('Open a git folder, or a folder that holds git repositories: Corral finds them, without adding any file.', 'Ouvrez un dossier git, ou un dossier qui contient des dépôts git : Corral les trouve, sans ajouter de fichier.'), btn(t('nostarter.open'), () => post('open:folder'), { icon: 'folder', kind: 'primary' }), btn(T('Use the full mode', 'Utiliser le mode complet'), () => post('mode:set', { mode: 'full' }))));
     return fullStart();
