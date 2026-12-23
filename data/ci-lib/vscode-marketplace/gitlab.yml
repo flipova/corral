@@ -7,6 +7,13 @@
       vsce_v="${INPUT_VSCE_VERSION:-4.1.1}"; ovsx_v="${INPUT_OVSX_VERSION:-1.5.0}"
       name=$(node -p "require('./package.json').name")
       publisher=$(node -p "require('./package.json').publisher || ''")
+      # the version is the tag (RELEASE_VERSION, set by the pipeline), stamped into package.json inside the runner only;
+      # the Marketplace takes major.minor.patch only: a prerelease (x.y.z-rc.N) goes out as x.y.z marked pre-release
+      if [ -n "${RELEASE_VERSION:-}" ]; then
+        v="${RELEASE_VERSION%%-*}"
+        [ "$v" != "$RELEASE_VERSION" ] && echo "NOTE: $RELEASE_VERSION is published as $v (pre-release): the Marketplace refuses prerelease suffixes"
+        npm pkg set version="$v"
+      fi
       version=$(node -p "require('./package.json').version")
       [ -n "$publisher" ] || { echo "ERROR: package.json has no publisher"; exit 1; }
       if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$version is not major.minor.patch: nothing is published"; exit 0; fi

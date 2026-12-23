@@ -1,4 +1,4 @@
-# corral-ci-lib vscode-marketplace v3 sha256:2600c80a28fc8bf8
+# corral-ci-lib vscode-marketplace v4 sha256:9bec9442aa403b90
 name: vscode-marketplace
 description: 'Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing) and to Open VSX. A prerelease tag is published as a pre-release; a version already published is skipped; a registry not set up (no Trusted Publishing policy, no token) or refusing skips with a warning, unless required: true.'
 inputs:
@@ -50,6 +50,13 @@ runs:
         [ -n "$VSCE_PAT" ] && echo "::add-mask::$VSCE_PAT"
         name=$(node -p "require('./package.json').name")
         publisher=$(node -p "require('./package.json').publisher || ''")
+        # the version is the tag (RELEASE_VERSION, set by the pipeline), stamped into package.json inside the runner only;
+        # the Marketplace takes major.minor.patch only: a prerelease (x.y.z-rc.N) goes out as x.y.z marked pre-release
+        if [ -n "${RELEASE_VERSION:-}" ]; then
+          v="${RELEASE_VERSION%%-*}"
+          [ "$v" != "$RELEASE_VERSION" ] && echo "::notice::$RELEASE_VERSION is published as $v (pre-release): the Marketplace refuses prerelease suffixes"
+          npm pkg set version="$v"
+        fi
         version=$(node -p "require('./package.json').version")
         [ -n "$publisher" ] || { echo "::error::package.json has no publisher: the Marketplace and Open VSX need one"; exit 1; }
         channel="${RELEASE_CHANNEL:-latest}"

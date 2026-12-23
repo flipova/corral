@@ -3,7 +3,7 @@
   "title": "VS Code extension: Marketplace and Open VSX",
   "description": "Packages the extension with vsce and publishes the .vsix to the Visual Studio Marketplace (Trusted Publishing, no token) and to Open VSX (free, for VSCodium, Cursor, Windsurf, Gitpod). A prerelease tag (alpha, beta, rc) is published as a pre-release. A version already published is skipped; a registry not set up (no Trusted Publishing policy, no OVSX_PAT) or refusing skips with a warning instead of failing the release (required: true to make it fail).",
   "step": "deliver",
-  "version": 3,
+  "version": 4,
   "needs": "Marketplace: a publisher (https://marketplace.visualstudio.com/manage, free) and a Trusted Publishing policy for this repository and its release workflow (Publisher, Trusted Publishing, Create). Open VSX: an account linked to GitHub, the namespace of the publisher (npx ovsx create-namespace <publisher> -p <token>) and the secret OVSX_PAT. Versions are major.minor.patch only: the Marketplace refuses semver prerelease suffixes",
   "thirdParty": [],
   "permissions": [
