@@ -1,10 +1,13 @@
 {
   "id": "codeql",
   "title": "Deep static analysis (CodeQL)",
-  "description": "Data-flow analysis that complements Semgrep. Runs the CodeQL queries, keeps the SARIF report as an artifact and fails the step on findings of the chosen level. Nothing is uploaded to GitHub code scanning (no security-events permission, no Advanced Security licence for the upload).",
+  "description": "Data-flow analysis that complements Semgrep. Runs the CodeQL queries, keeps the SARIF report as an artifact and fails the step on findings of the chosen level. Nothing is uploaded to GitHub code scanning (no security-events: write, no Advanced Security licence for the upload); the job gets security-events: read, which the action needs to send its status reports (without it, a warning at the end of the job).",
   "step": "codeql",
+  "permissions": [
+    "security-events: read"
+  ],
   "version": 1,
-  "needs": "a supported language (JavaScript/TypeScript, Python, Go, Java, C#, Ruby, Rust, Swift…); the analysis takes a few minutes. On a PRIVATE repository GitHub licenses CodeQL as part of GitHub Code Security: check your plan before turning it on (not verified here)",
+  "needs": "a supported language (JavaScript/TypeScript, Python, Go, Java, C#, Ruby, Rust, Swift\u2026); the analysis takes a few minutes. On a PRIVATE repository GitHub licenses CodeQL as part of GitHub Code Security: check your plan before turning it on (not verified here)",
   "thirdParty": [
     {
       "uses": "github/codeql-action/init",

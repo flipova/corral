@@ -79,7 +79,9 @@ function body(kind0, contract0 = null) {
     }
     // with a contract the security job is made of its security steps (sub-workflows of the registry); without one, the built-in Semgrep job
     const secured = contract ? hasSecurity(contract) : Boolean(lang);
-    const security = contract ? (secured ? read('security-contract.yml').replace('@SECURITY_STEPS@', renderSecuritySteps(contract)) : '') : (lang ? read('security.yml').replace('@LANG@', lang) : '');
+    // a security sub-workflow may ask its job for more token permissions (meta.permissions: codeql reads its own API with security-events: read)
+    const securityPermissions = contract && secured ? [...new Set(STEPS.filter((x) => x.stage === 'security').flatMap(({ id }) => { const use = contract.steps[id]?.use; return use && contract.steps[id].skip === undefined ? (libMeta(String(use).replace(/^ci\/lib\//, ''))?.permissions ?? []) : []; }))] : [];
+    const security = contract ? (secured ? read('security-contract.yml').replace('@SECURITY_PERMISSIONS@', securityPermissions.map((x) => `\n      ${x}`).join('')).replace('@SECURITY_STEPS@', renderSecuritySteps(contract)) : '') : (lang ? read('security.yml').replace('@LANG@', lang) : '');
     const docs = contract && hasDocs(contract);
     const needs = ['integrity', 'verify', ...(secured ? ['security'] : []), 'deliver', ...(docs ? ['docs', 'pages'] : [])];
     // a delivery declared in the contract replaces the kind's own; a sub-workflow may ask the job for more token permissions (meta.permissions)
