@@ -562,10 +562,12 @@ export function renderStep(id, s) {
     const lines = [`      - name: ${id}`];
     if (s.blocking === false)
         lines.push('        continue-on-error: true');
-    if (s.env && Object.keys(s.env).length) {
+    // a step that repairs itself opens the pull request of its repair with the token of the job
+    const env = { ...(s.fix !== undefined && s.use === undefined ? { GH_TOKEN: '${{ github.token }}' } : {}), ...(s.env || {}) };
+    if (Object.keys(env).length) {
         lines.push('        env:');
-        for (const [k, v] of Object.entries(s.env))
-            lines.push(`          ${k}: ${yamlText(v)}`);
+        for (const [k, v] of Object.entries(env))
+            lines.push(`          ${k}: ${k === 'GH_TOKEN' && v === '${{ github.token }}' ? v : yamlText(v)}`);
     }
     if (s.use !== undefined) {
         lines.push(`        uses: ./${s.use}`);
@@ -586,23 +588,58 @@ export function renderStep(id, s) {
 /**
  * A step that can repair itself: check; if it fails, fix, then check AGAIN (the second check is the proof). With fix-first the fix
  * comes first. The check and the fix are written to files by quoted here-documents, so each keeps its own `set -e` semantics.
- * Nothing is committed: the repair lives in the runner, and the log says so (and shows the diff).
+ * A repair that passes the second check is applied for real, not only in the runner: the files the fix changed (and only them)
+ * are committed on the branch corral/fix/<branch> and a pull request into the branch is opened (or updated), so the change lands
+ * in package.json, the lock file, the sources... Not on a tag, a pull request from a fork or a Dependabot run (a read-only token):
+ * there the log says to apply it by hand. CORRAL_APPLY_FIXES=false (a variable of the repository) keeps the old behaviour.
  */
 export function repairScript(id, check, fix, first) {
     const d = `CORRAL_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+    const runFix = ['git status --porcelain --untracked-files=all | sort > "$corral_d/before"', 'bash -e "$corral_d/fix.sh"', 'git --no-pager diff --stat || true'];
     return [
         'corral_d=$(mktemp -d)',
         `cat > "$corral_d/check.sh" <<'${d}_CHECK'`, ...check.replace(/\n+$/, '').split('\n'), `${d}_CHECK`,
         `cat > "$corral_d/fix.sh" <<'${d}_FIX'`, ...fix.replace(/\n+$/, '').split('\n'), `${d}_FIX`,
+        `cat > "$corral_d/apply.sh" <<'${d}_APPLY'`,
+        `id=${id}; corral_d=$1`,
+        'manual() { echo "::warning title=$id::repaired in the runner only ($1): apply it in your branch (corral code fix) and commit"; exit 0; }',
+        '[ -n "${GITHUB_ACTIONS:-}" ] || manual "not on GitHub Actions"',
+        '[ "${CORRAL_APPLY_FIXES:-true}" != "false" ] || manual "CORRAL_APPLY_FIXES=false"',
+        'git status --porcelain --untracked-files=all | sort > "$corral_d/after"',
+        'files=$(comm -13 "$corral_d/before" "$corral_d/after" | cut -c4- | sed \'s/^"//;s/"$//\' | sed \'s/.* -> //\' | sort -u)',
+        '[ -n "$files" ] || exit 0',
+        'case "$GITHUB_EVENT_NAME" in',
+        '  pull_request) base="$GITHUB_HEAD_REF"; [ "$(jq -r .pull_request.head.repo.full_name "$GITHUB_EVENT_PATH")" = "$GITHUB_REPOSITORY" ] || manual "pull request from a fork" ;;',
+        '  push|workflow_dispatch|schedule) case "$GITHUB_REF" in refs/heads/*) base="$GITHUB_REF_NAME" ;; *) manual "on a tag" ;; esac ;;',
+        '  *) manual "event $GITHUB_EVENT_NAME" ;;',
+        'esac',
+        'case "$GITHUB_ACTOR" in dependabot*) manual "Dependabot run" ;; esac',
+        'case "$base" in corral/fix/*) manual "already a branch of repairs" ;; esac',
+        'branch="corral/fix/$base"',
+        'git config user.name "github-actions[bot]"',
+        'git config user.email "41898282+github-actions[bot]@users.noreply.github.com"',
+        'printf \'%s\\n\' "$files" | while IFS= read -r f; do git add -A -- "$f"; done',
+        'git diff --cached --quiet && exit 0',
+        'git commit -q -m "fix($id): applied by the pipeline" -m "The step $id failed on ${GITHUB_SHA::7}; its fix (ci/ci.yml) repaired it and the check passed again. Files: $(printf \'%s \' $files)"',
+        'if ! git push -q -f origin "HEAD:refs/heads/$branch" 2>"$corral_d/push.err"; then echo "::warning title=$id::repaired, but the branch $branch could not be pushed ($(head -n1 "$corral_d/push.err")): give the job contents: write, or apply it by hand"; exit 0; fi',
+        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$base...$branch"',
+        'if [ -n "${GH_TOKEN:-}" ] && gh pr view "$branch" --json url -q .url >/dev/null 2>&1; then',
+        '  echo "::notice title=$id::repair added to the pull request $(gh pr view "$branch" --json url -q .url)"',
+        'elif [ -n "${GH_TOKEN:-}" ] && pr=$(gh pr create --base "$base" --head "$branch" --title "fix: repairs of the pipeline on $base" --body "The pipeline repaired what its checks found (format, lint, audit...) with the fix of each step in ci/ci.yml; each commit says which step and which files. Review and merge to apply them to $base." 2>"$corral_d/pr.err"); then',
+        '  echo "::notice title=$id::repair proposed: $pr"',
+        'else',
+        '  echo "::warning title=$id::repaired and pushed to $branch; open the pull request: $url ($(head -n1 "$corral_d/pr.err" 2>/dev/null))"',
+        'fi',
+        'echo "- **$id** repaired: \\`$branch\\` ([compare]($url))" >> "$GITHUB_STEP_SUMMARY"',
+        `${d}_APPLY`,
         ...(first
-            ? ['bash -e "$corral_d/fix.sh"', 'git --no-pager diff --stat || true', 'bash -e "$corral_d/check.sh"']
+            ? [...runFix, 'bash -e "$corral_d/check.sh"', 'bash "$corral_d/apply.sh" "$corral_d" || true']
             : [
                 'if ! bash -e "$corral_d/check.sh"; then',
                 `  echo "::warning title=${id}::the check failed: applying the fix, then checking again"`,
-                '  bash -e "$corral_d/fix.sh"',
-                '  git --no-pager diff --stat || true',
+                ...runFix.map((l) => '  ' + l),
                 '  bash -e "$corral_d/check.sh"',
-                `  echo "::warning title=${id}::repaired in the runner only: apply it in your branch (corral code fix) and commit"`,
+                '  bash "$corral_d/apply.sh" "$corral_d" || true',
                 'fi',
             ]),
     ].join('\n');

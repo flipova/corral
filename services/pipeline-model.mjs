@@ -106,6 +106,8 @@ function body(kind0, contract0 = null) {
         DOCS: docs ? read('docs-contract.yml').replace('@DOCS_STEP@', renderDocsStep(contract)).replace(/\n+$/, '') + '\n\n' : '',
         DELIVER_ENVIRONMENT: denv.value, DELIVER_NAME: denv.expression ? `"deliver (\${{ ${denv.expression} }})${tracks.length ? ' · ${{ matrix.track }}' : ''}"` : `deliver (${denv.value})${tracks.length ? ' · ${{ matrix.track }}' : ''}`,
         PR_BRANCHES: contract?.dependencies ? `main, ${contract.dependencies.branch}` : 'main',
+        // a step that repairs itself (fix:) pushes its repair to corral/fix/<branch> and opens a pull request
+        VERIFY_PERMISSIONS: contract && legs.some((c) => STEPS.some((x) => x.stage === 'verify' && c.steps[x.id]?.fix !== undefined && c.steps[x.id].skip === undefined && c.steps[x.id].use === undefined)) ? '    permissions:\n      contents: write\n      pull-requests: write' : '',
         VERIFY_ADVISORY: contract?.dependencies ? `    continue-on-error: \${{ github.event_name == 'pull_request' && github.base_ref == '${contract.dependencies.branch}' }}` : '',
         STAMP: use.stamp, DELIVER: deliverText, SUMMARY_NEEDS: needs.join(', '), SUMMARY_STEPS: read('summary-steps.yml').replace(/\n+$/, ''), KIND: kind, VERIFY_HINT: contract ? 'the steps of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.verify_hint ?? ''), DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitHub release are the delivery (deliver: skip in `ci/ci.yml`)' : delivery ? 'the `deliver` step of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.deliver_hint ?? ''),
     };

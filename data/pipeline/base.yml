@@ -135,6 +135,7 @@ jobs:
     needs: integrity
     runs-on: ubuntu-latest
     timeout-minutes: 40
+@VERIFY_PERMISSIONS@
 @VERIFY_ADVISORY@
 @VERIFY_STRATEGY@
 @VERIFY_CONTAINER@
