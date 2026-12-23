@@ -573,3 +573,15 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
   .v-table td.v-act::before { content: none; }
   .v-table td > .tag, .v-table td > button { justify-self: start; }
 }
+
+/* table view of a plugin (workflow runs...) */
+.tv-body { flex: 1; overflow: auto; padding: 0 0 12px; }
+.tv-search { width: 180px; height: 26px; }
+.tv-table tr.on td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.tv-table tbody tr { cursor: default; }
+.tv-check { width: 28px; padding-right: 0 !important; }
+.tv-actions { white-space: nowrap; text-align: right; width: 1%; padding-top: 4px !important; padding-bottom: 4px !important; }
+.tv-actions > .row { display: inline-flex; flex-wrap: nowrap; gap: 2px; }
+.tv-table td { vertical-align: middle; }
+.tv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.tv-dot.ok { background: var(--ok); } .tv-dot.bad { background: var(--bad); } .tv-dot.warn { background: var(--warn); } .tv-dot.run { background: var(--accent); }

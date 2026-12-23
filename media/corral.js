@@ -1147,6 +1147,50 @@
     return wrap;
   }
 
+  /**
+   * The table view of a plugin ({ view: { kind: 'table', ... } }): rows with columns, a state per row, a search, a
+   * selection, and actions. An action of the header with `selection: true` gets the ids of the selected rows (ids,
+   * comma-separated); an action of a row gets its id. Like the graph, its answer replaces the view in place.
+   */
+  async function tableAction(tv, a, ids) {
+    let more = {};
+    if (a.fields?.length) {
+      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
+      if (!r) return;
+      more = r;
+    } else if (a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
+    tv.busy = true; render();
+    post('plugin:call', { id: tv.source, command: a.command, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
+  }
+  function tableView(tv) {
+    tv.sel ||= new Set();
+    const cols = tv.columns || [];
+    const q = (tv.q || '').toLowerCase();
+    const shown = (tv.rows || []).filter(r => !q || cols.some(c => String(r.cells?.[c.id] ?? '').toLowerCase().includes(q)));
+    const ids = [...tv.sel].filter(id => (tv.rows || []).some(r => r.id === id));
+    const all = shown.length && shown.every(r => tv.sel.has(r.id));
+    const close = () => { S.table = null; render(); };
+    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small' }, T('working…', 'en cours…')) : null,
+      ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+      h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
+      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: tv.busy || (a.selection && !ids.length), title: a.title })),
+      btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+    const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
+    const table = h('table', { class: 'v-table tv-table' },
+      h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), h('th', null, ''))),
+      h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? () => { tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
+        tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
+        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), String(r.cells?.[c.id] ?? '')) : c.state ? state(String(r.cells?.[c.id] ?? ''), r.tone || '') : String(r.cells?.[c.id] ?? ''))),
+        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, disabled: tv.busy })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
+    // a click on a button of a row must not toggle the row
+    table.addEventListener('click', e => { if (e.target.closest('button')) e.stopPropagation(); }, true);
+    return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
+      head,
+      tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
+      h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
+      tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
+  }
+
   /** The public repository of the plugins: where it stands and the button that creates, clones and writes it. */
   // ---- tour of a plugin just enabled ------------------------------------------------------------------------------------
   const SLOT_PLACE = {
@@ -1364,6 +1408,7 @@
     if (keepEl?.isConnected) { keepEl.focus({ preventScroll: true }); if (keepRange) { sel.removeAllRanges(); sel.addRange(keepRange); } }
     if (S.palette) root.append(palette());
     if (S.graph) root.append(graphView(S.graph));
+    if (S.table) root.append(tableView(S.table));
     if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
     queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; repo?.afterRender?.(); });
   }
@@ -1419,6 +1464,13 @@
         const v = m.value?.view;
         if (m.quiet) {
           const g = S.graph;
+          if (!g && !S.table) break;
+          if (S.table && m.id === S.table.source) {
+            if (m.error) { S.table.busy = false; render(); break; }
+            if (v?.kind === 'table') { const sel = S.table.sel; S.table = { ...v, source: m.id, q: S.table.q, sel: new Set([...sel].filter(id => v.rows.some(r => r.id === id))) }; render(); }
+            else { S.table.busy = false; render(); }
+            break;
+          }
           if (!g) break;
           if (m.error) { g.busy = false; render(); break; }
           if (v?.kind === 'graph' && v.repo === g.repo) {
@@ -1430,7 +1482,7 @@
           break;
         }
         S.pluginResult = m;
-        if (v?.kind === 'graph') { S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (S.screen === 'plugins') render();
+        if (v?.kind === 'graph') { S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set() }; render(); } else if (S.screen === 'plugins') render();
         break;
       }
       case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;
