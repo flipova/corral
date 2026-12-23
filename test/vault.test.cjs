@@ -114,3 +114,15 @@ test('vault: a value copied from another entry is read inside the vault, and a m
   assert.deepEqual([r.set.length, r.pending.length, r.copied.length, r.missing.length], [1, 1, 1, 1]);
   assert.ok(!JSON.stringify(r.copied).includes('s3cret'));
 });
+
+test('vault: values from elsewhere are compared without any value back, and replaced only where they changed', () => {
+  const vf = require('../core/vaultfile.cjs');
+  let p = vf.setEntry(vf.empty(), 'shared', 'TOKEN', ['prod'], 'old', true);
+  p = vf.setEntry(p, 'app', 'URL', ['prod'], 'https://a', false);
+  const c = vf.compareEntries(p, [{ repo: 'app', key: 'TOKEN', env: 'prod', value: 'old' }, { scope: 'app', key: 'URL', env: 'prod', value: 'https://b' }, { scope: 'app', key: 'URL', env: 'dev', value: 'x' }]);
+  assert.deepEqual(c.map(x => x.state), ['same', 'different', 'absent']);
+  assert.ok(!JSON.stringify(c).includes('https://a'));
+  const u = vf.updateEntries(p, [{ scope: 'shared', key: 'TOKEN', env: 'prod', value: 'new' }, { scope: 'app', key: 'URL', env: 'prod', value: 'https://a' }]);
+  assert.deepEqual([u.updated.length, u.same.length], [1, 1]);
+  assert.equal(vf.get(u.payload, 'shared', 'TOKEN', 'prod'), 'new');
+});

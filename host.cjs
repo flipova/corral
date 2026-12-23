@@ -657,6 +657,31 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (p.entries.length) await record?.('Vault: ' + p.entries.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
         return JSON.parse(JSON.stringify(p));
       },
+      // where each entry of a repository goes on the forge, without any value: the plan of Publish, names only
+      vaultTargets: async ({ repo, env }) => {
+        if (!['dev', 'staging', 'prod'].includes(env)) throw Error('vault.targets: env dev, staging or prod');
+        starter.assertName(repo);
+        const p = await vaultPlanOf(repo, env);
+        return { entries: p.entries.map(({ value, ...e }) => e), missing: p.missing };
+      },
+      // values from elsewhere compared with the vault: same, different or absent, never a value back
+      vaultCompare: async ({ entries }) => {
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 2000).map(e => ({ ...(e.repo ? { repo: String(e.repo) } : { scope: String(e.scope || '') }), key: String(e.key || ''), env: String(e.env || ''), value: typeof e.value === 'string' ? e.value : String(e.value ?? '') }));
+        for (const e of list) if (e.repo) starter.assertName(e.repo);
+        return vaultfile.compareEntries(await unlock(), list);
+      },
+      // values that changed on their provider (a key rolled): replaced after a confirmation that names each key
+      vaultUpdate: async ({ entries }) => {
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 500).map(e => ({ scope: String(e.scope || ''), key: String(e.key || ''), env: String(e.env || ''), value: typeof e.value === 'string' ? e.value : '', secret: e.secret === undefined ? undefined : !!e.secret }));
+        const r = vaultfile.updateEntries(await unlock(), list);
+        if (!r.updated.length) return { updated: [], same: r.same };
+        const lines = r.updated.map(x => x.scope + ' · ' + x.key + ' · ' + x.env + (x.was === 'absent' ? t(' (new)', ' (nouvelle)') : t(' (replaced)', ' (remplacée)')));
+        if (!await confirm(name + t(' wants to replace values of the vault', ' veut remplacer des valeurs du coffre') + ': ' + r.updated.length, lines.slice(0, 14).join('\n') + (lines.length > 14 ? '\n…' : '') + t('\n\nThe old values are kept in the backups of the vault.', '\n\nLes anciennes valeurs restent dans les sauvegardes du coffre.'), t('Replace', 'Remplacer'))) throw Error(t('The user refused.', 'L’utilisateur a refusé.'));
+        await saveVault(r.payload);
+        await record?.('Vault: ' + r.updated.length + ' value(s) replaced by the plugin ' + plugin.id + ': ' + r.updated.map(x => x.scope + '/' + x.key + '/' + x.env).join(', '));
+        await push(false);
+        return { updated: r.updated, same: r.same };
+      },
       // names only (never a value): every scope, its keys, their environments, what is still to fill
       vaultInventory: async () => vaultfile.inventory(await unlock()),
       // keys to fill, without values (a template): what already has a value is never touched

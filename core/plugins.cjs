@@ -280,7 +280,7 @@ function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token }
   const decl = plugin.manifest.contributes.commands.find(c => c.id === command);
   if (!decl) return Promise.reject(Error('Unknown command of ' + plugin.id + ': ' + command));
   const granted = new Set(plugin.manifest.permissions || []);
-  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', secretGet: 'secrets', secretSet: 'secrets' };
+  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', vaultTargets: 'vault', vaultCompare: 'vault', vaultUpdate: 'vault', secretGet: 'secrets', secretSet: 'secrets' };
   return new Promise((resolve, reject) => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CORRAL_PLUGIN: plugin.id };
     delete env.NODE_TEST_CONTEXT; // a plugin is never a test file, even when Corral runs under node --test

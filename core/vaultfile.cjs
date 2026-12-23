@@ -197,6 +197,38 @@ function fillEntries(payload, list) {
 }
 const assertScope = s => { if (!/^[A-Za-z0-9._-]{1,100}$/.test(String(s))) throw Error('Invalid scope: shared or a repository name.'); };
 
+/**
+ * Compares values given from elsewhere (a forge variable, a key read on a provider) with the vault, without giving any
+ * value back: each { scope | repo, key, env, value } → 'same', 'different' or 'absent'. With repo, what that repository
+ * sees (shared, then its own); with scope, that entry only.
+ */
+function compareEntries(payload, list) {
+  return (list || []).map(d => {
+    assertKey(d.key); assertEnv(d.env);
+    let v;
+    if (d.repo) v = resolve(payload, d.repo, d.env).find(r => r.key === d.key)?.value;
+    else { if (d.scope !== 'shared') assertScope(d.scope); v = valueOf(bucket(normalize(payload), d.scope, false)?.[d.key], d.env); }
+    return { ...(d.repo ? { repo: d.repo } : { scope: d.scope }), key: d.key, env: d.env, state: v === undefined ? 'absent' : v === String(d.value ?? '') ? 'same' : 'different' };
+  });
+}
+
+/** Replaces values (a key rolled on its provider): { scope, key, env, value } each; a value equal to the one kept is left. */
+function updateEntries(payload, list) {
+  let next = normalize(payload);
+  const updated = [], same = [];
+  for (const d of list || []) {
+    assertKey(d.key); assertEnv(d.env);
+    if (d.scope !== 'shared') assertScope(d.scope);
+    if (typeof d.value !== 'string' || d.value === '') throw Error('A value is required.');
+    const cur = valueOf(bucket(next, d.scope, false)?.[d.key], d.env);
+    if (cur === d.value) { same.push({ scope: d.scope, key: d.key, env: d.env }); continue; }
+    const fresh = !bucket(next, d.scope, false)?.[d.key];
+    next = setEntry(next, d.scope, d.key, [d.env], d.value, fresh ? (d.secret ?? true) : undefined);
+    updated.push({ scope: d.scope, key: d.key, env: d.env, was: cur === undefined ? 'absent' : 'different' });
+  }
+  return { payload: next, updated, same };
+}
+
 /** Removes KEY in one environment, or entirely (env null). */
 function unsetEntry(payload, scope, key, env) {
   const next = structuredClone(normalize(payload));
@@ -349,5 +381,5 @@ function mergePayload(base, incoming, mode = 'keep') {
 module.exports = {
   TRANSPORT, exportSealed, importSealed, mergePayload,
   ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
-  setEntry, declareEntries, fillEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
+  setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
 };

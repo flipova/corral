@@ -555,6 +555,14 @@
     }
     return h('div', { class: 'stack' }, top, h('section', { class: 'panel scroll-x' }, h('table', { class: 'matrix' }, h('thead', null, h('tr', null, h('th', null, ''), ...ids.map(id => h('th', { title: checkTitle(id) }, h('span', null, checkTitle(id)))), h('th', null, ''))), body)));
   }
+  /** Edit a key: in one environment, or the same value in all of them; the value is asked next, hidden for a secret. */
+  async function editVaultKey(k) {
+    const has = ['dev', 'staging', 'prod'].filter(e => (k.envs || []).includes(e));
+    const label = e => e + (has.includes(e) ? '' : T(' (empty)', ' (vide)'));
+    const r = await ask({ title: t('vault.edit') + ' · ' + k.key, text: T('The value is asked next, hidden for a secret. The other environments keep theirs.', 'La valeur est demandée ensuite, masquée pour un secret. Les autres environnements gardent la leur.'), confirm: T('Next', 'Suivant'),
+      fields: [{ id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: T('All environments (the same value)', 'Tous les environnements (même valeur)') }, ...['dev', 'staging', 'prod'].map(e => ({ value: e, label: label(e) }))] }] });
+    if (r) post('vault:set', { scope: k.scope, key: k.key, env: r.env, plain: !k.secret });
+  }
 
   async function addEnvKey() {
     const r = await ask({ title: t('env.add'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'MY_KEY', mono: true, required: true, pattern: /^[A-Z_][A-Z0-9_]*$/i, patternHint: T('Letters, digits and _', 'Lettres, chiffres et _') }, { id: 'value', label: T('Value (empty for a secret: it is asked hidden)', 'Valeur (vide pour un secret : elle est demandée masquée)') }] });
@@ -618,7 +626,7 @@
         all ? h('td', { 'data-label': T('Scope', 'Portée') }, h('button', { class: 'tag action', onclick: () => { S.vaultScope = k.scope; S.resolved = null; render(); } }, scopeName(k.scope))) : null,
         h('td', { 'data-label': T('Kind', 'Nature') }, h('button', { class: 'tag action', onclick: () => post('vault:secret', { scope: k.scope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
         ...['dev', 'staging', 'prod'].map(e => cell(k, e)),
-        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => post('vault:set', { scope: k.scope, key: k.key, env: 'all', plain: !k.secret }), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))))))
+        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => editVaultKey(k), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))))))
       : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
     const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
     return h('div', { class: 'stack' },
@@ -899,7 +907,7 @@
     // fields: what the action asks first (a channel, a kind of version...), sent with its arguments
     let more = {};
     if (a.fields?.length) {
-      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, fields: a.fields.map(f => ({ ...f, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
+      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, fields: a.fields.map(f => ({ ...f, pattern: typeof f.pattern === 'string' ? safeRegex(f.pattern) : undefined, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
@@ -1165,12 +1173,14 @@
    * selection, and actions. An action of the header with `selection: true` gets the ids of the selected rows (ids,
    * comma-separated); an action of a row gets its id. Like the graph, its answer replaces the view in place.
    */
+  /** A pattern sent by a plugin (a string): a RegExp, or nothing when it does not compile. */
+  const safeRegex = p => { try { return new RegExp(p); } catch { return undefined; } };
   async function tableAction(tv, a, ids) {
     const key = callKey(a, ids);
     if (calling(tv, key)) return;
     let more = {};
     if (a.fields?.length) {
-      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
+      const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, pattern: typeof f.pattern === 'string' ? safeRegex(f.pattern) : undefined, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
@@ -1184,7 +1194,9 @@
     // filters of the view: { id, label, options: [{ value, label }] }, matched against row.facets[id] (a value or a list)
     tv.filter ||= {};
     const facet = (r, f) => { const v = r.facets?.[f.id]; return Array.isArray(v) ? v.map(String) : v == null ? [] : [String(v)]; };
-    const shown = (tv.rows || []).filter(r => (!q || cols.some(c => String(r.cells?.[c.id] ?? '').toLowerCase().includes(q))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
+    // a cell is a text, or { text, tone } shown as a coloured state (a matrix of states)
+    const cellText = (r, c) => { const v = r.cells?.[c.id]; return v && typeof v === 'object' ? String(v.text ?? '') : String(v ?? ''); };
+    const shown = (tv.rows || []).filter(r => (!q || cols.some(c => cellText(r, c).toLowerCase().includes(q))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
     const ids = [...tv.sel].filter(id => (tv.rows || []).some(r => r.id === id));
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
@@ -1201,7 +1213,7 @@
       h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), h('th', null, ''))),
       h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
-        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), String(r.cells?.[c.id] ?? '')) : c.state ? state(String(r.cells?.[c.id] ?? ''), r.tone || '') : String(r.cells?.[c.id] ?? ''))),
+        ...cols.map((c, i) => { const v = r.cells?.[c.id]; return h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, v && typeof v === 'object' ? (v.text ? state(String(v.text), v.tone || '') : h('span', { class: 'faint' }, '·')) : i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c)) : c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c)); }),
         h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head,
