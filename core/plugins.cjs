@@ -108,7 +108,7 @@ async function stampOf(dir) {
   return parts.join('|');
 }
 
-/** SHA-256 of the files of a plugin (names and contents, sorted; .git and node_modules left out). */
+/** SHA-256 of the files of a plugin (names and contents, sorted, text files with LF line ends; .git and node_modules left out). */
 async function integrity(dir) {
   const stamp = await stampOf(dir).catch(() => '');
   const known = integrityCache.get(dir);
@@ -117,6 +117,9 @@ async function integrity(dir) {
   if (stamp) integrityCache.set(dir, { stamp, value });
   return value;
 }
+// a text file counts with LF line ends: a checkout that turns them into CRLF (git on Windows) keeps the same SHA-256
+const TEXT = /\.(c?js|mjs|json|md|txt|ya?ml|css|html?|ts|svg|csv)$/i;
+const lf = (name, buf) => (TEXT.test(name) && buf.includes(13) ? Buffer.from(buf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8') : buf);
 async function hashOf(dir) {
   const hash = crypto.createHash('sha256');
   const walk = async rel => {
@@ -125,7 +128,7 @@ async function hashOf(dir) {
       if (e.name === '.git' || e.name === 'node_modules' || e.name === '.DS_Store') continue;
       const r = rel ? rel + '/' + e.name : e.name;
       if (e.isDirectory()) await walk(r);
-      else if (e.isFile()) { hash.update(r + '\0'); hash.update(await fs.readFile(path.join(dir, r))); hash.update('\0'); }
+      else if (e.isFile()) { hash.update(r + '\0'); hash.update(lf(r, await fs.readFile(path.join(dir, r)))); hash.update('\0'); }
     }
   };
   await walk('');
