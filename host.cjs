@@ -19,6 +19,7 @@ const starter = require('./core/starter.cjs');
 const envfile = require('./core/envfile.cjs');
 const vaultfile = require('./core/vaultfile.cjs');
 const conformity = require('./core/conformity.cjs');
+const ecosystem = require('./core/ecosystem.cjs');
 const cli = require('./core/cli.cjs');
 const { createFleetForge } = require('./core/fleetforge.cjs');
 const { createQueue, withFileLock, retryGitLock, staleGitLock } = require('./core/queue.cjs');
@@ -1531,6 +1532,39 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await record?.('Removed the plugin ' + p.id);
       out(t('Removed: ', 'Retiré : ') + p.id + t(' (copy in ', ' (copie dans ') + to + ')', 'ok');
       await postPlugins();
+    },
+    /** The map of the ecosystem (repos.deps.txt): checked against repos.txt, both put in release order with --fix, drawn and opened. */
+    async ecosystem(a, { out }) {
+      const w = needStarter();
+      const file = path.join(w.starter, ecosystem.FILE);
+      let deps = await starter.readText(file);
+      let repos = (await starter.readText(w.repos)) || '';
+      if (deps === null) {
+        // a first file from repos.txt: every repository, no dependency yet, to fill in
+        deps = '# The ecosystem: one repository per line, in release order. [deps=a, b] [kind=library|service|app|site|tool|content|other]\n' + starter.repos(repos).filter(r => r.kind === 'repo').map(r => r.name).join('\n') + '\n';
+        await starter.writeAtomic(file, deps);
+        out(t('Written: ', 'Écrit : ') + ecosystem.FILE + t(' (add the dependencies, then run it again)', ' (ajoutez les dépendances, puis relancez)'), 'ok');
+      }
+      if (a.flags.fix) {
+        const r = ecosystem.reorder(deps, repos);
+        await starter.writeAtomic(file, r.deps); await starter.writeAtomic(w.repos, r.repos);
+        deps = r.deps; repos = r.repos;
+        out(t('Both files are in release order.', 'Les deux fichiers sont dans l’ordre de release.'), 'ok');
+        await scanFleet();
+      }
+      const env = envfile.parse(envText);
+      const m = ecosystem.model(deps, repos, { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
+      for (const p of m.problems) out(p, 'bad');
+      for (const x of m.warnings) out(x, 'warn');
+      if (m.problems.length) return;
+      const title = (m.nodes[0]?.url.split('/').slice(-2, -1)[0] || env.CORRAL_ORG || 'Fleet') + ' ecosystem';
+      await starter.writeAtomic(path.join(w.starter, 'ECOSYSTEM.md'), ecosystem.markdown(m, { title }));
+      await fs.mkdir(path.join(w.starter, 'ecosystem'), { recursive: true });
+      const page = path.join(w.starter, 'ecosystem', 'index.html');
+      await starter.writeAtomic(page, ecosystem.html(m, { title }));
+      m.waves.forEach((wv, i) => out(t('Wave ', 'Vague ') + (i + 1) + ' : ' + wv.join(', '), 'info'));
+      out(t('Map: ', 'Carte : ') + 'ECOSYSTEM.md, ecosystem/index.html', 'ok');
+      if (!a.flags['no-open']) void vscode.env.openExternal(vscode.Uri.file(page));
     },
     async pluginLibrary(_a, { out }) {
       const dir = await fetchLibrary();
