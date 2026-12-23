@@ -63,8 +63,9 @@ body.compact .page { padding-top: 14px; } body.compact .rail-item { padding-top:
 .brand-logo { width: 22px; height: 22px; object-fit: contain; flex: none; border-radius: 4px; }
 
 * { box-sizing: border-box; }
+/* VS Code gives a webview body `padding: 0 20px`: the frame of Corral runs edge to edge */
 html, body { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--font); overflow: hidden; -webkit-font-smoothing: antialiased; }
+body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--font); overflow: hidden; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--accent)); outline-offset: 1px; }
 a { color: var(--vscode-textLink-foreground, var(--accent)); text-decoration: none; }

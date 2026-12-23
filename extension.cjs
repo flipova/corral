@@ -1244,7 +1244,9 @@ function activate(context) {
   const soloPending = new Map();
   const pluginPanels = new Map();
   async function openPluginView({ id, command, title, value }) {
-    const key = id + ':' + command;
+    // one tab per view of a plugin (its title), not per command: a command that shows the same view again (a fill from
+    // a review, a publish from a table) lands in the tab already open
+    const key = id + ':' + (value?.view?.title || command);
     let p = pluginPanels.get(key);
     if (p) { p.reveal(p.viewColumn, false); await p.webview.postMessage({ type: 'solo', id, command, title, value }).then(undefined, () => undefined); return; }
     p = vscode.window.createWebviewPanel('corral.plugin', title, { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true });
