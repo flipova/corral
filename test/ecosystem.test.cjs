@@ -44,7 +44,28 @@ test('ecosystem: the map links every repository to its forge, opened in a new ta
   assert.match(md, /click flipova_app "https:\/\/github.com\/flipova\/flipova.app" _blank/);
   assert.match(md, /1\. \[foundation\]\(https:\/\/github.com\/flipova\/foundation\)/);
   const html = eco.html(m);
-  assert.match(html, /target='_blank'/);
+  assert.match(html, /target="_blank"/);
   assert.match(html, /noopener/);
   assert.doesNotMatch(html.split('<script>')[1], /<\/script>[\s\S]*<script>/);
+});
+
+test('ecosystem: the links of the map never run under a card, and implied ones are not drawn', () => {
+  const deps = 'forge: https://github.com/flipova\na\nb\nc [deps=a]\nd [deps=a]\nx [deps=a, b, c, d]\ny [deps=a, b, c, d]\nz [deps=b]\nlonely\n';
+  const repos = 'a\nb\nc\nd\nx\ny\nz\nlonely\n';
+  const m = eco.model(deps, repos);
+  const g = eco.layout(m);
+  // x and y need the same ones and nothing needs them: one frame; a is implied through c and d
+  assert.equal(g.frames.length, 1);
+  assert.equal(g.implied, 2);
+  const inside = (px, py) => g.cards.some((c) => px > c.x + 1 && px < c.x + g.W - 1 && py > c.y + 1 && py < c.y + g.H - 1);
+  for (const l of g.links) {
+    // walk the path: every point of every straight stretch stays outside the cards
+    let x = 0; let y = 0;
+    for (const [, cmd, args] of l.d.matchAll(/([MHVQ])([^MHVQ]*)/g)) {
+      const n = args.trim().split(/[ ,]+/).map(Number);
+      const to = cmd === 'M' ? [n[0], n[1]] : cmd === 'H' ? [n[0], y] : cmd === 'V' ? [x, n[0]] : [n[2], n[3]];
+      if (cmd !== 'M') for (let t = 0; t <= 1; t += 0.05) assert.ok(!inside(x + (to[0] - x) * t, y + (to[1] - y) * t), `${l.from} -> ${l.to} runs under a card`);
+      [x, y] = to;
+    }
+  }
 });

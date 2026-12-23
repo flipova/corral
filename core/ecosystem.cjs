@@ -187,72 +187,203 @@ function markdown(m, { title = 'Ecosystem' } = {}) {
 }
 
 /**
- * The HTML page: a mind map laid out left to right by wave (what is released first on the left), each repository a card
- * that opens it on the forge in a new tab, the links drawn as curves; hovering a card lights what it needs and what needs
- * it. The order of release is listed beside it. One file, no network, light and dark.
+ * The geometry of the map, computed once (here, not in the page): a layered drawing, one column per wave, kept quiet.
+ *   - only the links that matter are drawn: a dependency already reached through another one (foundation, needed by
+ *     flipova.frontend, which flipova.app needs) is implied, not drawn; it stays in the tooltip and in the tables
+ *   - repositories of one wave that need exactly the same ones and that nothing needs (the apps and sites) share a
+ *     frame: one link per dependency reaches the frame instead of one per card
+ *   - a link that skips a wave gets a waypoint with a slot of its own in that column: no link runs under a card
+ *   - the order inside each column is improved by sweeps (each one moves to the mean position of its neighbours)
+ *   - links leave on the right, turn in the gap between two columns on a track of their own (one per sender, in the
+ *     order of the senders, so they never overlap), and enter on the left; corners are rounded
+ *   - the repositories with no link yet stand in a grid after the last wave
+ */
+function layout(m, { W = 216, H = 56, GAP = 14, LANE = 120, TOP = 46, LEFT = 24, PER = 8, PAD = 10 } = {}) {
+  const linked = m.nodes.filter((n) => !n.isolated);
+  const by = Object.fromEntries(m.nodes.map((n) => [n.name, n]));
+  const deps = Object.fromEntries(linked.map((n) => [n.name, n.deps.filter((d) => by[d])]));
+  const reach = (n, seen = new Set()) => { for (const d of deps[n] || []) if (!seen.has(d)) { seen.add(d); reach(d, seen); } return seen; };
+  // transitive reduction: keep a dependency only when no other dependency already leads to it
+  const direct = Object.fromEntries(linked.map((n) => [n.name, deps[n.name].filter((d) => !deps[n.name].some((o) => o !== d && reach(o).has(d)))]));
+  // frames: leaves of one wave with the same direct dependencies
+  const unitOf = {}; const units = {};
+  for (const n of linked) {
+    const key = !n.dependents.length && direct[n.name].length ? `${n.wave}|${[...direct[n.name]].sort().join(',')}` : n.name;
+    (units[key] ||= { id: key, members: [], wave: n.wave }).members.push(n.name);
+    unitOf[n.name] = key;
+  }
+  for (const u of Object.values(units)) if (u.members.length === 1 && u.id !== u.members[0]) { delete units[u.id]; units[u.members[0]] = { id: u.members[0], members: u.members, wave: u.wave }; unitOf[u.members[0]] = u.members[0]; }
+  const cols = m.waves.map(() => []);
+  for (const n of linked) { const u = units[unitOf[n.name]]; if (!cols[u.wave].includes(u.id)) cols[u.wave].push(u.id); }
+  const pairs = [...new Set(linked.flatMap((n) => direct[n.name].map((d) => `${unitOf[d]}\u0000${unitOf[n.name]}`)))].map((k) => k.split('\u0000'));
+  const chains = pairs.map(([a, b]) => {
+    const ids = [a];
+    for (let w = units[a].wave + 1; w < units[b].wave; w++) { const id = `\u00b7${a}>${b}@${w}`; cols[w].push(id); ids.push(id); }
+    ids.push(b);
+    return { from: a, to: b, ids };
+  });
+  const prev = new Map(); const next = new Map();
+  const add = (map, k, v) => (map.get(k) || map.set(k, []).get(k)).push(v);
+  for (const c of chains) for (let i = 0; i + 1 < c.ids.length; i++) { add(next, c.ids[i], c.ids[i + 1]); add(prev, c.ids[i + 1], c.ids[i]); }
+  const rank = () => { const r = {}; cols.forEach((col) => col.forEach((id, i) => { r[id] = i; })); return r; };
+  const crossings = () => {
+    const r = rank(); let n = 0;
+    for (let w = 0; w + 1 < cols.length; w++) {
+      const segs = cols[w].flatMap((u) => (next.get(u) || []).map((v) => [r[u], r[v]]));
+      for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) if ((segs[i][0] - segs[j][0]) * (segs[i][1] - segs[j][1]) < 0) n++;
+    }
+    return n;
+  };
+  let best = cols.map((c) => [...c]); let bestN = crossings();
+  for (let sweep = 0; sweep < 16; sweep++) {
+    const down = sweep % 2 === 0;
+    const order = down ? cols.map((_, i) => i).slice(1) : cols.map((_, i) => i).slice(0, -1).reverse();
+    for (const w of order) {
+      const r = rank(); const near = down ? prev : next;
+      const bary = (id) => { const ns = near.get(id) || []; return ns.length ? ns.reduce((acc, x) => acc + r[x], 0) / ns.length : r[id]; };
+      cols[w].sort((x, y) => bary(x) - bary(y) || r[x] - r[y]);
+    }
+    const n = crossings();
+    if (n < bestN) { bestN = n; best = cols.map((c) => [...c]); }
+  }
+  best.forEach((c, i) => { cols[i] = c; });
+  const isWay = (id) => id.startsWith('\u00b7');
+  const box = {}; const cards = []; const frames = [];
+  let height = 0;
+  cols.forEach((col, w) => {
+    let y = TOP; const x = LEFT + w * (W + LANE);
+    for (const id of col) {
+      if (isWay(id)) { box[id] = { x, y, h: 16 }; y += 16 + GAP; continue; }
+      const u = units[id];
+      if (u.members.length > 1) {
+        const h = u.members.length * (H + GAP) - GAP + PAD * 2;
+        box[id] = { x: x - PAD, y, h, w: W + PAD * 2 };
+        frames.push({ x: x - PAD, y, w: W + PAD * 2, h, members: u.members });
+        u.members.forEach((n, i) => cards.push({ name: n, x, y: y + PAD + i * (H + GAP) }));
+        y += h + GAP;
+      } else {
+        box[id] = { x, y, h: H };
+        cards.push({ name: id, x, y });
+        y += H + GAP;
+      }
+    }
+    height = Math.max(height, y);
+  });
+  const titles = cols.map((_, w) => ({ x: LEFT + w * (W + LANE), y: 16, text: `Wave ${w + 1}` }));
+  // the unlinked ones, in a grid under the waves (as many columns as waves, three at least)
+  const across = Math.max(3, cols.length);
+  const below = height + 30;
+  if (m.isolated.length) titles.push({ x: LEFT, y: below - 4, text: 'Not linked yet' });
+  m.isolated.forEach((n, i) => {
+    const c = i % across; const r = Math.floor(i / across);
+    cards.push({ name: n, x: LEFT + c * (W + LANE), y: below + 26 + r * (H + GAP) });
+  });
+  if (m.isolated.length) height = below + 26 + Math.ceil(m.isolated.length / across) * (H + GAP);
+  const ncols = Math.max(cols.length, m.isolated.length ? across : 0);
+  const right = (id) => (box[id].w ? box[id].x + box[id].w : box[id].x + W);
+  const mid = (id) => box[id].y + box[id].h / 2;
+  // a track per sender in each gap, in the order of the senders
+  const track = {};
+  for (let w = 0; w + 1 < cols.length; w++) {
+    const senders = cols[w].filter((id) => (next.get(id) || []).length);
+    const x0 = LEFT + w * (W + LANE) + W + PAD;
+    const room = LANE - PAD * 2;
+    senders.forEach((id, i) => { track[id] = x0 + (room * (i + 1)) / (senders.length + 1); });
+  }
+  const R = 8;
+  const turn = (x, y1, y2) => {
+    if (Math.abs(y2 - y1) < 1) return '';
+    const sg = Math.sign(y2 - y1); const r = Math.min(R, Math.abs(y2 - y1) / 2);
+    return ` H${(x - r).toFixed(1)} Q${x.toFixed(1)},${y1.toFixed(1)} ${x.toFixed(1)},${(y1 + sg * r).toFixed(1)} V${(y2 - sg * r).toFixed(1)} Q${x.toFixed(1)},${y2.toFixed(1)} ${(x + r).toFixed(1)},${y2.toFixed(1)}`;
+  };
+  // where each link enters: spread along the left side of its target, in the order of the links above it, so two
+  // links never share the last stretch
+  const entry = {};
+  const into = {};
+  for (const c of chains) { const last = c.ids[c.ids.length - 1]; (into[last] ||= []).push(c); }
+  for (const [id, list] of Object.entries(into)) {
+    const from = (c) => mid(c.ids[c.ids.length - 2]);
+    list.sort((p, q) => from(p) - from(q));
+    const top = box[id].y + (box[id].h > H ? PAD : 0); const h = box[id].h > H ? box[id].h - PAD * 2 : box[id].h;
+    list.forEach((c, i) => { entry[c.ids.join('>')] = top + (h * (i + 1)) / (list.length + 1); });
+  }
+  const links = chains.map((c) => {
+    let y = mid(c.ids[0]);
+    let d = `M${right(c.ids[0]).toFixed(1)},${y.toFixed(1)}`;
+    for (let i = 0; i + 1 < c.ids.length; i++) {
+      const u = c.ids[i]; const v = c.ids[i + 1];
+      const last = i + 2 === c.ids.length;
+      const y2 = last ? entry[c.ids.join('>')] : mid(v);
+      d += turn(track[u], y, y2);
+      d += isWay(v) ? ` H${(box[v].x + W).toFixed(1)}` : ` H${box[v].x.toFixed(1)}`;
+      y = y2;
+    }
+    return { from: units[c.from].members, to: units[c.to].members, d };
+  });
+  return { width: LEFT * 2 + Math.max(1, ncols) * (W + LANE) - LANE + PAD, height: height + 16, W, H, cards, frames, links, titles, crossings: bestN, implied: linked.reduce((acc, n) => acc + deps[n.name].length - direct[n.name].length, 0) };
+}
+
+/**
+ * The HTML page, in the sober style of Flipova: a quiet ground, white cards with a hairline, the brand blue only for
+ * what the reader points at. The map reads left to right in the order of release; each card opens its repository in
+ * a new tab; pointing at a card lights what it needs and what needs it. The release order is listed beside it.
+ * One file, no network, light and dark.
  */
 function html(m, { title = 'Ecosystem' } = {}) {
-  const data = JSON.stringify({ nodes: m.nodes, edges: m.edges, waves: m.waves, isolated: m.isolated }).replace(/</g, '\\u003c');
+  const g = layout(m);
+  const by = Object.fromEntries(m.nodes.map((n) => [n.name, n]));
+  const card = (c) => {
+    const n = by[c.name];
+    const attrs = n.url ? ` href="${esc(n.url)}" target="_blank" rel="noopener noreferrer"` : '';
+    const meta = [`#${n.step}`, n.kind !== 'other' ? n.kind : '', n.deps.length ? `needs ${n.deps.length}` : '', n.enabled ? '' : 'disabled'].filter(Boolean).join(' · ');
+    const tip = [n.deps.length ? `Needs: ${n.deps.join(', ')}` : 'Needs nothing in the ecosystem', n.dependents.length ? `Needed by: ${n.dependents.join(', ')}` : '', n.note].filter(Boolean).join('\n');
+    return `<a class="card${n.enabled ? '' : ' off'}${n.isolated ? ' iso' : ''}" data-name="${esc(n.name)}" style="left:${c.x}px;top:${c.y}px"${attrs} title="${esc(tip)}"><strong>${esc(n.name)}</strong><small>${esc(meta)}</small></a>`;
+  };
+  const link = (n) => (by[n]?.url ? `<a href="${esc(by[n].url)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>` : esc(n));
+  const rel = JSON.stringify(Object.fromEntries(m.nodes.map((n) => [n.name, { deps: n.deps, dependents: n.dependents }]))).replace(/</g, '\\u003c');
+  let step = 0;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
 <style>
-:root{color-scheme:light dark;--bg:#f7f7f9;--card:#fff;--fg:#1c1e24;--muted:#626876;--line:#dfe1e7;--edge:#b8bcc8;--hot:#000091;
---library:#3b5bdb;--service:#0b7a75;--app:#9c36b5;--site:#e8590c;--tool:#5c940d;--content:#c2255c;--other:#868e96}
-@media(prefers-color-scheme:dark){:root{--bg:#121318;--card:#1b1d24;--fg:#e9eaee;--muted:#9aa0ad;--line:#2b2e38;--edge:#454a58;--hot:#8c9cff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:24px 28px 8px}h1{margin:0 0 4px;font-size:22px}header p{margin:0;color:var(--muted)}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;padding:12px 28px 40px}
-@media(max-width:980px){.layout{grid-template-columns:1fr}}
-.board{position:relative;overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--card);min-height:320px}
-.stage{position:relative}svg{position:absolute;inset:0;pointer-events:none}
-.col-title{position:absolute;top:12px;font-size:12px;font-weight:600;color:var(--muted)}
-a.node{position:absolute;display:block;width:200px;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-decoration:none;
-box-shadow:0 1px 2px rgba(0,0,0,.05);border-left:4px solid var(--k);transition:box-shadow .15s,transform .15s,opacity .15s}
-a.node:hover,a.node:focus-visible{box-shadow:0 6px 18px rgba(0,0,0,.12);transform:translateY(-1px);outline:none}
-a.node strong{display:block;font-size:13px;overflow-wrap:anywhere}a.node small{color:var(--muted);font-size:11.5px}
-a.node.off{opacity:.55;border-style:dashed}a.node.iso-node{border-left-color:var(--line)}.dim a.node:not(.lit){opacity:.28}.dim path:not(.lit){opacity:.12}
-path{fill:none;stroke:var(--edge);stroke-width:1.6}path.lit{stroke:var(--hot);stroke-width:2.4}
-aside{display:flex;flex-direction:column;gap:14px}.panel{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:14px 16px}
-.panel h2{margin:0 0 8px;font-size:14px}ol{margin:0;padding-left:20px}ol li{margin:3px 0}ol a,.iso a{color:inherit}
-.wave{color:var(--muted);font-size:12px;margin:10px 0 2px}.iso{display:flex;flex-wrap:wrap;gap:6px}
-.iso a{display:inline-block;padding:3px 9px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-size:12.5px}
-.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+:root{color-scheme:light dark;--ground:#fafafa;--card:#ffffff;--ink:#14161c;--muted:#5d6370;--line:#e6e7eb;--wire:#c9ccd3;--accent:#000091;--soft:rgba(0,0,145,.07)}
+@media(prefers-color-scheme:dark){:root{--ground:#101114;--card:#17181d;--ink:#eceef2;--muted:#9aa0ad;--line:#262830;--wire:#3a3d47;--accent:#8c9cff;--soft:rgba(140,156,255,.12)}}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--ground);color:var(--ink);font:14px/1.55 Inter,"Segoe UI",system-ui,-apple-system,sans-serif}
+header{max-width:1440px;margin:0 auto;padding:36px 32px 12px}h1{margin:0 0 6px;font:700 28px/1.15 Lexend,Inter,system-ui,sans-serif;letter-spacing:-.02em}
+header p{margin:0;color:var(--muted);max-width:70ch}
+.layout{max-width:1440px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;padding:16px 32px 48px}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}}
+.board{overflow:auto;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.stage{position:relative;width:${g.width}px;height:${g.height}px}
+svg{position:absolute;inset:0;overflow:visible}path{fill:none;stroke:var(--wire);stroke-width:1.5;transition:stroke .15s,opacity .15s}
+.title{position:absolute;font-size:12px;color:var(--muted)}.frame{position:absolute;border:1px solid var(--line);border-radius:18px;background:var(--ground)}
+a.card{position:absolute;width:${g.W}px;height:${g.H}px;padding:9px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);text-decoration:none;
+display:flex;flex-direction:column;justify-content:center;transition:border-color .15s,box-shadow .15s,opacity .15s}
+a.card strong{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}a.card small{color:var(--muted);font-size:12px}
+a.card:hover,a.card:focus-visible{border-color:var(--accent);box-shadow:0 6px 20px rgba(20,22,28,.08);outline:none}
+a.card.off{border-style:dashed}a.card.iso{background:transparent}
+.lit-mode a.card:not(.lit){opacity:.3}.lit-mode path:not(.lit){opacity:.15}.lit-mode path.lit{stroke:var(--accent);stroke-width:2}.lit-mode a.card.lit{border-color:var(--accent);background:var(--soft)}
+aside{display:flex;flex-direction:column;gap:16px}.panel{border:1px solid var(--line);border-radius:20px;background:var(--card);padding:18px 20px}
+.panel h2{margin:0 0 10px;font:600 15px/1.3 Lexend,Inter,system-ui,sans-serif}.wave{font-size:12px;color:var(--muted);margin:12px 0 4px}.wave:first-of-type{margin-top:0}
+ol{margin:0;padding-left:22px}li{margin:3px 0}.panel a{color:inherit;text-underline-offset:3px;text-decoration-color:var(--line)}.panel a:hover{color:var(--accent);text-decoration-color:currentColor}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips a,.chips span{padding:3px 10px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;text-decoration:none}
 </style></head><body>
-<header><h1>${esc(title)}</h1><p>Read from repos.deps.txt. Left to right: the order of release. Each card opens its repository in a new tab.</p></header>
-<div class="layout"><div class="board"><div class="stage" id="stage"><svg id="edges"></svg></div></div>
-<aside><div class="panel"><h2>Release order</h2><div id="order"></div></div>
-<div class="panel"><h2>Not linked yet</h2><div class="iso" id="iso"></div></div>
-<div class="panel"><h2>Kinds</h2><div class="legend" id="legend"></div></div></aside></div>
+<header><h1>${esc(title)}</h1><p>Read from repos.deps.txt. Left to right, the order of release: a wave goes after the one before it, its repositories side by side. Each card opens its repository in a new tab. A link already implied by another one is not drawn (see the tooltip); repositories that need the same ones share a frame.</p></header>
+<div class="layout"><div class="board"><div class="stage" id="stage">
+${g.frames.map((f) => `<div class="frame" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px"></div>`).join('')}
+<svg width="${g.width}" height="${g.height}" aria-hidden="true">${g.links.map((l) => `<path d="${l.d}" data-a="${esc(l.from.join(' '))}" data-b="${esc(l.to.join(' '))}"/>`).join('')}</svg>
+${g.titles.filter((t) => t.text).map((t) => `<div class="title" style="left:${t.x}px;top:${t.y}px">${esc(t.text)}</div>`).join('\n')}
+${g.cards.map(card).join('\n')}
+</div></div>
+<aside><div class="panel"><h2>Release order</h2>${m.waves.map((w, i) => `<div class="wave">Wave ${i + 1}</div><ol start="${step + 1}">${w.map((n) => { step++; return `<li>${link(n)}</li>`; }).join('')}</ol>`).join('')}</div></aside></div>
 <script>
-const M=${data};const W=200,H=58,GX=80,GY=16,TOP=44,LEFT=20;
-const stage=document.getElementById('stage'),svg=document.getElementById('edges');
-const pos={};const cols=M.waves;let height=0;
-cols.forEach((names,c)=>{const t=document.createElement('div');t.className='col-title';t.style.left=(LEFT+c*(W+GX))+'px';t.textContent='Wave '+(c+1);stage.appendChild(t);
-names.forEach((n,r)=>{pos[n]={x:LEFT+c*(W+GX),y:TOP+r*(H+GY)};height=Math.max(height,TOP+(r+1)*(H+GY));});});
-// the repositories with no link yet: on the board too, in columns of 8 after the last wave
-const PER=8;M.isolated.forEach((n,i)=>{const c=cols.length+Math.floor(i/PER),r=i%PER;if(r===0){const t=document.createElement('div');t.className='col-title';t.style.left=(LEFT+c*(W+GX))+'px';t.textContent=i===0?'Not linked yet':'';stage.appendChild(t);}
-pos[n]={x:LEFT+c*(W+GX),y:TOP+r*(H+GY)};height=Math.max(height,TOP+(r+1)*(H+GY));});
-const ncols=cols.length+Math.ceil(M.isolated.length/PER);
-const byName=Object.fromEntries(M.nodes.map(n=>[n.name,n]));
-const link=(nd,el)=>{if(nd.url){el.href=nd.url;el.target='_blank';el.rel='noopener noreferrer';}return el;};
-for(const n of Object.keys(pos)){const nd=byName[n];const a=link(nd,document.createElement('a'));a.className='node'+(nd.enabled?'':' off');a.dataset.name=n;
-a.style.cssText='left:'+pos[n].x+'px;top:'+pos[n].y+'px;--k:var(--'+nd.kind+')';
-a.innerHTML='<strong></strong><small></small>';if(nd.isolated)a.classList.add('iso-node');a.firstChild.textContent=n;a.lastChild.textContent='#'+nd.step+' · '+nd.kind+(nd.deps.length?' · needs '+nd.deps.length:'')+(nd.enabled?'':' · disabled');
-a.title=(nd.deps.length?'Needs: '+nd.deps.join(', '):'Needs nothing')+'\\n'+(nd.dependents.length?'Needed by: '+nd.dependents.join(', '):'Needed by nothing')+(nd.note?'\\n'+nd.note:'');stage.appendChild(a);}
-const width=LEFT*2+Math.max(1,ncols)*(W+GX)-GX;stage.style.width=width+'px';stage.style.height=(height+20)+'px';svg.setAttribute('width',width);svg.setAttribute('height',height+20);
-const paths=M.edges.map(([a,b])=>{const p=document.createElementNS('http://www.w3.org/2000/svg','path');const s=pos[a],e=pos[b];if(!s||!e)return null;
-const x1=s.x+W,y1=s.y+H/2,x2=e.x,y2=e.y+H/2,dx=Math.max(40,(x2-x1)/2);p.setAttribute('d','M'+x1+','+y1+' C'+(x1+dx)+','+y1+' '+(x2-dx)+','+y2+' '+x2+','+y2);p.dataset.a=a;p.dataset.b=b;svg.appendChild(p);return p;}).filter(Boolean);
-const up=(n,s=new Set())=>{for(const d of byName[n].deps)if(!s.has(d)){s.add(d);up(d,s);}return s;};const down=(n,s=new Set())=>{for(const d of byName[n].dependents)if(!s.has(d)){s.add(d);down(d,s);}return s;};
-stage.addEventListener('mouseover',e=>{const a=e.target.closest('a.node');if(!a)return;const n=a.dataset.name;const lit=new Set([n,...up(n),...down(n)]);
-stage.classList.add('dim');stage.querySelectorAll('a.node').forEach(x=>x.classList.toggle('lit',lit.has(x.dataset.name)));paths.forEach(p=>p.classList.toggle('lit',lit.has(p.dataset.a)&&lit.has(p.dataset.b)));});
-stage.addEventListener('mouseleave',()=>{stage.classList.remove('dim');stage.querySelectorAll('.lit').forEach(x=>x.classList.remove('lit'));});
-const order=document.getElementById('order');cols.forEach((names,c)=>{const h=document.createElement('div');h.className='wave';h.textContent='Wave '+(c+1);order.appendChild(h);
-const ol=document.createElement('ol');ol.start=byName[names[0]].step;names.forEach(n=>{const li=document.createElement('li');const a=link(byName[n],document.createElement('a'));a.textContent=n;li.appendChild(a);ol.appendChild(li);});order.appendChild(ol);});
-const iso=document.getElementById('iso');M.isolated.forEach(n=>{const a=link(byName[n],document.createElement('a'));a.textContent=n;iso.appendChild(a);});if(!M.isolated.length)iso.textContent='·';
-const kinds=[...new Set(M.nodes.map(n=>n.kind))];document.getElementById('legend').innerHTML=kinds.map(k=>'<span><i style="background:var(--'+k+')"></i>'+k+'</span>').join('');
+const R=${rel};const stage=document.getElementById('stage');
+const walk=(n,k,s=new Set())=>{for(const x of (R[n]||{})[k]||[])if(!s.has(x)){s.add(x);walk(x,k,s);}return s;};
+stage.addEventListener('mouseover',e=>{const c=e.target.closest('a.card');if(!c)return;const n=c.dataset.name;const lit=new Set([n,...walk(n,'deps'),...walk(n,'dependents')]);
+stage.classList.add('lit-mode');stage.querySelectorAll('a.card').forEach(x=>x.classList.toggle('lit',lit.has(x.dataset.name)));const any=v=>v.split(' ').some(x=>lit.has(x));stage.querySelectorAll('path').forEach(p=>p.classList.toggle('lit',any(p.dataset.a)&&any(p.dataset.b)));});
+stage.addEventListener('mouseleave',()=>{stage.classList.remove('lit-mode');stage.querySelectorAll('.lit').forEach(x=>x.classList.remove('lit'));});
 </script></body></html>
 `;
 }
 
-module.exports = { FILE, KINDS, parse, releaseOrder, check, reorder, model, markdown, html, urlOf };
+module.exports = { FILE, KINDS, parse, releaseOrder, check, reorder, model, layout, markdown, html, urlOf };

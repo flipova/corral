@@ -121,6 +121,22 @@ const CorralGraph = (() => {
     const pts = [[x1, y1], [ox, y1], [ox, cy], [ix, cy], [ix, y2], [x2, y2]];
     return rounded(pts, r);
   }
+  /**
+   * The path of a wire that crosses columns through free slots its plugin reserved: `slots` are [x, y, width], each a
+   * horizontal run left free between the boxes of a column. Between two runs (and the ends) the wire is a curve that
+   * stays in the gap between columns, so it never goes over a box.
+   */
+  function through(x1, y1, slots, x2, y2) {
+    const pts = [[x1, y1], ...slots.flatMap(([x, y, w]) => [[x, y], [x + w, y]]), [x2, y2]];
+    let d = `M${x1},${y1}`;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      if (i % 2 === 0) { d += ` L${bx},${by}`; continue; } // the run through a slot
+      const k = Math.max(18, (bx - ax) / 2);
+      d += ` C${ax + k},${ay} ${bx - k},${by} ${bx},${by}`;
+    }
+    return d;
+  }
   function rounded(pts, r) {
     let d = `M${pts[0][0]},${pts[0][1]}`;
     for (let i = 1; i < pts.length - 1; i++) {
@@ -144,6 +160,6 @@ const CorralGraph = (() => {
     }
     return n;
   }
-  return { reads, labels, order, template, ready, normalize, batch, layers, ports, route, rounded, crossings };
+  return { reads, labels, order, template, ready, normalize, batch, layers, ports, route, through, rounded, crossings };
 })();
 if (typeof module !== 'undefined') module.exports = CorralGraph;

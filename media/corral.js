@@ -881,6 +881,12 @@
     post('plugin:call', { id: g.editor.plugin, command, args: { repo: g.repo, ...args } });
     if (g.busy) render();
   }
+  /** An action of a plugin's graph (a button of the view or of a node): its command runs, its answer redraws the view. */
+  async function graphAction(g, a) {
+    if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
+    g.busy = true; render();
+    post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, args: { repo: g.repo, ...(a.args || {}) } });
+  }
   function graphChange(g, fn, focus) {
     if (!g.model) return;
     const next = clone(g.model);
@@ -1017,6 +1023,8 @@
       wires.replaceChildren(...list.map(([a, b], i) => {
         const [dy1, dy2] = off.get(i);
         const x1 = P[a][0] + W, y1 = P[a][1] + H / 2 + dy1, x2 = P[b][0], y2 = P[b][1] + H / 2 + dy2;
+        const via = Object.keys(g.pos).every(id => !g.base?.[id] || g.pos[id] === g.base[id]) ? g.via?.[a + '>' + b] : null; // a node moved: the reserved slots no longer hold
+        if (via?.length && G2.through) return el('path', { d: G2.through(x1, y1, via, x2, y2), class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
         const boxes = all.filter(([id]) => id !== a && id !== b).map(([, bx]) => bx);
         const d = G2.route(x1, y1, x2, y2, boxes, lane);
         if (d.includes('Q')) lane = (lane + 1) % 5;
@@ -1101,7 +1109,10 @@
       h('div', { class: 'row' }, h('strong', { class: 'mono' }, say(picked.label)), picked.at ? h('span', { class: 'faint small' }, (g.model?.stages?.[picked.at.stage]?.name || '') + (picked.at.lane ? ' · ' + picked.at.lane : '')) : null, h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
       d.what && d.what !== picked.label ? h('p', { class: 'muted small', style: 'margin:0' }, d.what) : null,
       picked.at?.own === 'stage' && picked.at.lane ? h('p', { class: 'small faint', style: 'margin:0' }, T('Shared by every lane of the track.', 'Partagée par toutes les voies de la piste.')) : null,
-      editable && picked.at ? graphStepPanel(g, picked) : h('div', { class: 'stack sm' }, d.how ? h('pre', { class: 'gv-code' }, d.how) : null),
+      editable && picked.at ? graphStepPanel(g, picked) : h('div', { class: 'stack sm' }, d.how ? h('pre', { class: 'gv-code' }, d.how) : null,
+        d.url || (picked.actions || []).length ? h('div', { class: 'row wrap' },
+          ...(picked.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: g.busy })),
+          d.url ? btn(T('Open on the forge', 'Ouvrir sur la forge'), () => post('open:url', { url: d.url }), { small: true, icon: 'external' }) : null) : null),
       h('div', { class: 'small faint' }, T('Incoming: ', 'Entrées : ') + g.edges.filter(e => e[1] === picked.id).length + T(' · outgoing: ', ' · sorties : ') + g.edges.filter(e => e[0] === picked.id).length))
       : pickedGroup && editable ? h('aside', { class: 'gv-side' }, h('div', { class: 'row' }, h('strong', null, say(pickedGroup.label)), h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), graphGroupPanel(g, pickedGroup)) : null;
     const close = async () => { if (g.dirty && !await ask({ title: T('Close the graph?', 'Fermer le graphe ?'), text: T('The changes are not written into ci/ci.yml.', 'Les modifications ne sont pas écrites dans ci/ci.yml.'), confirm: T('Close', 'Fermer'), danger: true })) return; S.graph = null; render(); };
@@ -1114,7 +1125,8 @@
           if (r && !g.model.stages.some(s => s.name === r.a)) graphChange(g, m => { m.stages.push({ name: r.a, steps: { deliver: { skip: T('nothing to deliver yet', 'rien à livrer pour l’instant') } } }); });
         }, { icon: 'plus', small: true }) : null,
         editable && g.undo?.length ? btn('', undo, { icon: 'refresh', small: true, kind: 'quiet', title: T('Undo (Ctrl+Z)', 'Annuler (Ctrl+Z)') }) : null,
-        btn(T('Fit', 'Ajuster'), fit, { icon: 'compass', small: true }), btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = {}; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
+        ...(g.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: g.busy, title: a.title ? say(a.title) : undefined })),
+        btn(T('Fit', 'Ajuster'), fit, { icon: 'compass', small: true }), btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = { ...(g.base || {}) }; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
         g.file ? btn(T('Open ci/ci.yml', 'Ouvrir ci/ci.yml'), () => post('open:workspaceFile', { file: g.file }), { icon: 'edit', small: true }) : null,
         editable && g.dirty ? btn(T('Discard', 'Abandonner'), () => { g.undo = []; graphCall(g, 'graph'); }, { small: true }) : null,
         editable ? btn(T('Write ci/ci.yml', 'Écrire ci/ci.yml'), () => graphCall(g, 'apply', { model: JSON.stringify(g.model) }), { icon: 'check', small: true, kind: 'primary', disabled: !g.dirty || !!g.problems?.length || g.busy }) : null,
@@ -1403,14 +1415,14 @@
           if (m.error) { g.busy = false; render(); break; }
           if (v?.kind === 'graph' && v.repo === g.repo) {
             const keep = { pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
-            S.graph = { ...v, ...keep, pos: { ...(v.pos || {}), ...keep.pos } };
+            S.graph = { ...v, ...keep, source: g.source, base: v.pos || {}, pos: { ...(v.pos || {}), ...keep.pos } };
             if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
             render();
           }
           break;
         }
         S.pluginResult = m;
-        if (v?.kind === 'graph') { S.graph = { ...v, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (S.screen === 'plugins') render();
+        if (v?.kind === 'graph') { S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (S.screen === 'plugins') render();
         break;
       }
       case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;

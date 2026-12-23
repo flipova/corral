@@ -642,6 +642,19 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         return JSON.parse(JSON.stringify(p));
       },
       vaultKeys: async ({ repo }) => { starter.assertName(repo); const payload = await unlock(); const keys = {}; for (const e of ['dev', 'staging', 'prod']) for (const r of vaultfile.resolve(payload, repo, e)) (keys[r.key] ||= { secret: !!r.secret, envs: [] }).envs.push(e); return keys; },
+      // the map of the ecosystem (repos.deps.txt checked against repos.txt): nodes, waves, links, forge addresses
+      ecosystem: async () => {
+        const w = needStarter();
+        const deps = await starter.readText(path.join(w.starter, ecosystem.FILE));
+        if (deps === null) throw Error(t('No repos.deps.txt yet: corral ecosystem writes a first one.', 'Pas encore de repos.deps.txt : corral ecosystem en écrit un premier.'));
+        const env = envfile.parse(envText);
+        const m = ecosystem.model(deps, (await starter.readText(w.repos)) || '', { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
+        await scanFleet();
+        const dirs = Object.fromEntries(fleet.map(r => [r.name, { dir: r.dir, cloned: r.cloned }]));
+        return { ...m, nodes: m.nodes.map(n => ({ ...n, dir: dirs[n.name]?.dir || null, cloned: !!dirs[n.name]?.cloned })) };
+      },
+      // the release state of a repository: latest version, commits since, the advised bump and the next versions
+      releaseInfo: async ({ repo }) => repotools.releaseInfo(repoDir(String(repo)), { published: publishedCache.get(repoDir(String(repo))) }),
       run: async ({ line }) => { const lines = []; await executeNow(String(line), (x, tone) => { lines.push(x); out(x, tone); }); return lines; },
       storageGet: async ({ key }) => { const data = await fs.readFile(path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'), 'utf8').then(JSON.parse).catch(() => ({})); return data[key] ?? null; },
       storageSet: async ({ key, value }) => { const file = path.join(needStarter().out, 'state', 'plugins', plugin.id + '.json'); const data = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => ({})); data[key] = value; await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, JSON.stringify(data, null, 2)); return true; },
