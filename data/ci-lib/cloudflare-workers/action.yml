@@ -74,6 +74,15 @@ runs:
             "$CW_NAME" "$(date -u +%F)" "$PWD/$CW_ASSETS" "$handling" > "$CW_CONFIG"
           echo "static site $CW_ASSETS served by the Worker $CW_NAME ($handling)"
         fi
+        # Workers refuse the catch-all rewrite of Pages (/* /index.html 200: an infinite loop for them); the single-page
+        # application handling of the assets already does it, so that line is dropped from the build output
+        if [ -n "$CW_ASSETS" ] && [ "$CW_SPA" = "true" ] && [ -f "$CW_ASSETS/_redirects" ]; then
+          kept="$(grep -vE '^[[:space:]]*/\*[[:space:]]+/(index(\.html)?)?[[:space:]]+200[[:space:]]*$' "$CW_ASSETS/_redirects" || true)"
+          if [ "$kept" != "$(cat "$CW_ASSETS/_redirects")" ]; then
+            echo "::notice::_redirects: the catch-all /* /index.html 200 is dropped (the Worker serves the single-page application itself)"
+            if printf '%s\n' "$kept" | grep -qvE '^[[:space:]]*(#|$)'; then printf '%s\n' "$kept" > "$CW_ASSETS/_redirects"; else rm -f "$CW_ASSETS/_redirects"; fi
+          fi
+        fi
         channel="${RELEASE_CHANNEL:-latest}"
         if [ "$channel" != "latest" ] && [ "$CW_PRERELEASE" = "preview" ]; then
           # a prerelease: a new version with a preview address, production untouched

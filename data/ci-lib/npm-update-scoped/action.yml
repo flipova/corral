@@ -87,13 +87,17 @@ runs:
           const flags = { dependencies: [], devDependencies: ['--save-dev'], optionalDependencies: ['--save-optional'] };
           // one package at a time: a package missing from its registry (not published there yet) does not hold back the others
         const refused = [];
+        let forbidden = false; // the registry refused the token (403): the next packages would be refused the same way
         for (const [field, names] of Object.entries(groups))
           for (const n of names) {
             const spec = `${n}@${tags[n] || env.UPD_TAG || 'latest'}`;
+            if (forbidden) { refused.push(n); continue; }
             log(`npm install ${spec}`);
             const pkgBefore = fs.readFileSync('package.json');
             const lockBefore = fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null;
-            const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], spec], { stdio: 'inherit' });
+            const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], spec], { encoding: 'utf8' });
+            process.stdout.write(r.stdout || ''); process.stderr.write(r.stderr || '');
+            if (/E403|403 Forbidden/.test(String(r.stderr) + String(r.stdout))) forbidden = true;
             if (r.status !== 0) {
               fs.writeFileSync('package.json', pkgBefore);
               if (lockBefore) fs.writeFileSync('package-lock.json', lockBefore);
@@ -114,11 +118,12 @@ runs:
           // node_modules back in step with the lock after a refusal
           spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { stdio: 'inherit' });
           warn(`not updated (registry, token or conflict), installed version kept: ${refused.join(', ')}`);
+          if (forbidden) warn('the registry refused the token (403): give the workflow a token that reads the packages of the organization (secret CORRAL_PACKAGES_TOKEN with read:packages, shared in the vault), or let each package grant this repository read access (package settings, Manage Actions access)');
         }
         void saved;
         const after = versions(all);
           const changed = all.filter((n) => before[n] !== after[n]);
-          if (!changed.length) return log(`${all.length} package(s) matching ${re}: already at their latest version`);
+          if (!changed.length) return log(refused.length ? `${all.length - refused.length} of ${all.length} package(s) matching ${re} checked: no change` : `${all.length} package(s) matching ${re}: already at their latest version`);
           summary(`### Dependencies updated (${re})\n`);
           for (const n of changed) {
             log(`${n}: ${before[n] || '·'} -> ${after[n]}`);

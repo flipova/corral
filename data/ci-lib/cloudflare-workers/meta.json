@@ -3,7 +3,7 @@
   "title": "Cloudflare Workers deployment (wrangler)",
   "description": "Deploys a Cloudflare Worker with wrangler (wrangler deploy). The Worker version is tagged with the release version. Credentials come from the GitHub environment of the delivery, so staging and production can use different accounts or Wrangler environments. With `d1-migrations` it first applies the D1 migrations (wrangler d1 migrations apply --remote), so the new code never meets the old schema; a database created at the first deployment (binding without database_id) is migrated right after it. A static site is served by a Worker with assets (the way Cloudflare recommends instead of Pages): give assets (the built folder) and name, and a configuration is written for the run when the repository has none; unknown paths answer index.html (spa). A prerelease tag (alpha, beta, rc) uploads a version with a preview address (<channel>-<worker>.<subdomain>.workers.dev) and leaves production as it is.",
   "step": "deliver",
-  "version": 3,
+  "version": 4,
   "needs": "A Cloudflare API token that can edit Workers (secret), the account identifier (variable), and either a wrangler configuration file or, for a static site, assets and name",
   "thirdParty": [],
   "inputs": {
