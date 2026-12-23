@@ -6,9 +6,10 @@ import i18n from './i18n.generated.json';
 // Project generated once by "corral docs docusaurus": this file is yours.
 // The content (docs/), the sidebar (sidebars.ts) and the brand style (src/css/brand.css) are regenerated on every run.
 const config: Config = {
-  title: "corral: documentation",
+  title: "Corral documentation",
   tagline: "",
 
+  favicon: 'img/favicon.png',
   url: 'https://flipova.github.io',
   baseUrl: process.env.BASE_URL || '/corral/',
   organizationName: 'flipova',
@@ -35,13 +36,15 @@ const config: Config = {
 
   themeConfig: {
     navbar: {
-      title: "corral",
+      title: "Corral",
+      logo: { alt: 'Flipova', src: 'img/flipova-logo.png', srcDark: 'img/flipova-logo-dark.png', href: 'https://flipova.github.io/' },
       items: [
+        { href: 'https://open-vsx.org/extension/Flipova/corral', label: 'Open VSX', position: 'right' as const },
         ...(i18n.locales.length > 1 ? [{ type: 'localeDropdown' as const, position: 'right' as const }] : []),
         { href: 'https://github.com/flipova/corral', label: 'GitHub', position: 'right' as const },
       ],
     },
-    footer: { style: 'dark', copyright: "flipova · corral · documentation" },
+    footer: { style: 'dark', copyright: "Flipova · Corral · documentation" },
     prism: { theme: prismThemes.github, darkTheme: prismThemes.dracula },
     colorMode: { respectPrefersColorScheme: true },
   } satisfies Preset.ThemeConfig,

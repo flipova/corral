@@ -4,7 +4,7 @@
 
 Corral runs a **fleet of repositories** from VS Code: the list of projects (`repos.txt`), cloning and updating them, their conformity with a shared baseline, the configuration of the workspace (`corral.env`), the encrypted secrets of each repository (`corral.vault`), then, repository by repository, the source code, pull requests, issues, pipelines, versions and documentation.
 
-Documentation: **[flipova.github.io/corral](https://flipova.github.io/corral/)**.
+Documentation: **[flipova.github.io/corral](https://flipova.github.io/corral/)**. Extension: **[Corral on Open VSX](https://open-vsx.org/extension/Flipova/corral)**.
 
 The extension stands alone: no CLI to install, no npm dependency at run time. It reads and writes the same files as the former `corral` CLI, which can still be used alongside.
 
@@ -180,7 +180,7 @@ In this folder: `npm test`, then `npm run package`. Install the resulting VSIX i
 
 ## Install a version
 
-Download `corral-<version>.vsix` from the Releases, then **Extensions: Install from VSIX** or `code --install-extension corral-<version>.vsix`. The source archive and the SHA-256 sums are attached to the same version.
+From **[Open VSX](https://open-vsx.org/extension/Flipova/corral)** (VSCodium, Cursor, Windsurf: search for `Flipova.corral` in the Extensions view), or download `corral-<version>.vsix` from that page or from the Releases, then **Extensions: Install from VSIX** or `code --install-extension corral-<version>.vsix`. The source archive and the SHA-256 sums are attached to the same version.
 
 ## Publish a public version
 

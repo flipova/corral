@@ -223,9 +223,9 @@
    "src": "1. Installer",
    "tgt": "1. Install"
   },
-  "57f95a517d53": {
-   "src": "Installez le VSIX (**Extensions : Installer à partir d'un VSIX**). L'icône Corral apparaît dans la barre d'activité, à gauche. Elle ouvre Corral au centre, dans un onglet (la barre latérale se referme) ; l'onglet peut s'ouvrir dans une fenêtre à part (bouton Fenêtre, en haut).",
-   "tgt": "Install the VSIX (**Extensions: Install from VSIX**). The Corral icon appears in the activity bar, on the left. It opens Corral in the centre, in a tab (the side bar closes); the tab can open in a window of its own (Window button, at the top)."
+  "61a866d3cb73": {
+   "src": "Installez l'extension depuis sa page [Corral sur Open VSX](https://open-vsx.org/extension/Flipova/corral), Dans VSCodium, Cursor ou Windsurf (branchés sur Open VSX), recherchez **Flipova.corral** dans la vue Extensions. Dans VS Code, téléchargez le VSIX depuis cette page ou depuis les [versions GitHub](https://github.com/flipova/corral/releases), puis **Extensions : Installer à partir d'un VSIX**. L'icône Corral apparaît dans la barre d'activité, à gauche : elle ouvre des actions rapides et les commandes des plugins activés ; Corral lui-même s'ouvre au centre, dans un onglet qui peut passer dans une fenêtre à part (bouton Fenêtre, en haut).",
+   "tgt": "Install the extension from its page, [Corral on Open VSX](https://open-vsx.org/extension/Flipova/corral), In VSCodium, Cursor or Windsurf (connected to Open VSX), search for **Flipova.corral** in the Extensions view. In VS Code, download the VSIX from that page or from the [GitHub releases](https://github.com/flipova/corral/releases), then **Extensions: Install from VSIX**. The Corral icon appears in the activity bar, on the left: it opens quick actions and the commands of the enabled plugins; Corral itself opens in the centre, in a tab that can move to a window of its own (Window button, at the top)."
   },
   "e9ca53c4ce7b": {
    "src": "2. Choisir le mode",
