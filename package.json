@@ -641,6 +641,14 @@
     "font": "node scripts/icon-font.cjs"
   },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flipova/corral.git"
+  },
+  "homepage": "https://github.com/flipova/corral#readme",
+  "bugs": {
+    "url": "https://github.com/flipova/corral/issues"
+  },
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#000091",
