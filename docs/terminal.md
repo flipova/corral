@@ -241,6 +241,8 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral vault run --env <env> --repo <name> -- <command>` | Run a command in the repository with its environment injected (a VS Code terminal). | vault |
 | `corral vault doc --repo <name>` | Write the ENVIRONMENT.md of a repository from the vault (names only). | vault |
 | `corral vault publish --repo <name> [--env <env>]` | Send the resolved entries to the CI of the forge (GitHub, GitLab, Gitea, Forgejo: secrets and variables), after a review. | vault |
+| `corral vault export-file [<file>]` | Export the whole vault to a file protected by a password chosen now (to carry it to another computer). | vault |
+| `corral vault import-file [<file>] [--mode keep\|theirs\|replace]` | Import a vault export (its password is asked): keep (a value already here stays, default), theirs (the file wins) or replace. | vault |
 | `corral vault backup` | Copy the vault to .corral/out/backups/vault. | vault |
 | `corral vault rekey` | Change the passphrase. | vault |
 | `corral vault lock` | Forget the passphrase kept for this session. | vault |

@@ -1871,6 +1871,67 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       for (const r of sent) out((r.kind === 'secret' ? t('secret ', 'secret ') : t('variable ', 'variable ')) + r.key + t(' sent', ' envoyé') + ' · ' + r.scope + (r.note ? ' · ' + r.note : ''), r.note ? 'warn' : 'ok');
       await record?.('Vault: published ' + chosen.length + ' entries of ' + repo + ' (' + env + ')');
     },
+    async vaultExportFile(a, { out }) {
+      const w = needStarter();
+      const payload = await unlock();
+      const stamp = new Date().toISOString().slice(0, 10);
+      let file = a._[0] ? path.resolve(String(a._[0])) : (await vscode.window.showSaveDialog({ title: t('Export the vault', 'Exporter le coffre'), defaultUri: vscode.Uri.file(path.join(w.out, 'backups', 'corral-vault-' + stamp + '.corral-vault')), filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault'] } }))?.fsPath;
+      if (!file) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (!file.endsWith('.corral-vault')) file += '.corral-vault';
+      const rel = path.relative(w.workspace, file);
+      if (!rel.startsWith('..') && !path.isAbsolute(rel) && fleet.some(r => r.cloned && !path.relative(r.dir, file).startsWith('..'))) throw Error(t('Not inside a repository: the file would risk being committed.', 'Pas dans un dépôt : le fichier risquerait d’être commité.'));
+      const one = await askPassphrase(t('Password of the export (12 characters or more; it is not the passphrase of the vault)', 'Mot de passe de l’export (12 caractères ou plus ; ce n’est pas la phrase de passe du coffre)'));
+      if (!one) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (one.length < 12) throw Error(t('12 characters at least.', '12 caractères au moins.'));
+      const two = await askPassphrase(t('The same password again', 'Le même mot de passe, encore'));
+      if (one !== two) throw Error(t('The two passwords differ.', 'Les deux mots de passe diffèrent.'));
+      const sealed = await vaultfile.exportSealed(payload, one);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, JSON.stringify(sealed, null, 2) + '\n', { mode: 0o600 });
+      out(t('Exported: ', 'Exporté : ') + file + ' (' + sealed.keys + t(' key(s), ', ' clé(s), ') + sealed.scopes + t(' scope(s))', ' portée(s))'), 'ok');
+      out(t('Give the password by another way than the file (a call, a password manager). Delete the file once imported.', 'Donnez le mot de passe par un autre moyen que le fichier (un appel, un gestionnaire de mots de passe). Supprimez le fichier une fois importé.'), 'warn');
+      await record?.('Vault: exported to a protected file');
+    },
+    async vaultImportFile(a, { out }) {
+      const w = needStarter();
+      const file = a._[0] ? path.resolve(String(a._[0])) : (await vscode.window.showOpenDialog({ title: t('Import a vault export', 'Importer un export de coffre'), canSelectMany: false, filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault', 'json'] } }))?.[0]?.fsPath;
+      if (!file) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const envelope = JSON.parse(await fs.readFile(file, 'utf8'));
+      const password = await askPassphrase(t('Password of the export', 'Mot de passe de l’export'));
+      if (!password) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const incoming = await vaultfile.importSealed(envelope, password);
+      const exists = await starter.exists(w.vault);
+      let mode = a.flags.mode;
+      if (exists && !mode) {
+        const pick = await vscode.window.showQuickPick([
+          { label: t('Merge, keep my values', 'Fusionner, garder mes valeurs'), description: t('a value already here stays; what is missing comes from the file', 'une valeur déjà ici reste ; ce qui manque vient du fichier'), mode: 'keep' },
+          { label: t('Merge, take the values of the file', 'Fusionner, prendre les valeurs du fichier'), description: t('the file wins where both have a value', 'le fichier l’emporte où les deux ont une valeur'), mode: 'theirs' },
+          { label: t('Replace the vault by the file', 'Remplacer le coffre par le fichier'), description: t('a backup of the current vault is kept', 'une sauvegarde du coffre actuel est gardée'), mode: 'replace' },
+        ], { title: t('Import ', 'Importer ') + envelope.keys + t(' key(s) exported on ', ' clé(s) exportée(s) le ') + String(envelope.created || '').slice(0, 10) });
+        if (!pick) return out(t('Cancelled.', 'Annulé.'), 'dim');
+        mode = pick.mode;
+      }
+      if (!['keep', 'theirs', 'replace'].includes(mode || 'keep')) throw Error('--mode keep, theirs or replace');
+      if (!exists) {
+        // no vault on this computer: the export becomes it, under a passphrase chosen now
+        const one = await askPassphrase(t('Passphrase of the new vault of this computer (12 characters or more)', 'Phrase de passe du nouveau coffre de cet ordinateur (12 caractères ou plus)'));
+        if (!one || one.length < 12) throw Error(t('12 characters at least.', '12 caractères au moins.'));
+        if (one !== await askPassphrase(t('The same passphrase again', 'La même phrase de passe, encore'))) throw Error(t('The two passphrases differ.', 'Les deux phrases de passe diffèrent.'));
+        const payload = vaultfile.mergePayload(vaultfile.empty(), incoming, 'replace').payload;
+        await withFileLock(w.vault, () => vaultfile.write(w.vault, one, payload));
+        session = { passphrase: one, source: t('typed', 'saisie'), payload };
+        arm();
+        out(t('Vault created from the export: ', 'Coffre créé depuis l’export : ') + envelope.keys + t(' key(s).', ' clé(s).'), 'ok');
+      } else {
+        const r = vaultfile.mergePayload(await unlock(), incoming, mode || 'keep');
+        if (mode === 'replace' && !await confirm(t('Replace the vault by the export?', 'Remplacer le coffre par l’export ?'), t('A backup of the current vault is kept in .corral/out/backups/vault.', 'Une sauvegarde du coffre actuel est gardée dans .corral/out/backups/vault.'), t('Replace', 'Remplacer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+        await saveVault(r.payload);
+        out(r.replacedAll ? t('Vault replaced by the export.', 'Coffre remplacé par l’export.') : t('Imported: ', 'Importé : ') + r.added + t(' value(s) added, ', ' valeur(s) ajoutée(s), ') + r.replaced + t(' replaced, ', ' remplacée(s), ') + r.kept + t(' kept.', ' gardée(s).'), 'ok');
+      }
+      out(t('Delete the export file now that it is imported.', 'Supprimez le fichier d’export maintenant qu’il est importé.'), 'warn');
+      await record?.('Vault: imported a protected file (' + (mode || 'new') + ')');
+      await push(false);
+    },
     async vaultBackup(_a, { out }) {
       const w = needStarter();
       const file = await vaultfile.backup(w.vault, path.join(w.out, 'backups', 'vault'));
@@ -2702,6 +2763,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'vault:publish': await act(api.vaultPublish, A([], { repo: m.repo, env: m.env })); break;
       case 'vault:run': { const cmd = await vscode.window.showInputBox({ prompt: t('Command to run in ', 'Commande à lancer dans ') + m.repo + ' (' + m.env + ')', value: 'npm start' }); if (cmd) await act(api.vaultRun, A([], { repo: m.repo, env: m.env }, cli.tokenize(cmd))); break; }
       case 'vault:backup': await act(api.vaultBackup); break;
+      case 'vault:exportFile': await act(api.vaultExportFile, A()); break;
+      case 'vault:importFile': await act(api.vaultImportFile, A()); break;
       case 'vault:rekey': await act(api.vaultRekey); break;
       case 'vault:keySet': await act(api.vaultKeySet); await push(false); break;
       case 'vault:keyUnset': await act(api.vaultKeyUnset); await push(false); break;

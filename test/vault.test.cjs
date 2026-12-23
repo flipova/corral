@@ -78,3 +78,27 @@ test('vault: values from a form go where the vault has none; empty ones wait as 
   assert.deepEqual([k.envs, k.pending], [['staging', 'prod'], ['dev']]);
   assert.equal(vf.inventory(r.payload).find(s => s.scope === 'shared').keys[0].secret, true);
 });
+
+test('vault: a transport file is sealed by its own password and merges without losing values', async () => {
+  const vf = require('../core/vaultfile.cjs');
+  let mine = vf.setEntry(vf.empty(), 'app', 'URL', ['prod'], 'https://mine', false);
+  let theirs = vf.setEntry(vf.empty(), 'app', 'URL', ['prod', 'staging'], 'https://theirs', false);
+  theirs = vf.setEntry(theirs, 'shared', 'TOKEN', ['prod'], 'tok-123');
+  const sealed = await vf.exportSealed(theirs, 'a long transport password');
+  const text = JSON.stringify(sealed);
+  assert.equal(sealed.kind, 'corral-vault-transport');
+  assert.doesNotMatch(text, /tok-123|TOKEN|https:\/\/theirs/);
+  await assert.rejects(vf.exportSealed(theirs, 'short'), /12 characters/);
+  await assert.rejects(vf.importSealed(sealed, 'a wrong password here'), /Wrong export password/);
+  const back = await vf.importSealed(JSON.parse(text), 'a long transport password');
+  const keep = vf.mergePayload(mine, back, 'keep');
+  assert.equal(vf.get(keep.payload, 'app', 'URL', 'prod'), 'https://mine');
+  assert.equal(vf.get(keep.payload, 'app', 'URL', 'staging'), 'https://theirs');
+  assert.equal(vf.get(keep.payload, 'shared', 'TOKEN', 'prod'), 'tok-123');
+  assert.deepEqual([keep.added, keep.replaced, keep.kept], [2, 0, 1]);
+  const win = vf.mergePayload(mine, back, 'theirs');
+  assert.equal(vf.get(win.payload, 'app', 'URL', 'prod'), 'https://theirs');
+  const all = vf.mergePayload(mine, back, 'replace');
+  assert.equal(all.payload.exported, undefined);
+  assert.equal(vf.get(all.payload, 'shared', 'TOKEN', 'prod'), 'tok-123');
+});

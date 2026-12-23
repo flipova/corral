@@ -285,7 +285,62 @@ function environmentDoc(payload, repo) {
   return lines.join('\n') + '\n';
 }
 
+// --- transport: the vault in a file of its own, under a password chosen for the trip ---------------------------------
+
+const TRANSPORT = 'corral-vault-transport';
+
+/** The whole vault sealed with a password of its own (scrypt, AES-256-GCM, authenticated): a file to carry. */
+async function exportSealed(payload, password, { created = new Date().toISOString() } = {}) {
+  if (String(password || '').length < 12) throw Error('The export password needs 12 characters or more.');
+  const p = normalize(payload);
+  const counts = { scopes: 1 + Object.keys(p.repos).length, keys: Object.keys(p.shared).length + Object.values(p.repos).reduce((a, r) => a + Object.keys(r || {}).length, 0) };
+  // what is outside the seal says only what the file is; names and values are inside
+  return { kind: TRANSPORT, created, ...counts, ...await seal({ ...p, exported: created }, password) };
+}
+
+/** Opens a transport file. Throws on a wrong password or a damaged file (the seal is authenticated). */
+async function importSealed(envelope, password) {
+  if (envelope?.kind !== TRANSPORT) throw Error('This is not a Corral vault export.');
+  try { return await unseal(envelope, password); }
+  catch (e) { throw Object.assign(Error('Wrong export password, or the file is damaged.'), { code: 'PASSPHRASE' }); }
+}
+
+/**
+ * The vault with the entries of another one. mode: keep (a value already here stays), theirs (the file wins), replace
+ * (the file becomes the vault). Returns { payload, added, replaced, kept } (counts of values).
+ */
+function mergePayload(base, incoming, mode = 'keep') {
+  if (mode === 'replace') { const n = normalize(incoming); delete n.exported; return { payload: n, added: 0, replaced: 0, kept: 0, replacedAll: true }; }
+  const next = structuredClone(normalize(base));
+  const inc = normalize(incoming);
+  let added = 0, replaced = 0, kept = 0;
+  const scopes = [['shared', inc.shared], ...Object.entries(inc.repos)];
+  for (const [scope, entries] of scopes) {
+    for (const [key, entry] of Object.entries(entries || {})) {
+      if (!KEY.test(key) || !entry || typeof entry !== 'object') continue;
+      const b = bucket(next, scope, true);
+      const mine = b[key] || { secret: entry.secret !== false };
+      for (const e of ENVS) {
+        const theirs = valueOf(entry, e);
+        if (theirs === undefined) continue;
+        const has = valueOf(mine, e);
+        if (has === undefined) { mine[e] = theirs; added++; }
+        else if (mode === 'theirs' && has !== theirs) { mine[e] = theirs; replaced++; }
+        else kept++;
+      }
+      if (typeof mine.value === 'string') { for (const e of ENVS) if (mine[e] === undefined) mine[e] = mine.value; delete mine.value; }
+      const pend = [...new Set([...(mine.pending || []), ...(entry.pending || [])])].filter(e => ENVS.includes(e) && valueOf(mine, e) === undefined);
+      if (pend.length) mine.pending = pend; else delete mine.pending;
+      if (entry.note && !mine.note) mine.note = entry.note;
+      if (entry.url && !mine.url) mine.url = entry.url;
+      b[key] = mine;
+    }
+  }
+  return { payload: next, added, replaced, kept };
+}
+
 module.exports = {
+  TRANSPORT, exportSealed, importSealed, mergePayload,
   ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
   setEntry, declareEntries, fillEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
 };

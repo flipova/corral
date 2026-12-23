@@ -589,7 +589,7 @@
     const s = f();
     if (!s?.where) return noStarter();
     const v = s.vault || {};
-    if (!v.exists) return panel({}, empty('lock', t('vault.none'), t('vault.noneText'), btn(t('vault.create'), () => post('vault:init'), { icon: 'plus', kind: 'primary' })));
+    if (!v.exists) return panel({}, empty('lock', t('vault.none'), t('vault.noneText'), btn(t('vault.create'), () => post('vault:init'), { icon: 'plus', kind: 'primary' }), btn(T('Import a protected file', 'Importer un fichier protégé'), () => post('vault:importFile'), { icon: 'import' })));
     if (!v.unlocked) return panel({}, empty('lock', t('vault.locked'), t('vault.lockedText'), btn(t('vault.unlock'), () => post('vault:unlock'), { icon: 'unlock', kind: 'primary' })));
     const inv = v.inventory || [];
     const scopes = ['shared', ...new Set([...inv.map(x => x.scope).filter(x => x !== 'shared'), ...s.repos.map(r => r.name)])];
@@ -624,7 +624,7 @@
     return h('div', { class: 'stack' },
       h('div', { class: 'toolbar' }, state(t('vault.unlocked') + (v.source ? ' · ' + v.source : ''), 'ok'), h('span', { class: 'grow' }),
         btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
-        menuBtn([[t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
+        menuBtn([[T('Export to a protected file', 'Exporter dans un fichier protégé'), 'export', () => post('vault:exportFile')], [T('Import a protected file', 'Importer un fichier protégé'), 'import', () => post('vault:importFile')], 'sep', [t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
       h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...scopes].map(sc => { const n = sc === '*' ? inv.reduce((a, x) => a + x.keys.length, 0) : inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: 'v-scope' + (S.vaultScope === sc ? ' active' : ''), role: 'tab', 'aria-selected': S.vaultScope === sc ? 'true' : 'false', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === '*' ? 'table' : sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === '*' ? T('All', 'Tout') : scopeName(sc)), n ? h('span', { class: 'count' }, n) : null); })),
       h('div', null,
           panel({ title: all ? T('Every key', 'Toutes les clés') : scopeName(S.vaultScope), sub: entries.length + ' ' + t(entries.length === 1 ? 'vault.key' : 'vault.keys') }, keys),

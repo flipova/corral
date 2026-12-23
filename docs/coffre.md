@@ -59,6 +59,20 @@ The list shows the proposed level and its reason; a second question lets you put
 
 With the **GitHub forge** plugin enabled, the **Publish** button goes through the GitHub CLI (`gh`), with the same levels; without it, Corral publishes through the API. The plugin adds **On GitHub…** (every variable and secret of the repository, at each level, compared with the vault), **Tidy GitHub** (deletes, after your choice, what neither the vault nor the pipeline knows) and the `set` and `delete` commands to change or delete a remote entry.
 
+## Carrying the vault to another computer
+
+**Export to a protected file** (Vault screen, menu ⋯, or `corral vault export-file`) writes the whole vault, every scope, key and value, into one `.corral-vault` file sealed by a **password chosen at that moment** (12 characters or more, asked twice), not by the passphrase of the vault. The seal is the same as the vault's (scrypt, then AES-256-GCM, authenticated): without the password nothing can be read, and a file changed on the way is refused. Outside the seal, the file says only what it is, when it was made and how many keys it holds; names and values are inside. Corral refuses to write it inside a repository, where it could be committed.
+
+**Import a protected file** (same menu, the empty Vault screen of a new computer, or `corral vault import-file`) asks the password of the export, then what to do with a vault that already exists:
+
+| Choice | What happens |
+|---|---|
+| Merge, keep my values (`--mode keep`, default) | what is missing comes from the file; a value already here stays |
+| Merge, take the values of the file (`--mode theirs`) | the file wins where both have a value |
+| Replace the vault by the file (`--mode replace`) | the vault becomes the export; the current one is kept in `.corral/out/backups/vault` |
+
+On a computer without a vault, the export becomes its vault, under a passphrase chosen there. Give the password of the export by another way than the file (a call, a password manager), and delete the file once imported.
+
 ## As commands
 
 ```
