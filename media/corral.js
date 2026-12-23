@@ -879,14 +879,23 @@
   }
   // the editor of a graph view: a model sent back to its plugin (preview), written by it after a confirmation (apply)
   const clone = x => JSON.parse(JSON.stringify(x));
+  // the calls of a view to its plugin run side by side: only the same action (same command, same arguments) waits for
+  // its answer; the view says it is working while any call runs
+  let callSeq = 0;
+  const callKey = (a, ids) => a.command + ' ' + JSON.stringify({ ...(a.args || {}), ...(ids ? { ids } : {}) });
+  const calling = (v, key) => !!v.calls && [...v.calls.values()].includes(key);
+  function begin(v, key) { const id = ++callSeq; (v.calls ||= new Map()).set(id, key); v.busy = true; return id; }
+  function settle(v, m) { if (m.callId && v.calls) v.calls.delete(m.callId); v.busy = !!v.calls?.size; }
   function graphCall(g, command, args = {}) {
     if (!g.editor) return;
-    g.busy = command !== 'layout';
-    post('plugin:call', { id: g.editor.plugin, command, args: { repo: g.repo, ...args } });
-    if (g.busy) render();
+    const callId = command === 'layout' ? undefined : begin(g, command + ' editor');
+    post('plugin:call', { id: g.editor.plugin, command, callId, args: { repo: g.repo, ...args } });
+    if (callId) render();
   }
   /** An action of a plugin's graph (a button of the view or of a node): its command runs, its answer redraws the view. */
   async function graphAction(g, a) {
+    const key = callKey(a);
+    if (calling(g, key)) return;
     // fields: what the action asks first (a channel, a kind of version...), sent with its arguments
     let more = {};
     if (a.fields?.length) {
@@ -894,8 +903,8 @@
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
-    g.busy = true; render();
-    post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, args: { repo: g.repo, ...(a.args || {}), ...more } });
+    const callId = begin(g, key); render();
+    post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, callId, args: { repo: g.repo, ...(a.args || {}), ...more } });
   }
   function graphChange(g, fn, focus) {
     if (!g.model) return;
@@ -1123,7 +1132,7 @@
       picked.at?.own === 'stage' && picked.at.lane ? h('p', { class: 'small faint', style: 'margin:0' }, T('Shared by every lane of the track.', 'Partagée par toutes les voies de la piste.')) : null,
       editable && picked.at ? graphStepPanel(g, picked) : h('div', { class: 'stack sm' }, d.how ? h('pre', { class: 'gv-code' }, d.how) : null,
         d.url || (picked.actions || []).length ? h('div', { class: 'row wrap' },
-          ...(picked.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: g.busy })),
+          ...(picked.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(g, callKey(a)) })),
           d.url ? btn(T('Open on the forge', 'Ouvrir sur la forge'), () => post('open:url', { url: d.url }), { small: true, icon: 'external' }) : null) : null),
       h('div', { class: 'small faint' }, T('Incoming: ', 'Entrées : ') + g.edges.filter(e => e[1] === picked.id).length + T(' · outgoing: ', ' · sorties : ') + g.edges.filter(e => e[0] === picked.id).length))
       : pickedGroup && editable ? h('aside', { class: 'gv-side' }, h('div', { class: 'row' }, h('strong', null, say(pickedGroup.label)), h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), graphGroupPanel(g, pickedGroup)) : null;
@@ -1137,11 +1146,11 @@
           if (r && !g.model.stages.some(s => s.name === r.a)) graphChange(g, m => { m.stages.push({ name: r.a, steps: { deliver: { skip: T('nothing to deliver yet', 'rien à livrer pour l’instant') } } }); });
         }, { icon: 'plus', small: true }) : null,
         editable && g.undo?.length ? btn('', undo, { icon: 'refresh', small: true, kind: 'quiet', title: T('Undo (Ctrl+Z)', 'Annuler (Ctrl+Z)') }) : null,
-        ...(g.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: g.busy, title: a.title ? say(a.title) : undefined })),
+        ...(g.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(g, callKey(a)), title: a.title ? say(a.title) : undefined })),
         btn(T('Fit', 'Ajuster'), fit, { icon: 'compass', small: true }), btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = { ...(g.base || {}) }; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
         g.file ? btn(T('Open ci/ci.yml', 'Ouvrir ci/ci.yml'), () => post('open:workspaceFile', { file: g.file }), { icon: 'edit', small: true }) : null,
         editable && g.dirty ? btn(T('Discard', 'Abandonner'), () => { g.undo = []; graphCall(g, 'graph'); }, { small: true }) : null,
-        editable ? btn(T('Write ci/ci.yml', 'Écrire ci/ci.yml'), () => graphCall(g, 'apply', { model: JSON.stringify(g.model) }), { icon: 'check', small: true, kind: 'primary', disabled: !g.dirty || !!g.problems?.length || g.busy }) : null,
+        editable ? btn(T('Write ci/ci.yml', 'Écrire ci/ci.yml'), () => graphCall(g, 'apply', { model: JSON.stringify(g.model) }), { icon: 'check', small: true, kind: 'primary', disabled: !g.dirty || !!g.problems?.length || calling(g, 'apply editor') }) : null,
         btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
       problems,
       g.legacy && g.dirty ? h('div', { class: 'gv-problems small faint' }, ic('info'), h('span', null, T('Writing moves ci/ci.yml to version 3 (tracks); its comments are replaced by the standard header.', 'L’écriture passe ci/ci.yml en version 3 (pistes) ; ses commentaires sont remplacés par l’en-tête standard.'))) : null,
@@ -1157,14 +1166,16 @@
    * comma-separated); an action of a row gets its id. Like the graph, its answer replaces the view in place.
    */
   async function tableAction(tv, a, ids) {
+    const key = callKey(a, ids);
+    if (calling(tv, key)) return;
     let more = {};
     if (a.fields?.length) {
       const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
-    tv.busy = true; render();
-    post('plugin:call', { id: tv.source, command: a.command, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
+    const callId = begin(tv, key); render();
+    post('plugin:call', { id: tv.source, command: a.command, callId, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
   }
   function tableView(tv) {
     tv.sel ||= new Set();
@@ -1177,7 +1188,7 @@
     const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
       ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
       h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
-      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', disabled: tv.busy || (a.selection && !ids.length), title: a.title })),
+      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: a.selection && !ids.length, title: a.title })),
       btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
     const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
     const table = h('table', { class: 'v-table tv-table' },
@@ -1185,7 +1196,7 @@
       h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
         ...cols.map((c, i) => h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), String(r.cells?.[c.id] ?? '')) : c.state ? state(String(r.cells?.[c.id] ?? ''), r.tone || '') : String(r.cells?.[c.id] ?? ''))),
-        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, disabled: tv.busy })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
+        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
@@ -1498,15 +1509,16 @@
           const g = S.graph;
           if (!g && !S.table) break;
           if (S.table && m.id === S.table.source) {
-            if (m.error) { S.table.busy = false; render(); break; }
-            if (v?.kind === 'table') { const sel = S.table.sel; S.table = { ...v, source: m.id, q: S.table.q, sel: new Set([...sel].filter(id => v.rows.some(r => r.id === id))) }; render(); }
-            else { S.table.busy = false; render(); }
+            settle(S.table, m);
+            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
+            render();
             break;
           }
           if (!g) break;
-          if (m.error) { g.busy = false; render(); break; }
+          settle(g, m);
+          if (m.error) { render(); break; }
           if (v?.kind === 'graph' && v.repo === g.repo) {
-            const keep = { pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
+            const keep = { calls: g.calls, busy: g.busy, pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
             S.graph = { ...v, ...keep, source: g.source, base: v.pos || {}, pos: { ...(v.pos || {}), ...keep.pos } };
             if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
             render();

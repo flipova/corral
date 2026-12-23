@@ -2691,8 +2691,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:call': {
         const p = await findPlugin(m.id);
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); post({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); post({ type: 'plugin:result', id: p.id, command: m.command, value, quiet: true }); }
-        catch (e) { post({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); post({ type: 'plugin:result', id: p.id, command: m.command, value: null, error: e.message, quiet: true }); }
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); post({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); post({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true }); }
+        catch (e) { post({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); post({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: null, error: e.message, quiet: true }); }
         break;
       }
       case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); post({ type: 'plugin:done', id: m.id, command: m.command }); break;
