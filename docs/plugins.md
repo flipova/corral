@@ -66,6 +66,7 @@ A command returns:
 
 - `{ rows: [{ name, detail, state, status }] }` to show a list under the plugin;
 - `{ view: { kind: 'graph', title, nodes, edges, groups, actions } }` to open a graph view (movable nodes, arrowed wires, detail on click); a graph can carry `pos` (positions of the nodes), `via` (slots a wire goes through), `actions` (buttons of the header) and `actions` per node;
+- A table or a graph opens in a tab of its own, named after the plugin and the command: it can be moved, pinned, split, sent to a separate window or dragged to the side bar, and several stay open side by side. Its actions answer in that tab only. The setting `corral.pluginWindows: false` shows them over the Corral panel instead. The side bar of Corral lists quick actions and the commands of the enabled plugins.
 - `{ view: { kind: 'table', title, columns, rows, actions, select } }` to open a table in full screen: each row has an `id`, `cells`, a `tone` (ok, bad, warn, run), a `url` and `actions`; an action of the header with `selection: true` receives the `ids` of the selected rows, `danger` and `confirm` (where `{n}` becomes the number) ask for a confirmation, `fields` for values. The answer of the action replaces the view in place.
 
 ## Buttons in the screens

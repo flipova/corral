@@ -55,5 +55,10 @@
   "config.language": "Langue de l’interface de Corral : auto suit la langue de VS Code.",
   "config.language.auto": "La langue de VS Code",
   "config.language.en": "Anglais",
-  "config.language.fr": "Français"
+  "config.language.fr": "Français",
+  "view.actions": "Actions rapides",
+  "view.plugins": "Plugins",
+  "cmd.pluginsRefresh": "Relire les plugins",
+  "cmd.pluginRun": "Lancer une commande de plugin",
+  "cfg.pluginWindows": "Ouvrir les tableaux et graphes des plugins dans des onglets à part (déplaçables, épinglables, dans une fenêtre séparée ou dans la barre latérale). Désactivé : par-dessus le panneau Corral."
 }

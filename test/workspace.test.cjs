@@ -18,7 +18,7 @@ test('Corral launcher opens one editor in the active group and reopens after dis
       onDidChangeWorkspaceFolders:()=>({dispose(){}}),createFileSystemWatcher:()=>({onDidChange(){},onDidCreate(){},onDidDelete(){},dispose(){}})},
     window:{
       createStatusBarItem:()=>launcher,
-      registerWebviewViewProvider:(id)=>({id,dispose(){}}),
+      registerWebviewViewProvider:(id)=>({id,dispose(){}}), registerTreeDataProvider:(id)=>({id,dispose(){}}),
       registerTerminalProfileProvider:()=>({dispose(){}}),
       createWebviewPanel(id,title,group) {
         const tab={id,title,group,reveal(){this.shown=true;},onDidDispose(fn){this.close=fn;},

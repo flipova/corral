@@ -85,7 +85,7 @@ async function pool(items, n, task) {
   return results;
 }
 
-function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel, record, authorize }) {
+function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel, openPluginView, record, authorize }) {
   const views = new Set();
   const cfg = () => vscode.workspace.getConfiguration('corral');
   let where = null;
@@ -1635,7 +1635,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       ctx.out('▸ ' + p.manifest.name + ' · ' + command, 'info');
       const value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }), { token: ctx.token });
       if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
-      post({ type: 'plugin:result', id, command, value });
+      // a table or a graph opens in a window of its own (a tab that can be moved, pinned, put in the side bar), unless
+      // corral.pluginWindows is false: then over the screen, as before
+      const v = value?.view;
+      if (v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && cfg().get('pluginWindows') !== false) {
+        const title = (fr() ? p.manifest?.l10n?.fr?.name : '') || p.manifest.name;
+        const cmd = (p.manifest.contributes?.commands || []).find(c => c.id === command);
+        const ctitle = (fr() ? p.manifest?.l10n?.fr?.commands?.[command]?.title : '') || cmd?.title || command;
+        await openPluginView({ id, command, title: ctitle === title ? title : title + ' · ' + ctitle, value });
+        post({ type: 'plugin:result', id, command, value: { ...value, view: undefined }, windowed: true });
+      } else post({ type: 'plugin:result', id, command, value });
       // a plugin that changed a repository says which one: its screens read it again
       if (value?.refresh && typeof value.refresh === 'string') { post({ type: 'repo:changed', dir: value.refresh }); await push(); }
       return value;
@@ -2691,8 +2700,10 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'plugin:call': {
         const p = await findPlugin(m.id);
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); post({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); post({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true }); }
-        catch (e) { post({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); post({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: null, error: e.message, quiet: true }); }
+        // the answer goes to the view that asked (its own window, or the panel), not to every view of the same plugin
+        const reply = x => webview.postMessage(x).then(undefined, () => undefined);
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true }); }
+        catch (e) { reply({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: null, error: e.message, quiet: true }); }
         break;
       }
       case 'plugin:run': await act(api.pluginRun, A([m.id, m.command], m.args && typeof m.args === 'object' ? Object.fromEntries(Object.entries(m.args).map(([k, v]) => [k, String(v)])) : {})); post({ type: 'plugin:done', id: m.id, command: m.command }); break;
@@ -2954,6 +2965,18 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     handle, push, snapshot, execute, cancel, openTerminal, pseudoterminal, api, initWorkspace,
     onDidChange: changed.event,
     attach: v => views.add(v), detach: v => views.delete(v),
+    /** The plugins that are enabled, as the Plugins screen shows them (side bar). */
+    enabledPlugins: async () => (await pluginList()).filter(p => p.state === 'enabled').map(pluginView),
+    /** Runs a command of a plugin from the side bar; one that asks for values opens the Plugins screen instead. */
+    async runPlugin(id, command) {
+      const p = await findPlugin(id);
+      const c = (p.manifest.contributes?.commands || []).find(x => x.id === command);
+      if ((c?.args || []).some(a => a.required)) { await openPanel?.('plugins'); return; }
+      const out = (text, tone) => post({ type: 'term:out', text, tone });
+      try { await api.pluginRun({ _: [id, command], flags: {}, rest: [] }, { api, out, language: fr() ? 'fr' : 'en' }); }
+      catch (e) { if (e.code !== 'CANCELLED') vscode.window.showErrorMessage(p.manifest.name + ' · ' + e.message); }
+      finally { post({ type: 'plugin:done', id, command }); }
+    },
     where: () => where,
     dispose() { watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },
   };

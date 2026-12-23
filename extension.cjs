@@ -265,6 +265,8 @@ function activate(context) {
     });
     const messages = view.onDidReceiveMessage(async m => {
       if (!m || typeof m.type !== 'string') return;
+      const solo = soloPending.get(view);
+      if (solo) { soloPending.delete(view); setTimeout(() => send(view, solo), 50); }
       if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public|lang|mode|bots):/.test(m.type)) {
         if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
         if (m.type === 'fleet:refresh' && pendingScreen && view === panel?.webview) { const screen = pendingScreen; pendingScreen = undefined; await send(view, { type: 'navigate', screen }); }
@@ -1235,6 +1237,23 @@ function activate(context) {
     });
     return vscode.Disposable.from(saved, messages, { dispose: () => host.detach(view) });
   }
+  /**
+   * A view of a plugin (a table, a graph) in a window of its own: an editor tab that can be moved, split, pinned, put in
+   * a floating window or dragged to the side bar. Its first message (the page is ready) is answered with the view.
+   */
+  const soloPending = new Map();
+  const pluginPanels = new Map();
+  async function openPluginView({ id, command, title, value }) {
+    const key = id + ':' + command;
+    let p = pluginPanels.get(key);
+    if (p) { p.reveal(p.viewColumn, false); await p.webview.postMessage({ type: 'solo', id, command, title, value }).then(undefined, () => undefined); return; }
+    p = vscode.window.createWebviewPanel('corral.plugin', title, { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true });
+    p.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-dark.svg') };
+    soloPending.set(p.webview, { type: 'solo', id, command, title, value });
+    const sub = bind(p.webview);
+    pluginPanels.set(key, p);
+    p.onDidDispose(() => { sub.dispose(); pluginPanels.delete(key); soloPending.delete(p.webview); });
+  }
   /** The Corral panel, in the editor area; `screen` opens one of its screens. */
   async function open(screen) {
     const wanted = typeof screen === 'string' && screen ? screen : undefined;
@@ -1254,6 +1273,7 @@ function activate(context) {
     ghPath,
     gitPath: () => cfg().get('gitPath') || 'git',
     openPanel: open,
+    openPluginView,
     authorize: (dir, operation, parameters, detail) => authorize(dir, operation, parameters, detail),
     record: async operation => {
       const key = 'corral:activity';
@@ -1269,7 +1289,7 @@ function activate(context) {
       await refresh(panel.webview);
     },
   });
-  const sidebar = createSidebar(context, host, open);
+  const sidebar = createSidebar(context, host);
   const launcher = vscode.window.createStatusBarItem('corral.open', vscode.StatusBarAlignment.Left, 20);
   launcher.name = 'Corral';
   launcher.text = '$(corral-mark) Corral';

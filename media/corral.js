@@ -1433,6 +1433,13 @@
     const main = h('div', { class: 'main' }, topbar(), h('div', { class: 'progress' + (S.busy || repo?.busy() ? ' on' : '') }),
       h('div', { class: 'shell-body', id: 'content' }, h('div', { class: 'page' + (S.screen === 'terminal' ? ' full' : '') }, content())));
     if (S.dock && S.screen !== 'terminal') main.append(h('div', { class: 'dock' }, h('div', { class: 'dock-h' }, ic('terminal'), h('span', null, t('dock.title')), h('span', { class: 'grow' }), btn('', () => term.clear(), { icon: 'trash', kind: 'quiet', small: true, title: t('term.clear') }), btn('', () => { S.dock = false; keep(); render(); }, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), term.el));
+    // a window of its own for one view of a plugin: only that view, no navigation
+    if (S.solo) {
+      root.replaceChildren(S.graph ? graphView(S.graph) : S.table ? tableView(S.table) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
+      root.querySelector('.gv')?.classList.add('solo');
+      if (S.pending?.size) root.append(pendingCards());
+      return;
+    }
     root.replaceChildren(h('div', { class: 'app' }, rail(), main), toastBox);
     if (keepEl?.isConnected) { keepEl.focus({ preventScroll: true }); if (keepRange) { sel.removeAllRanges(); sel.addRange(keepRange); } }
     if (S.palette) root.append(palette());
@@ -1462,6 +1469,15 @@
       case 'busy': S.busy = m.busy; document.querySelector('.progress')?.classList.toggle('on', S.busy || !!repo?.busy()); break;
       case 'toast': toast(m.text, m.tone); break;
       case 'navigate': go(m.screen); break;
+      case 'solo': {
+        S.solo = { id: m.id, command: m.command, title: m.title };
+        const v = m.value?.view;
+        if (v?.kind === 'graph') S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] };
+        else if (v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
+        document.title = m.title;
+        render();
+        break;
+      }
       case 'term:out': term.write(m.text, m.tone); break;
       case 'term:done': term.done(); break;
       case 'term:clear': term.clear(); break;

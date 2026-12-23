@@ -55,5 +55,10 @@
   "config.language": "Language of the interface of Corral: auto follows the language of VS Code.",
   "config.language.auto": "The language of VS Code",
   "config.language.en": "English",
-  "config.language.fr": "French"
+  "config.language.fr": "French",
+  "view.actions": "Quick actions",
+  "view.plugins": "Plugins",
+  "cmd.pluginsRefresh": "Refresh plugins",
+  "cmd.pluginRun": "Run a plugin command",
+  "cfg.pluginWindows": "Open the tables and graphs of plugins in tabs of their own (they can be moved, pinned, put in a separate window or in the side bar). Off: over the Corral panel."
 }

@@ -14,7 +14,7 @@
   "activationEvents": [
     "onStartupFinished",
     "onCommand:corral.open",
-    "onView:corral.fleet",
+    "onView:corral.actions",
     "onTerminalProfile:corral.terminal",
     "workspaceContains:**/repos.txt"
   ],
@@ -184,6 +184,18 @@
         "title": "%cmd.settings%",
         "category": "%category%",
         "icon": "$(gear)"
+      },
+      {
+        "command": "corral.pluginsRefresh",
+        "title": "%cmd.pluginsRefresh%",
+        "category": "%category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "corral.pluginRun",
+        "title": "%cmd.pluginRun%",
+        "category": "%category%",
+        "icon": "$(play)"
       }
     ],
     "configuration": {
@@ -346,6 +358,11 @@
           "type": "string",
           "default": "https://github.com/flipova/corral.plugins.git",
           "markdownDescription": "Git repository of the library of plugins, fetched into the storage of VS Code when no local folder is found (`corral plugin library` updates it)."
+        },
+        "corral.pluginWindows": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.pluginWindows%"
         }
       }
     },
@@ -370,9 +387,14 @@
     "views": {
       "corral": [
         {
-          "type": "webview",
-          "id": "corral.fleet",
-          "name": "%view.fleet%",
+          "id": "corral.actions",
+          "name": "%view.actions%",
+          "icon": "media/corral.svg",
+          "contextualTitle": "Corral"
+        },
+        {
+          "id": "corral.plugins",
+          "name": "%view.plugins%",
           "icon": "media/corral.svg",
           "contextualTitle": "Corral"
         }
@@ -382,7 +404,12 @@
       "view/title": [
         {
           "command": "corral.open",
-          "when": "view == corral.fleet",
+          "when": "view == corral.actions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "corral.pluginsRefresh",
+          "when": "view == corral.plugins",
           "group": "navigation@1"
         }
       ],
@@ -418,6 +445,10 @@
         {
           "command": "corral.vaultLock",
           "when": "corral.vaultOpen"
+        },
+        {
+          "command": "corral.pluginRun",
+          "when": "false"
         }
       ],
       "explorer/context": [

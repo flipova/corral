@@ -590,3 +590,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .tv-table td { vertical-align: middle; }
 .tv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .tv-dot.ok { background: var(--ok); } .tv-dot.bad { background: var(--bad); } .tv-dot.warn { background: var(--warn); } .tv-dot.run { background: var(--accent); }
+
+/* a view of a plugin in a window of its own: the whole window, no close button (the tab closes it) */
+.gv.solo { position: fixed; inset: 0; border-radius: 0; border: 0; }
+.gv.solo .gv-head > .btn:last-child { display: none; }
