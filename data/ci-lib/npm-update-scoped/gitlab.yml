@@ -49,28 +49,51 @@
         const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
         const own = pkg.name;
         const groups = { dependencies: [], devDependencies: [], optionalDependencies: [] };
+        const gitDeps = [];
         for (const field of Object.keys(groups))
-          for (const [name, range] of Object.entries(pkg[field] || {}))
-            // a git URL or a local path is not a registry version: left as it is
-            if (re.test(name) && name !== own && !/^(git\+|git:|github:|file:|link:|https?:)/.test(String(range))) groups[field].push(name);
-        const all = Object.values(groups).flat();
+          for (const [name, range] of Object.entries(pkg[field] || {})) {
+            if (!re.test(name) || name === own || /^(file:|link:)/.test(String(range))) continue;
+            // a git URL (git+https://…#main): npm update takes the last commit of its branch; a registry range: the tag
+            if (/^(git\+|git:|github:|https?:)/.test(String(range))) gitDeps.push(name);
+            else groups[field].push(name);
+          }
+        const all = [...Object.values(groups).flat(), ...gitDeps];
         if (!all.length) return log(`no dependency matches ${re}`);
         const before = versions(all);
         const saved = { pkg: fs.readFileSync('package.json'), lock: fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null };
         const flags = { dependencies: [], devDependencies: ['--save-dev'], optionalDependencies: ['--save-optional'] };
-        for (const [field, names] of Object.entries(groups)) {
-          if (!names.length) continue;
-          const specs = names.map((n) => `${n}@${tags[n] || env.UPD_TAG || 'latest'}`);
-          log(`npm install ${specs.join(' ')}`);
-          const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], ...specs], { stdio: 'inherit' });
+        // one package at a time: a package missing from its registry (not published there yet) does not hold back the others
+      const refused = [];
+      for (const [field, names] of Object.entries(groups))
+        for (const n of names) {
+          const spec = `${n}@${tags[n] || env.UPD_TAG || 'latest'}`;
+          log(`npm install ${spec}`);
+          const pkgBefore = fs.readFileSync('package.json');
+          const lockBefore = fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null;
+          const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], spec], { stdio: 'inherit' });
           if (r.status !== 0) {
-            fs.writeFileSync('package.json', saved.pkg);
-            if (saved.lock) fs.writeFileSync('package-lock.json', saved.lock);
-            spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { stdio: 'inherit' });
-            return warn(`the update of ${re} was refused (registry, token or conflict): the installed versions are kept`);
+            fs.writeFileSync('package.json', pkgBefore);
+            if (lockBefore) fs.writeFileSync('package-lock.json', lockBefore);
+            refused.push(n);
           }
         }
-        const after = versions(all);
+      if (gitDeps.length) {
+        log(`npm update ${gitDeps.join(' ')}`);
+        const pkgBefore = fs.readFileSync('package.json');
+        const lockBefore = fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null;
+        if (spawnSync('npm', ['update', '--no-audit', '--no-fund', ...gitDeps], { stdio: 'inherit' }).status !== 0) {
+          fs.writeFileSync('package.json', pkgBefore);
+          if (lockBefore) fs.writeFileSync('package-lock.json', lockBefore);
+          refused.push(...gitDeps);
+        }
+      }
+      if (refused.length) {
+        // node_modules back in step with the lock after a refusal
+        spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { stdio: 'inherit' });
+        warn(`not updated (registry, token or conflict), installed version kept: ${refused.join(', ')}`);
+      }
+      void saved;
+      const after = versions(all);
         const changed = all.filter((n) => before[n] !== after[n]);
         if (!changed.length) return log(`${all.length} package(s) matching ${re}: already at their latest version`);
         summary(`### Dependencies updated (${re})\n`);
