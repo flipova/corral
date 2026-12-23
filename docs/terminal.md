@@ -1,273 +1,282 @@
-# Terminal et référence des commandes
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fterminal.md)
 
-Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en bas de chaque écran (Ctrl+`) et dans le profil de terminal VS Code **Corral** (Ctrl+Alt+T). Le préfixe `corral` est facultatif.
+# Terminal and command reference
 
-## Utilisation
+The same `corral` interpreter works in the **Terminal** screen, in the dock at the bottom of each screen (Ctrl+`) and in the **Corral** VS Code terminal profile (Ctrl+Alt+T). The `corral` prefix is optional.
 
-- **Tab** complète la commande, la sous-commande, le nom de dépôt après `--repo` et l'environnement après `--env`.
-- **Flèches haut et bas** parcourent l'historique (200 lignes, conservé entre les sessions).
-- **Ctrl+C** annule la commande en cours (les processus git et gh sont arrêtés), **Ctrl+L** efface.
-- Un dépôt se désigne toujours par `--repo <nom>`, un environnement par `--env dev|staging|prod`.
-- Tout ce qui suit `--` est passé tel quel (`exec`, `vault run`, `script save`).
-- Les valeurs du coffre et les clés sensibles de `corral.env` **ne se tapent jamais** dans la commande : elles sont demandées dans une saisie masquée. Une valeur passée en argument pour une clé sensible est ignorée, avec un avertissement, et la valeur est demandée.
-- Les commandes qui écrivent demandent confirmation dans VS Code ; les corrections de fichiers ouvrent un aperçu.
+## Usage
 
-## Référence
+- **Tab** completes the command, the subcommand, the name of a repository after `--repo` and the environment after `--env`.
+- **Up and down arrows** browse the history (200 lines, kept between sessions).
+- **Ctrl+C** cancels the running command (git and gh processes are stopped), **Ctrl+L** clears.
+- A repository is always named with `--repo <name>`, an environment with `--env dev|staging|prod`.
+- Everything after `--` is passed as is (`exec`, `vault run`, `script save`).
+- The values of the vault and the sensitive keys of `corral.env` **are never typed** in the command: they are asked in a hidden input. A value given as an argument for a sensitive key is ignored, with a warning, and the value is asked.
+- Commands that write ask for a confirmation in VS Code; file fixes open a preview.
+
+## Reference
 
 ### help
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral help [command]` | Les commandes, ou l’aide de l’une d’elles. | commands |
+| `corral help [command]` | Commands, or the help of one. | commands |
 
 ### status
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral status` | La flotte : chaque dépôt de repos.txt, cloné ou non, sa branche et son état. | fleet |
+| `corral status` | The fleet: every repository of repos.txt, cloned or not, its branch and its state. | fleet |
 
 ### repos
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral repos list` | Comme `corral status`. | fleet |
-| `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
-| `corral repos add <name> [--no-clone]` | Ajouter un dépôt à repos.txt, puis le cloner. | fleet |
-| `corral repos rm <name>` | Retirer un dépôt de repos.txt (le dossier reste). | fleet |
-| `corral repos on <name>` | Activer un dépôt. | fleet |
-| `corral repos off <name>` | Désactiver un dépôt (gardé en commentaire). | fleet |
-| `corral repos up <name>` | Monter un dépôt d’une ligne. | fleet |
-| `corral repos down <name>` | Descendre un dépôt d’une ligne. | fleet |
-| `corral repos edit` | Ouvrir repos.txt dans l’éditeur. | fleet |
-| `corral repos strays` | Clones de l’espace de travail absents de repos.txt. | fleet |
-| `corral repos remote [--all]` | Les dépôts de l’espace de noms sur la forge que repos.txt ne liste pas (--all : archivés compris). | fleet |
+| `corral repos list` | Same as `corral status`. | fleet |
+| `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | One action on several repositories at once. | fleet |
+| `corral repos add <name> [--no-clone]` | Add a repository to repos.txt, then clone it. | fleet |
+| `corral repos rm <name>` | Remove a repository from repos.txt (the folder stays). | fleet |
+| `corral repos on <name>` | Enable a repository. | fleet |
+| `corral repos off <name>` | Disable a repository (kept as a comment). | fleet |
+| `corral repos up <name>` | Move a repository one line up. | fleet |
+| `corral repos down <name>` | Move a repository one line down. | fleet |
+| `corral repos edit` | Open repos.txt in the editor. | fleet |
+| `corral repos strays` | Clones of the workspace that repos.txt does not list. | fleet |
+| `corral repos remote [--all]` | The repositories of the namespace on the forge that repos.txt does not list (--all: archived too). | fleet |
 
 ### branch
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral branch list --repo <name>` | Les branches d’un dépôt : suivi, position par rapport à la branche par défaut, fusionnées ou non. | branches |
-| `corral branch new <name> --repo <name> [--from <base>]` | Créer une branche et l’activer. | branches |
-| `corral branch switch <name> --repo <name>` | Activer une branche (une branche seulement sur la forge est récupérée et suivie). | branches |
-| `corral branch delete <name> --repo <name>` | Supprimer une branche locale (une branche non fusionnée demande d’abord, avec ce qui serait perdu). | branches |
-| `corral branch prune --repo <name>` | Supprimer les branches locales déjà fusionnées dans la branche par défaut. | branches |
+| `corral branch list --repo <name>` | Branches of a repository: tracking, position against the default branch, merged or not. | branches |
+| `corral branch new <name> --repo <name> [--from <base>]` | Create a branch and switch to it. | branches |
+| `corral branch switch <name> --repo <name>` | Switch to a branch (a branch only on the forge is checked out and tracked). | branches |
+| `corral branch delete <name> --repo <name>` | Delete a local branch (an unmerged one asks first, with what would be lost). | branches |
+| `corral branch prune --repo <name>` | Delete the local branches already merged into the default branch. | branches |
 
 ### release
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral release info --repo <name>` | Dernière version, commits depuis, prochaine version conseillée. | releases |
+| `corral release info --repo <name>` | Latest version, commits since, the advised next version. | releases |
 
 ### docs
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral docs list --repo <name>` | Les documents d’un dépôt, par version, avec leurs zones restant à remplir. | docs |
-| `corral docs new --repo <name> [--template NN|blank] [--ref PREFIX-NNN] [--title <text>]` | Créer un document depuis un modèle du pack d’assets. | docs |
-| `corral docs fields --repo <name> --ref PREFIX-NNN` | Les zones restant à remplir dans un document. | docs |
-| `corral docs consolidate --repo <name> [--audience internal|team|audit|public] [--pdf]` | Assembler les documents d’un dépôt dans .corral/out/docs/<dépôt> (md, html à la charte, pdf). | docs |
-| `corral docs pack` | Où est le pack d’assets et ce qu’il contient. | docs |
-| `corral docs pack create` | Créer un pack d’assets conforme à l’outil (sur la forge ou en local). | docs |
+| `corral docs list --repo <name>` | Documents of a repository, by version, with their zones left to fill. | docs |
+| `corral docs new --repo <name> [--template NN\|blank] [--ref PREFIX-NNN] [--title <text>]` | Create a document from a template of the assets pack. | docs |
+| `corral docs fields --repo <name> --ref PREFIX-NNN` | The zones left to fill in a document. | docs |
+| `corral docs consolidate --repo <name> [--audience internal\|team\|audit\|public] [--pdf]` | Assemble the documents of a repository into .corral/out/docs/<repo> (md, html with the brand, pdf). | docs |
+| `corral docs pack` | Where the assets pack is and what it holds. | docs |
+| `corral docs pack create` | Create an assets pack the tool accepts (on the forge or locally). | docs |
 
 ### out
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral out` | Ce que contient le dossier des sorties (.corral/out). | outputs |
+| `corral out` | What the output folder (.corral/out) holds. | outputs |
 
 ### public
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral public state` | Où en est la version publique de Corral : source, clone, forge, à jour ou non. | fleet |
-| `corral public [--repo <name>]` | Écrire la version publique de Corral (dernier commit de corral/) dans le clone du dépôt public (CORRAL_PUBLIC_REPO, corral par défaut). | fleet |
+| `corral public state` | Where the public version of Corral stands: source, clone, forge, up to date or not. | fleet |
+| `corral public [--repo <name>]` | Write the public version of Corral (last commit of corral/) into the clone of the public repository (CORRAL_PUBLIC_REPO, default corral). | fleet |
 
 ### init-workspace
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral init-workspace` | Mettre en place un espace de travail depuis l’URL d’un dépôt de départ : le cloner, cloner la flotte, ouvrir l’espace de travail. | home |
+| `corral init-workspace` | Set up a workspace from the URL of a starter repository: clone it, clone the fleet, open the workspace. | home |
 
 ### unlock
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral unlock --repo <name>` | Supprimer un index.lock laissé par un git interrompu (après vérification de son âge et confirmation). | fleet |
+| `corral unlock --repo <name>` | Remove a git index.lock left behind by a crashed git (after a check of its age and a confirmation). | fleet |
 
 ### forge
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral forge` | Quelle forge (GitHub, GitLab, Gitea, Forgejo), quel espace de noms, connecté ou non. | home |
-| `corral forge login` | Enregistrer un jeton d’accès pour la forge (saisie masquée), ou se connecter avec GitHub CLI. | home |
-| `corral forge logout` | Oublier le jeton enregistré pour la forge. | home |
+| `corral forge` | Which forge (GitHub, GitLab, Gitea, Forgejo), which namespace, connected or not. | home |
+| `corral forge login` | Store an access token for the forge (hidden prompt), or sign in with GitHub CLI. | home |
+| `corral forge logout` | Forget the token stored for the forge. | home |
 
 ### bootstrap
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral bootstrap` | Cloner chaque dépôt activé qui manque, et écrire le fichier d’espace de travail VS Code. | fleet |
+| `corral bootstrap` | Clone every enabled repository that is missing, and write the VS Code workspace file. | fleet |
 
 ### fetch
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral fetch [--repo <name>]` | git fetch --prune, partout. | fleet |
+| `corral fetch [--repo <name>]` | git fetch --prune, everywhere. | fleet |
 
 ### pull
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral pull [--repo <name>]` | git pull --ff-only, partout (jamais de fusion). | fleet |
+| `corral pull [--repo <name>]` | git pull --ff-only, everywhere (never a merge). | fleet |
 
 ### exec
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral exec -- <git arguments>` | Lancer `git <arguments>` dans chaque dépôt cloné (lecture seule : aussitôt ; sinon : confirmation). | fleet |
+| `corral exec -- <git arguments>` | Run `git <arguments>` in every cloned repository (read-only commands run at once, others ask). | fleet |
 
 ### init
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral init <name> [--public]` | Créer un dépôt sur la forge (privé sauf --public), l’ajouter, le cloner, poser les fichiers de base. | fleet |
+| `corral init <name> [--public]` | Create a repository on the forge (private unless --public), list it, clone it, add the starter files. | fleet |
 
 ### setup
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral setup [--repo <name>]` | La mise en place guidée : espace de travail, clones, puis conformité de chaque dépôt. | guide |
+| `corral setup [--repo <name>]` | The guided setup: workspace, clones, then the conformity of each repository. | guide |
 
 ### doctor
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral doctor` | Conformité de toute la flotte, une ligne par dépôt. | conformity |
+| `corral doctor` | Conformity of the whole fleet, one line per repository. | conformity |
 
 ### conform
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral conform --repo <name> [--fix]` | La liste de contrôle d’un dépôt ; --fix propose les fichiers manquants (aperçu d’abord). | conformity |
+| `corral conform --repo <name> [--fix]` | The checklist of one repository; --fix proposes the missing files (preview first). | conformity |
 
 ### env
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral env` | corral.env : chaque clé, sa valeur (masquée si secrète) et sa provenance. | env |
-| `corral env state` | Comme `corral env`. | env |
-| `corral env detect` | Écrire dans corral.env ce qui peut être détecté (remote git du dossier de départ, compte de la forge, profil juridique, pack d’assets) ; ne remplace jamais une valeur. | env |
-| `corral env set <KEY> [value]` | Définir une clé de corral.env (une clé secrète est toujours demandée, masquée). | env |
-| `corral env unset <KEY>` | Retirer une clé de corral.env. | env |
-| `corral env edit` | Ouvrir corral.env dans l’éditeur. | env |
-| `corral env path` | Où sont le dossier de départ, corral.env, le coffre et les clones. | env |
+| `corral env` | corral.env: every key, its value (masked when secret) and where it comes from. | env |
+| `corral env state` | Same as `corral env`. | env |
+| `corral env detect` | Write in corral.env what can be detected (git remote of the starter, forge account, legal profile, assets pack); never overwrites a value. | env |
+| `corral env set <KEY> [value]` | Set a key in corral.env (a secret key is always asked, hidden). | env |
+| `corral env unset <KEY>` | Remove a key from corral.env. | env |
+| `corral env edit` | Open corral.env in the editor. | env |
+| `corral env path` | Where the starter, corral.env, the vault and the clones are. | env |
 
 ### ai
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral ai <question>` | Demander à l’assistant (il peut lancer des commandes corral ; celles qui modifient quelque chose sont confirmées). | assistant |
+| `corral ai <question>` | Ask the assistant (it can run corral commands; those that change something are confirmed). | assistant |
 
 ### skill
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral skill list` | Les skills pour modèles de langage trouvés dans le dossier de départ et les dépôts. | assistant |
-| `corral skill new <name> [--repo name] [--place folder] [--description text]` | Écrire un nouveau skill dans le dossier choisi (suggéré : .claude/skills/<nom>/SKILL.md). | assistant |
+| `corral skill list` | The skills for language models found in the starter folder and the repositories. | assistant |
+| `corral skill new <name> [--repo name] [--place folder] [--description text]` | Write a new skill in the folder you choose (suggested: .claude/skills/<name>/SKILL.md). | assistant |
 
 ### deps
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral deps registry [--repo <name>] [--scope @org]` | Paquets de l’organisation depuis GitHub Packages : les dépendances git deviennent des versions, leurs URL git gardées dans corral.gitFallback (le pipeline y revient au besoin), .npmrc lit NODE_AUTH_TOKEN. | fleet |
-| `corral deps git [--repo <name>]` | Les dépendances de corral.gitFallback de retour sur leur URL git. | fleet |
-| `corral deps bots [--repo <name>] [--scope @org]` | Un .github/dependabot.yml qui ne s’accumule pas : hebdomadaire, mineures et correctifs groupés, 3 pull requests ouvertes, un délai d’attente, les registres privés. | fleet |
-| `corral deps tidy [--repo <name>] [--days 7]` | Les pull requests des bots de mise à jour : les remplacées fermées, celles en échec depuis plus de N jours fermées (la version suivante revient), les branches des fusionnées ou fermées supprimées. | fleet |
-| `corral deps publish [--repo <name>] [--scope @org]` | Les champs qui publient une bibliothèque du scope sur GitHub Packages (publishConfig, repository). | fleet |
+| `corral deps registry [--repo <name>] [--scope @org]` | Packages of the organization from GitHub Packages: git dependencies become versions, their git URLs kept in corral.gitFallback (the pipeline falls back to them), .npmrc reads NODE_AUTH_TOKEN. | fleet |
+| `corral deps git [--repo <name>]` | The dependencies of corral.gitFallback back on their git URL. | fleet |
+| `corral deps bots [--repo <name>] [--scope @org]` | A .github/dependabot.yml that does not pile up: weekly, minor and patch grouped, 3 open pull requests, a cooldown, the private registries. | fleet |
+| `corral deps tidy [--repo <name>] [--days 7]` | The update bot pull requests: superseded ones closed, ones failing for more than N days closed (the next version comes back), branches of merged or closed ones deleted. | fleet |
+| `corral deps publish [--repo <name>] [--scope @org]` | The fields that publish a library of the scope to GitHub Packages (publishConfig, repository). | fleet |
 
 ### ci
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral ci upgrade [--repo <name>]` | Réécrire ci/ci.yml de version 1 ou 2 en version 3 (pistes) : le changement est montré d’abord ; tous les dépôts clonés sans --repo. | ci |
+| `corral ci upgrade [--repo <name>]` | Rewrite ci/ci.yml of version 1 or 2 in version 3 (tracks): the change is shown first; every cloned repository without --repo. | ci |
 
 ### plugin
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral plugin list` | Les plugins : intégrés et du dossier de départ, leur état. | plugins |
-| `corral plugin enable <id>` | Activer un plugin (ou approuver ses nouveaux fichiers) : ses permissions sont montrées d’abord. | plugins |
-| `corral plugin remove <id>` | Retirer un plugin du dossier de départ (son dossier part dans les sauvegardes). | plugins |
-| `corral plugin disable <id>` | Désactiver un plugin. | plugins |
-| `corral plugin run <id> <command> [--arg value]` | Lancer une commande d’un plugin. | plugins |
-| `corral plugin new <id> [--name text]` | Écrire un nouveau plugin dans plugins/ du dossier de départ. | plugins |
-| `corral plugin publish [--repo <name>] [--only id,id]` | Écrire tous les plugins (intégrés et du dossier de départ) dans le dépôt public des plugins (CORRAL_PLUGINS_REPO, corral.plugins par défaut) : plugins/<id>/, catalog.json avec versions et SHA-256. Créé sur la forge et cloné au besoin ; rien n’est commité. | plugins |
-| `corral plugin install <git-url[#plugins/<id>]|folder>` | Installer un plugin depuis un dépôt Git (un dépôt de plugins : #plugins/<id>, ou choisi dans son catalogue) ou un dossier, dans plugins/ (à commiter). | plugins |
+| `corral plugin list` | The plugins: built-in and of the starter folder, their state. | plugins |
+| `corral plugin enable <id>` | Enable a plugin (or approve its new files): its permissions are shown first. | plugins |
+| `corral plugin remove <id>` | Remove a plugin of the starter folder (its folder goes to the backups). | plugins |
+| `corral plugin disable <id>` | Disable a plugin. | plugins |
+| `corral plugin run <id> <command> [--arg value]` | Run a command of a plugin. | plugins |
+| `corral plugin new <id> [--name text]` | Write a new plugin in plugins/ of the starter folder. | plugins |
+| `corral plugin library` | Fetch (or update) the library of plugins, the public repository corral.pluginsRepository (default flipova/corral.plugins), into the storage of VS Code. Used when no corral.plugins folder is in the workspace or set in corral.pluginsFolder. Plugins are no longer shipped inside the extension. | plugins |
+| `corral plugin publish [--repo <name>] [--only id,id]` | Write every plugin (built-in and of the starter) into the public repository of plugins (CORRAL_PLUGINS_REPO, default corral.plugins): plugins/<id>/, catalog.json with versions and SHA-256. Created on the forge and cloned if needed; nothing is committed. | plugins |
+| `corral plugin install <git-url[#plugins/<id>]\|folder>` | Install a plugin from a Git repository (a repository of plugins: #plugins/<id>, or chosen from its catalog) or a folder, into plugins/ (to commit). | plugins |
+
+### ecosystem
+
+| Command | Role | Screen |
+|---|---|---|
+| `corral ecosystem [--fix] [--no-open]` | The map of the ecosystem from repos.deps.txt (one repository per line, [deps=a, b] [kind=…]): checked against repos.txt (same repositories, known dependencies, no cycle), --fix puts both files in release order; writes ECOSYSTEM.md (Mermaid, release waves) and ecosystem/index.html (mind map, each repository opens on its forge in a new tab) and opens it. | fleet |
 
 ### theme
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral theme [auto|light|dark]` | Le thème de l’onglet Corral : suivre VS Code, clair ou sombre. | home |
+| `corral theme [auto\|light\|dark]` | The theme of the Corral tab: follow VS Code, light or dark. | home |
 
 ### style
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral style [organization|corral]` | Prendre le style de l’organisation (son pack d’assets) ou celui de Corral. | home |
+| `corral style [organization\|corral]` | Wear the style of the organization (its assets pack) or the style of Corral. | home |
 
 ### vault
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral vault` | Ce que contient le coffre, par portée (noms seulement). | vault |
-| `corral vault list` | Comme `corral vault`. | vault |
-| `corral vault init` | Créer le coffre (la phrase de passe est demandée deux fois). | vault |
-| `corral vault set <KEY> [--env dev|staging|prod|all] [--repo <name> | --shared] [--plain]` | Définir une clé ; sa valeur est demandée, masquée (jamais sur la ligne de commande). | vault |
-| `corral vault unset <KEY> [--env <env>] [--repo <name> | --shared]` | Retirer une clé (un environnement, ou tous). | vault |
-| `corral vault get <KEY> [--env <env>] [--repo <name> | --shared] [--reveal]` | Lire une clé (masquée sauf --reveal). | vault |
-| `corral vault resolve [--env <env>] --repo <name>` | Ce que voit un dépôt dans un environnement, et la provenance de chaque valeur. | vault |
-| `corral vault import <file> [--env <env>] [--repo <name> | --shared]` | Importer un fichier .env dans le coffre. | vault |
-| `corral vault export [--env <env>] --repo <name>` | Copier dans le presse-papiers les lignes `export CLE=…` d’un dépôt. | vault |
-| `corral vault run --env <env> --repo <name> -- <command>` | Lancer une commande dans le dépôt avec son environnement injecté (un terminal VS Code). | vault |
-| `corral vault doc --repo <name>` | Écrire l’ENVIRONMENT.md d’un dépôt depuis le coffre (noms seulement). | vault |
-| `corral vault publish --repo <name> [--env <env>]` | Envoyer les entrées résolues vers la CI de la forge (GitHub, GitLab, Gitea, Forgejo : secrets et variables), après relecture. | vault |
-| `corral vault backup` | Copier le coffre dans .corral/out/backups/vault. | vault |
-| `corral vault rekey` | Changer la phrase de passe. | vault |
-| `corral vault lock` | Oublier la phrase de passe gardée pour la session. | vault |
-| `corral vault key-status` | D’où viendrait la phrase de passe (CORRAL_VAULT_KEY, ~/.corral/key, une saisie). | vault |
-| `corral vault key-set` | Écrire la phrase de passe dans ~/.corral/key (lue aussi par la CLI). | vault |
-| `corral vault key-unset` | Supprimer ~/.corral/key. | vault |
+| `corral vault` | What the vault holds, per scope (names only). | vault |
+| `corral vault list` | Same as `corral vault`. | vault |
+| `corral vault init` | Create the vault (the passphrase is asked twice). | vault |
+| `corral vault set <KEY> [--env dev\|staging\|prod\|all] [--repo <name> \| --shared] [--plain]` | Set a key; its value is asked, hidden (never on the command line). | vault |
+| `corral vault unset <KEY> [--env <env>] [--repo <name> \| --shared]` | Remove a key (one environment, or all). | vault |
+| `corral vault get <KEY> [--env <env>] [--repo <name> \| --shared] [--reveal]` | Read one key (masked unless --reveal). | vault |
+| `corral vault resolve [--env <env>] --repo <name>` | What a repository sees in an environment, and where each value comes from. | vault |
+| `corral vault import <file> [--env <env>] [--repo <name> \| --shared]` | Import a .env file into the vault. | vault |
+| `corral vault export [--env <env>] --repo <name>` | Copy `export KEY=…` lines for one repository to the clipboard. | vault |
+| `corral vault run --env <env> --repo <name> -- <command>` | Run a command in the repository with its environment injected (a VS Code terminal). | vault |
+| `corral vault doc --repo <name>` | Write the ENVIRONMENT.md of a repository from the vault (names only). | vault |
+| `corral vault publish --repo <name> [--env <env>]` | Send the resolved entries to the CI of the forge (GitHub, GitLab, Gitea, Forgejo: secrets and variables), after a review. | vault |
+| `corral vault backup` | Copy the vault to .corral/out/backups/vault. | vault |
+| `corral vault rekey` | Change the passphrase. | vault |
+| `corral vault lock` | Forget the passphrase kept for this session. | vault |
+| `corral vault key-status` | Where the passphrase would come from (CORRAL_VAULT_KEY, ~/.corral/key, a prompt). | vault |
+| `corral vault key-set` | Write the passphrase to ~/.corral/key (read by the CLI too). | vault |
+| `corral vault key-unset` | Delete ~/.corral/key. | vault |
 
 ### open
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral open <screen>` | Ouvrir un écran : home, fleet, conformity, env, vault, terminal, scripts, history, source, ci, releases, docs… | home |
+| `corral open <screen>` | Open a screen: home, fleet, conformity, env, vault, terminal, scripts, history, source, ci, releases, docs… | home |
 
 ### repo
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral repo <name>` | Faire d’un dépôt le dépôt courant (les écrans du dépôt suivent). | source |
+| `corral repo <name>` | Make a repository the current one (the repository screens follow). | source |
 
 ### script
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral script list` | Les scripts enregistrés. | scripts |
-| `corral script save <name> -- <command> ; <command> …` | Enregistrer une suite de commandes corral, séparées par `;`. | scripts |
-| `corral script run <name>` | Rejouer un script, étape par étape (chaque étape demande ce qu’elle demande). | scripts |
-| `corral script rm <name>` | Supprimer un script. | scripts |
+| `corral script list` | The saved scripts. | scripts |
+| `corral script save <name> -- <command> ; <command> …` | Save a sequence of corral commands, separated by `;`. | scripts |
+| `corral script run <name>` | Replay a script, step by step (each step asks what it asks). | scripts |
+| `corral script rm <name>` | Delete a script. | scripts |
 
 ### history
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral history` | Ce que Corral a fait récemment dans cet espace de travail. | history |
+| `corral history` | What Corral did recently in this workspace. | history |
 
 ### clear
 
-| Commande | Rôle | Écran |
+| Command | Role | Screen |
 |---|---|---|
-| `corral clear` | Effacer le terminal. | terminal |
+| `corral clear` | Clear the terminal. | terminal |

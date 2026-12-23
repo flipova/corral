@@ -1,42 +1,44 @@
-# La flotte et repos.txt
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fflotte.md)
 
-## Le format
+# The fleet and repos.txt
+
+## The format
 
 ```
-# Les applications
+# The apps
 flipova.app
 flipova.api
 
-# en pause
+# paused
 # flipova.labs
 ```
 
-- Une ligne = un nom de dépôt de l'espace de noms `CORRAL_ORG` sur la forge (lettres, chiffres, `.`, `_`, `-`). Les clones se font en https ou en ssh (`CORRAL_GIT_PROTOCOL`), git s'authentifie seul (gestionnaire d'identifiants ou clé ssh).
-- `# nom` (sans espace après le nom) désactive le dépôt : il reste listé mais n'est ni cloné ni mis à jour. C'est la convention de la CLI.
-- Une ligne de commentaire contenant des espaces (`# Les applications`) reste un commentaire.
-- L'ordre des lignes est l'ordre de la flotte.
+- One line = the name of a repository of the `CORRAL_ORG` namespace on the forge (letters, digits, `.`, `_`, `-`). Clones use https or ssh (`CORRAL_GIT_PROTOCOL`), git authenticates on its own (credential manager or ssh key).
+- `# name` (no space after the name) disables the repository: it stays listed but is neither cloned nor updated. This is the convention of the CLI.
+- A comment line with spaces (`# The apps`) stays a comment.
+- The order of the lines is the order of the fleet.
 
-Corral réécrit le fichier ligne par ligne : commentaires, lignes vides et fins de ligne sont conservés. Un observateur relit `repos.txt`, `corral.env` et `corral.vault` dès qu'ils changent, y compris quand ils sont modifiés à la main ou par la CLI.
+Corral rewrites the file line by line: comments, empty lines and line endings are kept. A watcher reads `repos.txt`, `corral.env` and `corral.vault` again as soon as they change, including when they are edited by hand or by the CLI.
 
-## L'écran Dépôts
+## The Repositories screen
 
-| Action | Effet |
+| Action | Effect |
 |---|---|
-| **Ajouter** | ajoute le nom à `repos.txt` et le clone |
-| **Créer sur la forge** | crée le dépôt dans l'organisation, le groupe ou votre espace (privé par défaut), l'ajoute, le clone et propose ses fichiers de base |
-| **Depuis la forge** | liste les dépôts de l'espace de noms absents de `repos.txt`, ajoutés d'un clic |
-| **Cloner ce qui manque** | clone tous les dépôts actifs absents |
-| **Fetch / Pull partout** | `git fetch --prune` et `git pull --ff-only` sur chaque clone |
-| Menu d'un dépôt | ouvrir dans Source, ajouter à l'espace VS Code, ouvrir dans une nouvelle fenêtre, afficher le dossier, activer ou désactiver, monter, descendre, retirer de `repos.txt` |
-| **Fichier d'espace de travail** | écrit `<CORRAL_ORG>.code-workspace` dans le dossier des clones, avec le dossier de départ et les clones actifs ; ensuite il suit tout seul (voir ci-dessous) |
+| **Add** | adds the name to `repos.txt` and clones it |
+| **Create on the forge** | creates the repository in the organization, the group or your namespace (private by default), adds it, clones it and offers its base files |
+| **From the forge** | lists the repositories of the namespace missing from `repos.txt`, added with one click |
+| **Clone what is missing** | clones every active repository that is missing |
+| **Fetch / Pull everywhere** | `git fetch --prune` and `git pull --ff-only` on each clone |
+| Menu of a repository | open in Source, add to the VS Code workspace, open in a new window, show the folder, enable or disable, move up, move down, remove from `repos.txt` |
+| **Workspace file** | writes `<CORRAL_ORG>.code-workspace` in the folder of the clones, with the starter folder and the active clones; then it follows on its own (see below) |
 
-Les filtres (*À cloner*, *Modifiés*, *En retard*, *Désactivés*) et la recherche s'appliquent à la liste. Les **clones absents de repos.txt** (dossiers git du dossier parent non listés) s'ajoutent d'un clic.
+The filters (*To clone*, *Changed*, *Behind*, *Disabled*) and the search apply to the list. The **clones missing from repos.txt** (git folders of the parent folder that are not listed) are added with one click.
 
-Retirer un dépôt de `repos.txt` ne supprime jamais son clone. Le dossier de départ n'est jamais listé comme un dépôt.
+Removing a repository from `repos.txt` never deletes its clone. The starter folder is never listed as a repository.
 
-Le menu de l'écran propose aussi **Écrire la version publique de Corral** (voir `docs/concepts.md`) et **Mettre en place un autre espace de travail**.
+The menu of the screen also offers **Write the public version of Corral** (see `docs/concepts.md`) and **Set up another workspace**.
 
-## En commandes
+## As commands
 
 ```
 corral repos list
@@ -44,42 +46,41 @@ corral repos add flipova.labs [--no-clone]
 corral repos off flipova.labs
 corral repos up flipova.api
 corral repos strays
-corral repos remote [--all] # les dépôts de la forge absents de repos.txt
-corral bootstrap          # clone ce qui manque et écrit le fichier d'espace de travail
+corral repos remote [--all] # the repositories of the forge missing from repos.txt
+corral bootstrap          # clones what is missing and writes the workspace file
 corral fetch [--repo …]
 corral pull [--repo …]
-corral exec -- status -sb # une commande git sur chaque clone
+corral exec -- status -sb # a git command on each clone
 corral init flipova.labs [--public]
 ```
 
-Quand l'espace de travail est ouvert, Corral change ses dossiers un par un, en attendant que VS Code ait fini chaque changement : deux changements à la fois font échouer VS Code (« Unable to write into the file »). Si le fichier `.code-workspace` n'est pas lisible (erreur de syntaxe), Corral le dit avec l'erreur.
+When the workspace is open, Corral changes its folders one by one, waiting for VS Code to finish each change: two changes at once make VS Code fail ("Unable to write into the file"). When the `.code-workspace` file cannot be read (syntax error), Corral says so with the error.
 
-## Version publique de Corral
+## Public version of Corral
 
-Quand le dossier de départ contient l'extension (`corral/`, ou `CORRAL_PUBLIC_SOURCE`), l'écran Dépôts montre en tête la carte **Version publique de Corral** : la version et le commit de la source, le dépôt public (`CORRAL_PUBLIC_REPO`, `corral` par défaut) sur la forge (présent, absent ou privé), son clone, et s'il est à jour (le commit exporté contre celui de la source). Le bouton principal fait ce qui manque : créer le dépôt public sur la forge (après confirmation), l'ajouter à `repos.txt`, le cloner, puis y écrire la version publique depuis le dernier commit ; rien n'est commité. En commande : `corral public state`, `corral public`.
+When the starter folder holds the extension (`corral/`, or `CORRAL_PUBLIC_SOURCE`), the Repositories screen shows at the top the **Public version of Corral** card: the version and the commit of the source, the public repository (`CORRAL_PUBLIC_REPO`, `corral` by default) on the forge (present, missing or private), its clone, and whether it is up to date (the exported commit against the one of the source). The main button does what is missing: create the public repository on the forge (after confirmation), add it to `repos.txt`, clone it, then write the public version from the last commit; nothing is committed. As commands: `corral public state`, `corral public`.
 
-## Actions sur plusieurs dépôts
+## Actions on several repositories
 
-Les cases n'apparaissent qu'après **Sélectionner** (un second clic les cache et vide la sélection). Deux filtres se combinent avec la recherche : la portée (**Flotte**, **Activés**, **Clonés**) et l'état (**Tous**, **À cloner**, **Modifiés**, **En retard**, **Désactivés**). **Sélectionner ce qui est affiché** coche exactement ce qui passe ces filtres, par exemple tous les dépôts clonés et modifiés.
+The boxes appear only after **Select** (a second click hides them and clears the selection). Two filters combine with the search: the scope (**Fleet**, **Enabled**, **Cloned**) and the state (**All**, **To clone**, **Changed**, **Behind**, **Disabled**). **Select what is shown** ticks exactly what passes these filters, for example every cloned and changed repository.
 
-Cochez des dépôts (un clic sur la ligne suffit) : une barre propose **Activer**, **Désactiver**, **Cloner**, **Fetch**, **Pull**, **Vérifier** (conformité), **Ajouter à VS Code**, **Nettoyer les branches** (les branches fusionnées, locales et sur la forge ; une branche non fusionnée reste et est signalée) et **Retirer de repos.txt** (une seule confirmation, une seule écriture de `repos.txt`). Les actions longues passent d'un dépôt à l'autre ; un échec n'arrête pas les suivants. En commande : `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <dépôt>…`.
+Tick repositories (a click on the line is enough): a bar offers **Enable**, **Disable**, **Clone**, **Fetch**, **Pull**, **Check** (conformity), **Add to VS Code**, **Clean up branches** (merged branches, local and on the forge; an unmerged branch stays and is reported) and **Remove from repos.txt** (one confirmation, one write of `repos.txt`). Long actions go from one repository to the next; a failure does not stop the next ones. As a command: `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <repository>…`.
 
-## Le fichier d'espace de travail suit la flotte
+## The workspace file follows the fleet
 
-Une fois écrit, `<CORRAL_ORG>.code-workspace` est tenu à jour sans rien demander :
+Once written, `<CORRAL_ORG>.code-workspace` is kept up to date without asking anything:
 
-- un dépôt activé dont le dossier est là (cloné, ou simple dossier), et le **pack d'assets trouvé** (local ou cloné, listé ou non) y sont toujours ; un dépôt désactivé ou retiré de `repos.txt` en sort ;
-- s'il est **ouvert**, Corral passe par VS Code (qui écrit lui-même son fichier) et n'applique que ce qui a changé dans la flotte : un dossier que vous avez fermé à la main n'est pas rouvert ;
-- s'il n'est pas ouvert, il est fusionné sur le disque : vos réglages (`settings`, `extensions`, `launch`, `tasks`), l'ordre et le nom des dossiers et les dossiers qui ne sont pas des dépôts de la flotte sont gardés ; un dossier ajouté dans une autre fenêtre VS Code y est ajouté ;
-- un fichier illisible (JSON invalide) n'est jamais réécrit : Corral le signale.
+- an enabled repository whose folder is there (cloned, or a plain folder), and the **assets pack found** (local or cloned, listed or not) are always in it; a disabled repository or one removed from `repos.txt` leaves it;
+- when it is **open**, Corral goes through VS Code (which writes its file itself) and applies only what changed in the fleet: a folder you closed by hand is not opened again;
+- when it is not open, it is merged on disk: your settings (`settings`, `extensions`, `launch`, `tasks`), the order and the names of the folders, and the folders that are not repositories of the fleet are kept; a folder added in another VS Code window is added to it;
+- an unreadable file (invalid JSON) is never rewritten: Corral reports it.
 
+## The starter in the Repositories screen
 
-## Le départ dans l'écran Dépôts
+At the top of the Repositories screen, the **Starter** banner shows the git state of the starter folder (branch, changed files, commits to publish or behind) and its operations: **Fetch**, **Sync** (gets the branch from origin), **Publish** and **Changes**, which opens the Changes screen on the starter to save and commit its files. The starter is also the first entry of the repository selector ("Starter · name").
 
-En tête de l'écran Dépôts, le bandeau **Départ** montre l'état git du dossier de départ (branche, fichiers modifiés, commits à publier ou en retard) et ses opérations : **Fetch**, **Synchroniser** (récupère la branche depuis origin), **Publier** et **Modifications**, qui ouvre l'écran Modifications sur le départ pour sauvegarder et commiter ses fichiers. Le départ est aussi la première entrée du sélecteur de dépôt (« Départ · nom »).
+## Update bots that do not pile up
 
-## Bots de mise à jour sans accumulation
+`corral deps bots` writes a `.github/dependabot.yml` that does not pile up: every week, the minor versions and patches of a folder arrive grouped in a single pull request, a major version arrives alone, 3 open pull requests at most, 3 days of waiting after a release, `build(deps)` messages. When the project reads private packages (a scope on GitHub Packages, git dependencies), the registries are declared with **Dependabot** secrets (`CORRAL_PACKAGES_TOKEN`, `ORG_READ_TOKEN`): without them, each Dependabot run fails.
 
-`corral deps bots` écrit un `.github/dependabot.yml` qui ne s'accumule pas : chaque semaine, les versions mineures et correctifs d'un dossier arrivent groupés dans une seule pull request, une version majeure arrive seule, 3 pull requests ouvertes au plus, 3 jours d'attente après une publication, messages `build(deps)`. Quand le projet lit des paquets privés (scope sur GitHub Packages, dépendances git), les registres sont déclarés avec des secrets **Dependabot** (`CORRAL_PACKAGES_TOKEN`, `ORG_READ_TOKEN`) : sans eux, chaque passage de Dependabot échoue.
-
-**Ranger les bots** (sélection de la flotte, écran Pull requests, ou `corral deps tidy`) ferme les pull requests remplacées par une plus récente pour la même dépendance, ferme celles dont la CI échoue depuis plus de 7 jours (`--days`) avec un commentaire, et supprime les branches de bots sans pull request ouverte (fusionnées ou fermées). Rien n'est relancé et rien n'est perdu : la version suivante revient comme nouvelle pull request, et `@dependabot reopen` rouvre une pull request fermée. Une pull request en échec récente reste ouverte.
+**Tidy the bots** (selection of the fleet, Pull requests screen, or `corral deps tidy`) closes the pull requests replaced by a newer one for the same dependency, closes those whose CI has been failing for more than 7 days (`--days`) with a comment, and deletes bot branches without an open pull request (merged or closed). Nothing is started again and nothing is lost: the next version comes back as a new pull request, and `@dependabot reopen` reopens a closed pull request. A recent failing pull request stays open.

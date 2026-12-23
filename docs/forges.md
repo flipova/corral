@@ -1,57 +1,59 @@
-# Les forges
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fforges.md)
 
-Corral gère une flotte sur **GitHub** (github.com et GitHub Enterprise Server), **GitLab** (gitlab.com et auto-hébergé, sous-groupes compris), **Gitea** et **Forgejo** (dont Codeberg). La flotte passe par l'**API HTTP** de la forge : aucune CLI de forge n'est nécessaire.
+# The forges
 
-## Quelle forge
+Corral manages a fleet on **GitHub** (github.com and GitHub Enterprise Server), **GitLab** (gitlab.com and self-hosted, subgroups included), **Gitea** and **Forgejo** (Codeberg included). The fleet goes through the **HTTP API** of the forge: no forge CLI is needed.
 
-| Réglage | Rôle |
+## Which forge
+
+| Setting | Role |
 |---|---|
-| `CORRAL_HOST` | l'hôte (`github.com`, `gitlab.com`, `codeberg.org`, `git.mon-entreprise.fr`…). Vide : l'hôte de l'origine git du dossier de départ, sinon github.com |
-| `CORRAL_ORG` | l'organisation, le groupe (ou `groupe/sous-groupe` sur GitLab) ou l'utilisateur. Vide : le propriétaire de l'origine du dossier de départ |
-| `CORRAL_FORGE` | `github`, `gitlab`, `gitea` ou `forgejo`, quand l'hôte ne suffit pas |
-| réglage VS Code `corral.forgeTypes` | la même chose hôte par hôte (`{ "git.mon-entreprise.fr": "gitlab" }`) |
-| `CORRAL_API_URL` | l'adresse de l'API quand elle n'est pas à l'endroit habituel |
-| `CORRAL_GIT_PROTOCOL` | `https` (par défaut) ou `ssh` pour cloner |
+| `CORRAL_HOST` | the host (`github.com`, `gitlab.com`, `codeberg.org`, `git.my-company.com`…). Empty: the host of the git origin of the starter folder, else github.com |
+| `CORRAL_ORG` | the organization, the group (or `group/subgroup` on GitLab) or the user. Empty: the owner of the origin of the starter folder |
+| `CORRAL_FORGE` | `github`, `gitlab`, `gitea` or `forgejo`, when the host is not enough |
+| VS Code setting `corral.forgeTypes` | the same, host by host (`{ "git.my-company.com": "gitlab" }`) |
+| `CORRAL_API_URL` | the address of the API when it is not at the usual place |
+| `CORRAL_GIT_PROTOCOL` | `https` (default) or `ssh` to clone |
 
-Sans indication, l'hôte décide : `github` → GitHub, `gitlab` → GitLab, `codeberg` ou `forgejo` → Forgejo, `gitea` → Gitea, tout autre hôte → Gitea (API compatible).
+Without an indication, the host decides: `github` → GitHub, `gitlab` → GitLab, `codeberg` or `forgejo` → Forgejo, `gitea` → Gitea, any other host → Gitea (compatible API).
 
-## Le jeton
+## The token
 
-Corral prend le premier trouvé :
+Corral takes the first one found:
 
-1. `CORRAL_TOKEN`, puis la variable propre à la forge (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`, `GITEA_TOKEN`, `FORGEJO_TOKEN`), dans l'environnement de VS Code puis dans `corral.env` ;
-2. le jeton enregistré dans le stockage secret de VS Code (`corral forge login`, partagé avec les écrans du dépôt) ;
-3. sur GitHub seulement, la connexion de GitHub CLI si elle existe (`gh auth token`).
+1. `CORRAL_TOKEN`, then the variable of the forge (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN`, `GITEA_TOKEN`, `FORGEJO_TOKEN`), in the environment of VS Code then in `corral.env`;
+2. the token saved in the secret storage of VS Code (`corral forge login`, shared with the repository screens);
+3. on GitHub only, the GitHub CLI login when there is one (`gh auth token`).
 
-**Se connecter** (accueil, vue Flotte, `corral forge login`) ouvre au choix une saisie masquée, la page de création du jeton de la forge, ou la connexion GitHub CLI.
+**Sign in** (home, Fleet view, `corral forge login`) opens, as you choose, a hidden input, the token creation page of the forge, or the GitHub CLI login.
 
-| Forge | Droits du jeton |
+| Forge | Rights of the token |
 |---|---|
-| GitHub | `repo`, `workflow`, `read:org` (jeton classique), ou un jeton fin avec administration, secrets, variables, environnements et contenu du dépôt |
+| GitHub | `repo`, `workflow`, `read:org` (classic token), or a fine-grained token with administration, secrets, variables, environments and contents of the repository |
 | GitLab | `api` |
-| Gitea, Forgejo | lecture et écriture sur les dépôts et l'organisation |
+| Gitea, Forgejo | read and write on the repositories and the organization |
 
-Le jeton sert à l'API. Git, lui, s'authentifie seul : gestionnaire d'identifiants pour https, clé ssh pour ssh. Le jeton n'est jamais écrit dans une URL ni dans un remote.
+The token is for the API. Git authenticates on its own: credential manager for https, ssh key for ssh. The token is never written in a URL or in a remote.
 
-## Ce que fait chaque forge
+## What each forge does
 
 | Action | GitHub | GitLab | Gitea / Forgejo |
 |---|---|---|---|
-| Cloner | oui | oui | oui |
-| Créer un dépôt (organisation ou utilisateur) | oui | oui (groupe ou espace personnel) | oui |
-| Lister les dépôts absents de repos.txt | oui | oui | oui |
-| Publier le coffre par environnement | environnements `staging`, `production` | `environment_scope` | niveau dépôt (pas d'environnements) |
-| Mises à jour des dépendances proposées | Dependabot | Renovate | Renovate |
-| Fichier de pipeline attendu | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/`, `.forgejo/` ou `.github/workflows/release.yml` |
+| Clone | yes | yes | yes |
+| Create a repository (organization or user) | yes | yes (group or personal namespace) | yes |
+| List the repositories missing from repos.txt | yes | yes | yes |
+| Publish the vault per environment | `staging`, `production` environments | `environment_scope` | repository level (no environments) |
+| Dependency updates offered | Dependabot | Renovate | Renovate |
+| Expected pipeline file | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/`, `.forgejo/` or `.github/workflows/release.yml` |
 
-Les écrans du dépôt (Source, Pull requests, Tickets, Pipelines, Versions, Sécurité) fonctionnent sur les quatre forges, selon ce que chacune expose. Sur github.com, ils utilisent encore GitHub CLI.
+The repository screens (Source, Pull requests, Issues, Pipelines, Versions, Security) work on the four forges, according to what each one exposes. On github.com, they still use the GitHub CLI.
 
-## En commandes
+## As commands
 
 ```
-corral forge           # quelle forge, quel espace de noms, connecté en tant que qui
-corral forge login     # enregistrer un jeton (saisie masquée)
-corral forge logout    # oublier le jeton enregistré
-corral repos remote    # les dépôts de la forge absents de repos.txt
-corral init app        # créer le dépôt sur la forge, l'ajouter, le cloner
+corral forge           # which forge, which namespace, signed in as whom
+corral forge login     # save a token (hidden input)
+corral forge logout    # forget the saved token
+corral repos remote    # the repositories of the forge missing from repos.txt
+corral init app        # create the repository on the forge, add it, clone it
 ```

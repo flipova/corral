@@ -1,36 +1,40 @@
-# Conformité
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fconformite.md)
 
-Les fichiers suivent les conventions de la forge de chaque dépôt (celle de son origine).
+# Conformity
 
-La conformité compare chaque dépôt à la base Corral. **Vérifier toute la flotte** remplit la matrice ; cliquer sur un dépôt ouvre son détail.
+The files follow the conventions of the forge of each repository (the one of its origin).
 
-| Contrôle | Réussi quand | Correction proposée |
+Conformity compares each repository with the Corral baseline. **Check the whole fleet** fills the matrix; clicking a repository opens its detail.
+
+| Check | Passes when | Fix offered |
 |---|---|---|
-| Cloné | le dossier est un clone git | Cloner (écran Dépôts) |
-| Origin | un remote `origin` existe | à faire à la main |
-| README | `README.md` existe | un README minimal avec le nom du dépôt |
-| LICENSE | un fichier de licence existe | licence propriétaire par défaut, MIT si `CORRAL_LICENSE=MIT`, au nom de `CORRAL_LICENSE_HOLDER` (ou de l'organisation) |
-| .env ignorés | `.gitignore` couvre `.env` et `.env.*` | les lignes ajoutées au `.gitignore` |
-| Pas de .env suivi | aucun fichier `.env` n'est suivi par git | à faire à la main (`git rm --cached`) |
-| ENVIRONMENT.md | le document des variables existe | généré depuis le coffre (déverrouillé) |
-| Mises à jour des dépendances | GitHub : `.github/dependabot.yml` ou une configuration Renovate ; autres forges : une configuration Renovate | GitHub : Dependabot par écosystème détecté (npm, pip, cargo, gomod, composer, bundler, docker) ; GitLab, Gitea, Forgejo : `renovate.json` (un bot Renovate doit tourner pour le dépôt) |
-| CODEOWNERS | `CODEOWNERS` à la racine, dans `docs/`, `.github/`, `.gitlab/` ou `.gitea/` | `* <CORRAL_OWNER>` dans `.github/`, `.gitlab/` ou `.gitea/` selon la forge |
-| Contrat CI | `ci/ci.yml` existe | depuis l'écran Pipelines |
-| Pipeline | le fichier de la forge porte le marqueur `# corral-pipeline` : `.github/workflows/release.yml` (GitHub, Gitea, Forgejo), `.gitea/workflows/` ou `.forgejo/workflows/`, `.gitlab-ci.yml` (GitLab) | depuis l'écran Pipelines (`corral ci sync`) |
-| Un seul workflow | `.github/workflows/` ne contient que le pipeline généré depuis `ci/ci.yml` (en-tête `# corral-pipeline`) : un autre workflow (ancien Corral, écrit à la main, ancien workflow de version) tourne à côté sur les mêmes événements | les autres workflows sont supprimés ; ce qu'ils faisaient se déclare dans `ci/ci.yml` ; à commiter ensuite |
-| Garde-fou | le hook pre-commit `# corral-guard` est installé | un hook qui refuse les commits sur la branche par défaut (`CORRAL_ALLOW_DEFAULT=1` pour forcer), les fichiers `.env` (sauf `.env.example`) et les clés privées |
-| À jour | ni retard sur l'amont ni conflit | Pull |
+| Cloned | the folder is a git clone | Clone (Repositories screen) |
+| Origin | an `origin` remote exists | to do by hand |
+| README | `README.md` exists | a minimal README with the name of the repository |
+| LICENSE | a license file exists | proprietary license by default, MIT if `CORRAL_LICENSE=MIT`, in the name of `CORRAL_LICENSE_HOLDER` (or of the organization) |
+| .env ignored | `.gitignore` covers `.env` and `.env.*` | the lines added to `.gitignore` |
+| No tracked .env | no `.env` file is tracked by git | to do by hand (`git rm --cached`) |
+| ENVIRONMENT.md | the document of the variables exists | generated from the vault (unlocked) |
+| Dependency updates | GitHub: `.github/dependabot.yml` or a Renovate configuration; other forges: a Renovate configuration | GitHub: Dependabot per detected ecosystem (npm, pip, cargo, gomod, composer, bundler, docker); GitLab, Gitea, Forgejo: `renovate.json` (a Renovate bot must run for the repository) |
+| CODEOWNERS | `CODEOWNERS` at the root, in `docs/`, `.github/`, `.gitlab/` or `.gitea/` | `* <CORRAL_OWNER>` in `.github/`, `.gitlab/` or `.gitea/` depending on the forge |
+| CI contract | `ci/ci.yml` exists | from the Pipelines screen |
+| Pipeline | the file of the forge carries the `# corral-pipeline` marker: `.github/workflows/release.yml` (GitHub, Gitea, Forgejo), `.gitea/workflows/` or `.forgejo/workflows/`, `.gitlab-ci.yml` (GitLab) | from the Pipelines screen (`corral ci sync`) |
+| One workflow | `.github/workflows/` holds only the pipeline generated from `ci/ci.yml` (header `# corral-pipeline`): another workflow (former Corral, hand-written, former release workflow) runs alongside on the same events | the other workflows are deleted; what they did is declared in `ci/ci.yml`; to commit afterwards |
+| Guard | the `# corral-guard` pre-commit hook is installed | a hook that refuses commits on the default branch (`CORRAL_ALLOW_DEFAULT=1` to force), `.env` files (except `.env.example`) and private keys |
+| Up to date | neither behind the upstream nor in conflict | Pull |
 
-## Corriger
+The settings of the forge itself (branch rules, Dependabot alerts, secret scanning…) are checked and applied by the *forge-settings* plugin, from the Security screen.
 
-**Écrire les fichiers manquants** crée directement chaque fichier à sa place, sous son nom, selon la forge du dépôt : README, LICENSE, `.gitignore` complété (jamais remplacé), ENVIRONMENT.md depuis le coffre, Dependabot ou Renovate, CODEOWNERS, contrat `ci/ci.yml` proposé d'après la pile du projet, pipeline généré depuis le contrat, garde-fou pre-commit. Un fichier existant n'est jamais écrasé ; un fichier qui demande une valeur (`CORRAL_OWNER` pour CODEOWNERS) est laissé de côté avec la raison. Rien n'est commité : les fichiers apparaissent dans **Modifications**.
+## Fix
 
-Les contrôles marqués d'un point (·) ne s'appliquent pas (par exemple un dépôt non cloné).
+**Write the missing files** creates each file directly at its place, under its name, depending on the forge of the repository: README, LICENSE, `.gitignore` completed (never replaced), ENVIRONMENT.md from the vault, Dependabot or Renovate, CODEOWNERS, `ci/ci.yml` contract proposed from the stack of the project, pipeline generated from the contract, pre-commit guard. An existing file is never overwritten; a file that needs a value (`CORRAL_OWNER` for CODEOWNERS) is left aside with the reason. Nothing is committed: the files appear in **Changes**.
 
-## En commandes
+Checks marked with a dot (·) do not apply (for example a repository that is not cloned).
+
+## As commands
 
 ```
-corral doctor                     # toute la flotte
-corral conform --repo flipova.api # un dépôt
+corral doctor                     # the whole fleet
+corral conform --repo flipova.api # one repository
 corral conform --repo flipova.api --fix
 ```

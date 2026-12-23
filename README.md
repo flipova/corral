@@ -1,187 +1,189 @@
-# Corral 3 pour VS Code
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2FREADME.md)
 
-Corral pilote une **flotte de dépôts** depuis VS Code : la liste des projets (`repos.txt`), leur clonage et leur mise à jour, leur conformité à une base commune, la configuration de l'espace de travail (`corral.env`), les secrets chiffrés de chaque dépôt (`corral.vault`), puis, dépôt par dépôt, le code source, les pull requests, les tickets, les pipelines, les versions et la documentation.
+# Corral 3 for VS Code
 
-Documentation : **[flipova.github.io/corral](https://flipova.github.io/corral/)**.
+Corral runs a **fleet of repositories** from VS Code: the list of projects (`repos.txt`), cloning and updating them, their conformity with a shared baseline, the configuration of the workspace (`corral.env`), the encrypted secrets of each repository (`corral.vault`), then, repository by repository, the source code, pull requests, issues, pipelines, versions and documentation.
 
-L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.
+Documentation: **[flipova.github.io/corral](https://flipova.github.io/corral/)**.
 
-## À quoi sert Corral
+The extension stands alone: no CLI to install, no npm dependency at run time. It reads and writes the same files as the former `corral` CLI, which can still be used alongside.
 
-Une organisation qui grandit finit avec des dizaines de dépôts : une bibliothèque de composants, une API, un backend, des applications, des sites, de la documentation, des outils internes. Chacun a son pipeline copié-collé puis modifié, ses secrets éparpillés entre la forge, des fichiers `.env` et des messages, ses règles de branche plus ou moins appliquées, sa façon de publier une version. Personne n'a la vue d'ensemble, et chaque changement transverse (un nouveau contrôle de sécurité, une variable renommée, une mise à jour de dépendance) devient une tournée de dépôt en dépôt.
+## What Corral is for
 
-Corral donne cette vue d'ensemble, et les moyens d'agir sur toute la flotte depuis un seul endroit : VS Code.
+An organization that grows ends up with dozens of repositories: a component library, an API, a backend, apps, sites, documentation, internal tools. Each one has its pipeline copied and then changed, its secrets scattered between the forge, `.env` files and messages, its branch rules more or less applied, its own way of releasing. Nobody has the full picture, and every cross-cutting change (a new security check, a renamed variable, a dependency update) turns into a tour from repository to repository.
 
-### Ce que ça change, concrètement
+Corral gives that full picture, and the means to act on the whole fleet from one place: VS Code.
 
-| Sans Corral | Avec Corral |
+### What changes, concretely
+
+| Without Corral | With Corral |
 |---|---|
-| Cloner les dépôts un par un, retrouver lesquels existent | `repos.txt` décrit la flotte ; un clic la clone, la met à jour et écrit l'espace de travail VS Code |
-| Des pipelines qui divergent d'un dépôt à l'autre | un contrat `ci/ci.yml` par dépôt, des briques communes (scan de secrets, Semgrep, CodeQL, audit, déploiements), un pipeline généré et vérifié ; les corrections automatiques (format, audit) arrivent en pull request |
-| Des secrets dans des fichiers et des messages | un coffre chiffré par dépôt et par environnement, publié vers la forge au bon niveau (dépôt, environnement, organisation) |
-| « Ce dépôt a-t-il un README, une licence, Dependabot, la protection de branche ? » | une matrice de conformité de toute la flotte, avec un aperçu de chaque correction ; les réglages de la forge (règles de branche, alertes, détection de secrets) avec le plugin *forge-settings* |
-| Publier dans le bon ordre à la main | la version conseillée d'après les commits, les canaux (latest, rc, beta, alpha), la carte des dépendances de l'écosystème et un flow de release vague par vague (plugin *release-flow*) |
-| Des documents dans des outils séparés | des documents versionnés à partir des modèles de l'organisation, exportables, consolidés pour un audit |
-| Arriver dans l'équipe et chercher comment tout marche | l'accueil montre les étapes de mise en place et la prochaine action ; une visite guidée reprend le parcours |
+| Cloning repositories one by one, finding out which ones exist | `repos.txt` describes the fleet; one click clones it, updates it and writes the VS Code workspace |
+| Pipelines that drift from one repository to the next | one `ci/ci.yml` contract per repository, shared building blocks (secret scan, Semgrep, CodeQL, audit, deployments), a generated and checked pipeline; automatic repairs (formatting, audit) arrive as pull requests |
+| Secrets in files and messages | an encrypted vault per repository and per environment, published to the forge at the right level (repository, environment, organization) |
+| "Does this repository have a README, a license, Dependabot, branch protection?" | a conformity matrix of the whole fleet, with a preview of each fix; the settings of the forge (branch rules, alerts, secret scanning) with the *forge-settings* plugin |
+| Releasing in the right order by hand | the advised version from the commits, the channels (latest, rc, beta, alpha), the dependency map of the ecosystem and a release flow wave by wave (*release-flow* plugin) |
+| Documents in separate tools | versioned documents from the templates of the organization, exportable, consolidated for an audit |
+| Joining the team and looking for how everything works | the home screen shows the setup steps and the next action; a guided tour walks through it |
 
-### Au quotidien, selon le rôle
+### Day to day, by role
 
-- **Responsable technique** : l'état de la flotte d'un coup d'œil (conformité, pipelines, versions en attente), les règles communes appliquées partout, l'ordre de release de l'écosystème.
-- **Développeur** : branches, pull requests, tickets, pipelines et versions de chaque dépôt sans quitter l'éditeur ; les secrets du bon environnement injectés pour lancer un service en local.
-- **DevOps et sécurité** : un seul endroit pour les contrats CI, les runners, les secrets publiés, les protections de branche et de tag, le scan des identifiants, l'audit des dépendances.
-- **Produit et documentation** : des documents tenus à jour avec le code, une documentation consolidée par audience (équipe, client, audit).
-- **Nouvel arrivant** : une URL de dépôt de départ suffit ; Corral clone, configure et explique.
+- **Technical lead**: the state of the fleet at a glance (conformity, pipelines, pending versions), the shared rules applied everywhere, the release order of the ecosystem.
+- **Developer**: branches, pull requests, issues, pipelines and versions of each repository without leaving the editor; the secrets of the right environment injected to run a service locally.
+- **DevOps and security**: one place for CI contracts, runners, published secrets, branch and tag protection, credential scanning, dependency audit.
+- **Product and documentation**: documents kept up to date with the code, documentation consolidated by audience (team, customer, audit).
+- **Newcomer**: the URL of a starter repository is enough; Corral clones, configures and explains.
 
-### Un exemple
+### An example
 
-Une organisation type : un design system, quelques bibliothèques partagées, un backend et son API, une application mobile et web, des sites, un portail développeur. `repos.deps.txt` décrit qui dépend de qui ; Corral en tire l'ordre de release par vagues et une carte (gardée dans le dépôt de départ, privée si celui-ci l'est). Chaque dépôt a son contrat CI avec les mêmes briques (scan de secrets gitleaks, Semgrep, audit des dépendances corrigé par pull request, déploiement), le même coffre et les mêmes réglages de forge. Une mise à jour de ces briques se propage à toute la flotte en régénérant les pipelines.
+A typical organization: a design system, a few shared libraries, a backend and its API, a mobile and web app, sites, a developer portal. `repos.deps.txt` describes who depends on whom; Corral derives the release order by waves and a map (kept in the starter repository, private if that one is). Each repository has its CI contract with the same building blocks (gitleaks secret scan, Semgrep, dependency audit repaired through a pull request, deployment), the same vault and the same forge settings. An update of these building blocks spreads to the whole fleet by regenerating the pipelines.
 
 ### Extensible
 
-Ce que Corral ne fait pas lui-même, un plugin peut le faire : la [bibliothèque corral.plugins](https://github.com/flipova/corral.plugins) en propose une dizaine (graphe et éditeur de pipeline, runs de la forge et nettoyage en masse, flow de release, réglages de la forge, publication du coffre vers des hébergeurs…), et explique comment écrire et héberger les vôtres.
+What Corral does not do itself, a plugin can: the [corral.plugins library](https://github.com/flipova/corral.plugins) offers a dozen (pipeline graph and editor, runs of the forge and bulk cleanup, release flow, forge settings, publishing the vault to hosting platforms…), and explains how to write and host your own.
 
-## En bref
+## In short
 
 | | |
 |---|---|
-| **Où** | L'icône Corral dans la barre d'activité ouvre Corral au centre, dans un onglet (Ctrl+Alt+C), détachable dans une fenêtre à part. |
-| **Guidé** | L'accueil montre les huit étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas. |
-| **Au clavier** | Ctrl+K cherche un écran, un dépôt ou une commande. Ctrl+\` ouvre le mini terminal en bas de chaque écran. |
-| **En ligne de commande** | Chaque action des écrans existe en commande `corral …`, dans le panneau ou dans un terminal VS Code *Corral* (Ctrl+Alt+T). |
+| **Where** | The Corral icon in the activity bar opens Corral in the center, in a tab (Ctrl+Alt+C), which can be moved to a separate window. |
+| **Guided** | The home screen shows the eight setup steps and the next action. The guided tour *Run your fleet with Corral* walks through it step by step. |
+| **Keyboard** | Ctrl+K searches a screen, a repository or a command. Ctrl+\` opens the mini terminal at the bottom of each screen. |
+| **Command line** | Every action of the screens exists as a `corral …` command, in the panel or in a *Corral* VS Code terminal (Ctrl+Alt+T). |
 
-## Prérequis
+## Requirements
 
-- VS Code 1.85 ou plus récent, Git.
-- Une forge parmi **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, auto-hébergé), **Gitea** ou **Forgejo** (Codeberg compris), et un jeton d'accès. Corral passe par l'API de la forge : aucune CLI de forge n'est nécessaire. Sur GitHub, une connexion GitHub CLI existante est réutilisée si elle est là. Détails : `docs/forges.md`.
+- VS Code 1.85 or later, Git.
+- A forge among **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, self-hosted), **Gitea** or **Forgejo** (Codeberg included), and an access token. Corral goes through the API of the forge: no forge CLI is needed. On GitHub, an existing GitHub CLI login is reused when there is one. Details: `docs/forges.md`.
 
-## Captures
+## Screenshots
 
-| Accueil | Dépôts |
+| Home | Repositories |
 |---|---|
-| ![Accueil](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png) | ![Dépôts](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png) |
-| ![Branches](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-dark.png) | ![Éditeur de documents](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png) |
+| ![Home](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png) | ![Repositories](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png) |
+| ![Branches](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-dark.png) | ![Document editor](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png) |
 
-![Documentation consolidée, audience audit](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)
+![Consolidated documentation, audit audience](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)
 
-## Le dossier de départ
+## The starter folder
 
-**Extension installée seule** : **Mettre en place depuis une URL** (accueil) clone votre dépôt de départ dans le dossier choisi, clone la flotte à côté, écrit le fichier `.code-workspace` et l'ouvre.
+**Extension installed alone**: **Set up from a URL** (home) clones your starter repository into the chosen folder, clones the fleet next to it, writes the `.code-workspace` file and opens it.
 
 ```
-espace/                  ← les clones se placent ici
-├── starter/             ← le dossier de départ
-│   ├── repos.txt        ← un dépôt par ligne, « # nom » le désactive
-│   ├── corral.env       ← configuration (ignoré par git)
-│   └── corral.vault     ← secrets chiffrés (ignoré par git)
+workspace/               ← the clones go here
+├── starter/             ← the starter folder
+│   ├── repos.txt        ← one repository per line, "# name" disables it
+│   ├── corral.env       ← configuration (ignored by git)
+│   └── corral.vault     ← encrypted secrets (ignored by git)
 ├── flipova.app/
 └── flipova.api/
 ```
 
-Corral trouve `repos.txt` dans les dossiers ouverts, leurs sous-dossiers et leurs parents (réglage `corral.starter` pour forcer un chemin, variable `CORRAL_WORKSPACE` pour déplacer les clones). Sans dossier de départ, l'accueil et la vue *Flotte* proposent d'en créer un : `repos.txt` est écrit et les lignes `corral.env`, `corral.vault`, `.corral/` sont ajoutées au `.gitignore`.
+Corral finds `repos.txt` in the open folders, their subfolders and their parents (setting `corral.starter` to force a path, variable `CORRAL_WORKSPACE` to move the clones). Without a starter folder, the home screen and the *Fleet* view offer to create one: `repos.txt` is written and the lines `corral.env`, `corral.vault`, `.corral/` are added to `.gitignore`.
 
-## Les écrans
+## The screens
 
-**Démarrer**
-- **Accueil** : progression de la mise en place, état de la forge (laquelle, connecté en tant que qui), de `corral.env`, du coffre, des clones et de la conformité, actions rapides.
+**Start**
+- **Home**: progress of the setup, state of the forge (which one, signed in as whom), of `corral.env`, the vault, the clones and the conformity, quick actions.
 
-**Flotte**
-- **Dépôts** : chaque ligne de `repos.txt` avec son état (non cloné, branche, modifications, avance, retard, conflit), filtres et recherche. Cloner, fetch, pull (avance rapide seulement), activer, désactiver, réordonner, retirer, ouvrir dans l'espace VS Code ou une nouvelle fenêtre, créer un dépôt sur la forge, lister les dépôts de la forge absents de `repos.txt`, repérer les clones absents de `repos.txt`, écrire le fichier `.code-workspace`. Détails : `docs/flotte.md`.
-- **Conformité** : matrice dépôts × contrôles (README, LICENSE, `.env` ignorés et non suivis, ENVIRONMENT.md, Dependabot, CODEOWNERS, contrat CI, pipeline, garde-fou pre-commit, état à jour). Les corrections passent par un aperçu de chaque fichier. Détails : `docs/conformite.md`.
+**Fleet**
+- **Repositories**: each line of `repos.txt` with its state (not cloned, branch, changes, ahead, behind, conflict), filters and search. Clone, fetch, pull (fast-forward only), enable, disable, reorder, remove, open in the VS Code workspace or a new window, create a repository on the forge, list the repositories of the forge missing from `repos.txt`, spot the clones missing from `repos.txt`, write the `.code-workspace` file. Details: `docs/flotte.md`.
+- **Conformity**: a repositories × checks matrix (README, LICENSE, `.env` ignored and untracked, ENVIRONMENT.md, Dependabot, CODEOWNERS, CI contract, pipeline, pre-commit guard, up to date). Fixes go through a preview of each file. Details: `docs/conformite.md`.
 
 **Configuration**
-- **Environnement** : les 61 clés connues de `corral.env`, groupées, avec leur source, leur valeur par défaut et leur aide. Les clés sensibles se saisissent masquées. Détails : `docs/environnement.md`.
-- **Coffre** : portée partagée et portée par dépôt, valeurs dev, staging et prod, affichage temporaire, copie, import d'un `.env`, résolution de ce que voit un dépôt, lancement d'une commande avec l'env injecté, publication vers la CI de la forge (secrets et variables GitHub, GitLab, Gitea, Forgejo), `ENVIRONMENT.md`, sauvegarde, changement de phrase de passe. Détails : `docs/coffre.md`.
-- **Style** : formulaire qui habille Corral avec les thèmes, couleurs, polices et logos du pack d'assets (références, rien n'est recopié).
-- **Fichiers du projet** : ceux du dossier de départ (toute la flotte) et ceux du dépôt courant, vérifiés, créés depuis un modèle.
+- **Environment**: the 61 known keys of `corral.env`, grouped, with their source, their default value and their help. Sensitive keys are typed hidden. Details: `docs/environnement.md`.
+- **Vault**: shared scope and per-repository scope, dev, staging and prod values, temporary display, copy, import of a `.env`, resolution of what a repository sees, running a command with the env injected, publishing to the CI of the forge (GitHub, GitLab, Gitea, Forgejo secrets and variables), `ENVIRONMENT.md`, backup, passphrase change. Details: `docs/coffre.md`.
+- **Style**: a form that dresses Corral with the themes, colors, fonts and logos of the assets pack (references, nothing is copied).
+- **Project files**: those of the starter folder (the whole fleet) and those of the current repository, checked, created from a template.
 
-**Dépôt** (le dépôt courant se choisit en haut de chaque écran ; détails : `docs/depot.md`)
-- **Modifications** : état de la branche, fichiers modifiés, commit.
-- **Branches** : liste avec suivi, position et actions (activer, publier, comparer, renommer, supprimer, nettoyer), graphe de l'historique.
-- **Pull requests**, **Tickets** : listes et création, sur toutes les forges.
-- **Pipelines** : exécutions et journaux d'échec, runners, contrat CI et génération du pipeline.
-- **Versions** : version actuelle, changements depuis, prochaine version conseillée, brouillons, tags.
-- **Documents** : documents issus des modèles du pack d'assets, zones à remplir, schémas, versions, export ; création du pack s'il manque. Détails : `docs/documents.md`.
-- **Parcours**, **Sécurité**, **Outils du dépôt**.
+**Repository** (the current repository is chosen at the top of each screen; details: `docs/depot.md`)
+- **Changes**: state of the branch, changed files, commit.
+- **Branches**: list with tracking, position and actions (switch, publish, compare, rename, delete, clean up), history graph.
+- **Pull requests**, **Issues**: lists and creation, on every forge.
+- **Pipelines**: runs and failure logs, runners, CI contract and pipeline generation.
+- **Versions**: current version, changes since, advised next version, drafts, tags.
+- **Documents**: documents from the templates of the assets pack, fields to fill, diagrams, versions, export; creation of the pack when it is missing. Details: `docs/documents.md`.
+- **Flows**, **Security**, **Repository tools**.
 
-**Outils**
-- **Assistant** : questions et tâches confiées à un modèle (Anthropic, Gemini, OpenAI, Mistral…) qui agit avec les commandes de Corral, pièces jointes, fichiers du projet, skills des dépôts. Détails : `docs/assistant.md`.
-- **Plugins** : ce qui enrichit Corral (bibliothèque [corral.plugins](https://github.com/flipova/corral.plugins)), activé pour toute la flotte et verrouillé par empreinte ; connecteurs vers des outils open source (stockage S3 et WebDAV, messageries, webhooks, BookStack, Outline, Loki). Détails : `docs/plugins.md`.
-- **Apparence** : thème clair, sombre ou celui de VS Code ; style de l'organisation (couleurs, nom, symbole et police de son pack d'assets, affinés par `corral/theme.json`) ou celui de Corral.
-- **Sorties** : ce que Corral génère dans `.corral/out` (documentation consolidée, rapports, sauvegardes).
-- **Terminal** : le mini terminal `corral`, aussi en dock sous chaque écran. Référence : `docs/terminal.md`.
-- **Commandes** : le catalogue de toutes les commandes, avec leur écran.
-- **Scripts** : des suites de commandes enregistrées et rejouées, plus une bibliothèque de départ. Détails : `docs/scripts.md`.
-- **Historique** : ce que Corral a fait dans cet espace de travail (sans messages de commit, chemins ni valeurs).
-- **Intégrations** : forges, règles d'accès, sauvegardes, runners, journal d'audit.
+**Tools**
+- **Assistant**: questions and tasks handed to a model (Anthropic, Gemini, OpenAI, Mistral…) that acts with the commands of Corral, attachments, project files, skills of the repositories. Details: `docs/assistant.md`.
+- **Plugins**: what extends Corral ([corral.plugins](https://github.com/flipova/corral.plugins) library), enabled for the whole fleet and locked by fingerprint; connectors to open source tools (S3 and WebDAV storage, messaging, webhooks, BookStack, Outline, Loki). Details: `docs/plugins.md`.
+- **Appearance**: light theme, dark theme or the one of VS Code; style of the organization (colors, name, symbol and font of its assets pack, refined by `corral/theme.json`) or the one of Corral.
+- **Outputs**: what Corral generates in `.corral/out` (consolidated documentation, reports, backups).
+- **Terminal**: the `corral` mini terminal, also docked under each screen. Reference: `docs/terminal.md`.
+- **Commands**: the catalog of every command, with its screen.
+- **Scripts**: sequences of commands recorded and replayed, plus a starter library. Details: `docs/scripts.md`.
+- **History**: what Corral did in this workspace (without commit messages, paths or values).
+- **Integrations**: forges, access rules, backups, runners, audit log.
 
-## Exécutions simultanées
+## Concurrent runs
 
-Une commande lancée deux fois (double clic, panneau et terminal, vue latérale, CLI à côté) ne bloque plus rien : les opérations d'un même dépôt attendent leur tour au lieu d'échouer, une demande identique déjà en cours n'est pas relancée, et `repos.txt`, `corral.env` et `corral.vault` sont protégés par un verrou partagé avec la CLI, repris automatiquement s'il est périmé. Quand git refuse parce qu'un autre git tient `.git/index.lock` (l'extension Git de VS Code rafraîchit souvent), Corral réessaie quelques secondes ; un verrou laissé par un git interrompu se retire avec `corral unlock --repo <nom>`.
+A command started twice (double click, panel and terminal, side view, CLI alongside) no longer blocks anything: operations on the same repository wait for their turn instead of failing, an identical request already running is not started again, and `repos.txt`, `corral.env` and `corral.vault` are protected by a lock shared with the CLI, taken back automatically when stale. When git refuses because another git holds `.git/index.lock` (the Git extension of VS Code refreshes often), Corral retries for a few seconds; a lock left by an interrupted git is removed with `corral unlock --repo <name>`.
 
-## Sécurité
+## Security
 
-- Les valeurs secrètes ne passent jamais par la ligne de commande, les journaux, l'historique du terminal ni les paramètres VS Code : elles sont demandées dans une saisie masquée.
-- Le coffre est chiffré en AES-256-GCM avec une clé dérivée par scrypt. La phrase de passe vient de `CORRAL_VAULT_KEY`, de `~/.corral/key` (mode 600) ou d'une saisie ; elle reste en mémoire et le coffre se reverrouille après `corral.vault.lockMinutes` minutes.
-- Chaque écriture du coffre est atomique et garde les dix dernières sauvegardes.
-- Rien n'est commité ni poussé sans action explicite. Les corrections de conformité montrent chaque fichier avant écriture.
-- Les processus sont lancés sans shell, avec délai et annulation. Les jetons de forge ne sont jamais écrits dans une URL ni dans un remote git.
+- Secret values never go through the command line, the logs, the terminal history or the VS Code settings: they are asked in a hidden input.
+- The vault is encrypted with AES-256-GCM and a key derived by scrypt. The passphrase comes from `CORRAL_VAULT_KEY`, from `~/.corral/key` (mode 600) or from an input; it stays in memory and the vault locks again after `corral.vault.lockMinutes` minutes.
+- Each write of the vault is atomic and keeps the last ten backups.
+- Nothing is committed or pushed without an explicit action. Conformity fixes show each file before writing.
+- Processes are started without a shell, with a timeout and cancellation. Forge tokens are never written in a URL or in a git remote.
 
-Voir `docs/securite.md`.
+See `docs/securite.md`.
 
-## Commandes VS Code
+## VS Code commands
 
-| Commande | Raccourci |
+| Command | Shortcut |
 |---|---|
-| Corral : Ouvrir Corral | Ctrl+Alt+C |
-| Corral : Ouvrir le terminal Corral | Ctrl+Alt+T |
-| Corral : Dépôts de la flotte, Conformité de la flotte, Environnement, Coffre, Catalogue des commandes, Mini terminal dans le panneau | |
-| Corral : Cloner les dépôts manquants, Fetch sur tous les dépôts, Pull sur tous les dépôts, Vérifier toute la flotte | |
-| Corral : Se connecter à la forge, Déverrouiller le coffre, Verrouiller le coffre, Modifier repos.txt, Modifier corral.env, Ajouter un dépôt à repos.txt | |
-| Corral : Documentation, Mise en place guidée, Actualiser, Paramètres | |
+| Corral: Open Corral | Ctrl+Alt+C |
+| Corral: Open the Corral terminal | Ctrl+Alt+T |
+| Corral: Fleet repositories, Fleet conformity, Environment, Vault, Command catalog, Mini terminal in the panel | |
+| Corral: Clone the missing repositories, Fetch all repositories, Pull all repositories, Check the whole fleet | |
+| Corral: Sign in to the forge, Unlock the vault, Lock the vault, Edit repos.txt, Edit corral.env, Add a repository to repos.txt | |
+| Corral: Documentation, Guided setup, Refresh, Settings | |
 
-## Réglages
+## Settings
 
-| Réglage | Rôle |
+| Setting | Role |
 |---|---|
-| `corral.starter` | Dossier qui contient `repos.txt`. Vide : recherche automatique. |
-| `corral.vault.lockMinutes` | Minutes avant reverrouillage du coffre (15 par défaut). |
-| `corral.gitPath`, `corral.githubCliPath` | Exécutables Git et GitHub CLI (facultatif). |
-| `corral.workspaceRoot` | Dossier supplémentaire de dépôts. |
-| `corral.forgeTypes` | Famille d'API d'une forge auto-hébergée dont l'hôte ne suffit pas (github, gitlab, gitea, forgejo). |
-| `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | Routage et gestion des runners. |
-| `corral.docsAssets`, `corral.docsLanguage` | Habillage et langue source de la documentation. |
-| `corral.auditEndpoint` | Point de livraison HTTPS du journal d'audit. |
+| `corral.starter` | Folder that holds `repos.txt`. Empty: automatic search. |
+| `corral.vault.lockMinutes` | Minutes before the vault locks again (15 by default). |
+| `corral.gitPath`, `corral.githubCliPath` | Git and GitHub CLI executables (optional). |
+| `corral.workspaceRoot` | Additional folder of repositories. |
+| `corral.forgeTypes` | API family of a self-hosted forge whose host is not enough (github, gitlab, gitea, forgejo). |
+| `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | Routing and management of the runners. |
+| `corral.docsAssets`, `corral.docsLanguage` | Look and source language of the documentation. |
+| `corral.auditEndpoint` | HTTPS delivery endpoint of the audit log. |
 
 ## Documentation
 
-Les guides sont livrés avec l'extension, dans le dossier `docs/`. La commande **Corral : Documentation** les ouvre dans l'aperçu Markdown.
+The guides ship with the extension, in the `docs/` folder. The **Corral: Documentation** command opens them in the Markdown preview.
 
-- `docs/demarrage.md` : Prise en main
-- `docs/concepts.md` : Concepts (espace de travail, fichiers de départ et de dépôt, sorties, version publique)
-- `docs/plugins.md` : Plugins (système, API, environnements de travail)
-- `docs/assistant.md` : Assistant et skills
-- `docs/forges.md` : Les forges (GitHub, GitLab, Gitea, Forgejo)
-- `docs/flotte.md` : La flotte et repos.txt
-- `docs/conformite.md` : Conformité
-- `docs/environnement.md` : corral.env
-- `docs/coffre.md` : Le coffre
-- `docs/terminal.md` : Terminal et référence des commandes
-- `docs/scripts.md` : Scripts
-- `docs/depot.md` : Écrans du dépôt
-- `docs/documents.md` : Documents et pack d'assets
-- `docs/migration.md` : Venir de l'ancienne CLI
-- `docs/securite.md` : Principes de sécurité
+- `docs/demarrage.md`: Getting started
+- `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs, public version)
+- `docs/plugins.md`: Plugins (system, API, work environments)
+- `docs/assistant.md`: Assistant and skills
+- `docs/forges.md`: The forges (GitHub, GitLab, Gitea, Forgejo)
+- `docs/flotte.md`: The fleet and repos.txt
+- `docs/conformite.md`: Conformity
+- `docs/environnement.md`: corral.env
+- `docs/coffre.md`: The vault
+- `docs/terminal.md`: Terminal and command reference
+- `docs/scripts.md`: Scripts
+- `docs/depot.md`: Repository screens
+- `docs/documents.md`: Documents and assets pack
+- `docs/migration.md`: Coming from the former CLI
+- `docs/securite.md`: Security principles
 
-## Construire et valider
+## Build and validate
 
-Dans ce dossier : `npm test`, puis `npm run package`. Installez le VSIX obtenu dans un profil VS Code séparé et vérifiez l'activation, les écrans et les opérations sur un projet jetable avant de remplacer une installation existante. `npm run font` régénère la police de l'icône de la barre d'état (dépendances à installer à part, voir l'en-tête du script).
+In this folder: `npm test`, then `npm run package`. Install the resulting VSIX in a separate VS Code profile and check the activation, the screens and the operations on a throwaway project before replacing an existing installation. `npm run font` regenerates the font of the status bar icon (dependencies to install separately, see the header of the script).
 
-## Installer une version
+## Install a version
 
-Téléchargez `corral-<version>.vsix` depuis les Releases, puis **Extensions : Installer à partir d'un VSIX** ou `code --install-extension corral-<version>.vsix`. L'archive source et les sommes SHA-256 sont jointes à la même version.
+Download `corral-<version>.vsix` from the Releases, then **Extensions: Install from VSIX** or `code --install-extension corral-<version>.vsix`. The source archive and the SHA-256 sums are attached to the same version.
 
-## Publier une version publique
+## Publish a public version
 
-Lancez **Corral release** depuis GitHub Actions sur la branche par défaut. Le workflow teste l'arborescence publique et produit un VSIX, une archive source et `SHA256SUMS`. L'archive ne contient que l'extension et son workflow ; elle peut servir de premier commit d'un dépôt public séparé, où le même workflow crée un brouillon de Release (version lue dans `package.json`).
+Run **Corral release** from GitHub Actions on the default branch. The workflow tests the public tree and produces a VSIX, a source archive and `SHA256SUMS`. The archive holds only the extension and its workflow; it can be the first commit of a separate public repository, where the same workflow creates a draft Release (version read from `package.json`).
 
-Corral est distribué sous licence MIT. Voir le fichier LICENSE.
+Corral is distributed under the MIT license. See the LICENSE file.

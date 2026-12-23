@@ -1,51 +1,53 @@
-# Prise en main
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fdemarrage.md)
 
-## 1. Installer
+# Getting started
 
-Installez le VSIX (**Extensions : Installer à partir d'un VSIX**). L'icône Corral apparaît dans la barre d'activité, à gauche. Elle ouvre Corral au centre, dans un onglet (la barre latérale se referme) ; l'onglet peut s'ouvrir dans une fenêtre à part (bouton Fenêtre, en haut).
+## 1. Install
 
-## 2. Choisir le mode
+Install the VSIX (**Extensions: Install from VSIX**). The Corral icon appears in the activity bar, on the left. It opens Corral in the center, in a tab (the side bar closes); the tab can open in a separate window (Window button, at the top).
 
-Au premier lancement, sans dossier de départ, Corral demande comment l'utiliser (réglage `corral.mode`, modifiable ensuite depuis l'accueil) :
+## 2. Choose the mode
 
-- **Simple** : Corral gère les dépôts git ouverts dans VS Code (un dossier git, ou un dossier qui en contient). Rien n'est ajouté aux dépôts ni à côté : `repos.txt` et `corral.env` sont gardés par VS Code, l'organisation vient de l'origine du premier dépôt. Modifications, branches, pull requests, tickets, pipelines, versions, sécurité, actions sur plusieurs dépôts, terminal, assistant et plugins sont là ; conformité, coffre, style, fichiers du projet, documents et parcours, qui vivent sur les fichiers d'un dossier de départ, sont cachés. Les dépôts rangés dans un autre dossier parent que la plupart sont signalés et laissés de côté.
-- **Complet** : une flotte décrite par un dossier de départ (ci-dessous).
+On first launch, without a starter folder, Corral asks how to use it (`corral.mode` setting, which can be changed later from the home screen):
 
-## 3. Mettre en place l'espace de travail (mode complet)
+- **Simple**: Corral manages the git repositories open in VS Code (a git folder, or a folder that holds some). Nothing is added to the repositories or next to them: `repos.txt` and `corral.env` are kept by VS Code, the organization comes from the origin of the first repository. Changes, branches, pull requests, issues, pipelines, versions, security, actions on several repositories, terminal, assistant and plugins are there; conformity, vault, style, project files, documents and flows, which live on the files of a starter folder, are hidden. Repositories stored in another parent folder than most are reported and left aside.
+- **Full**: a fleet described by a starter folder (below).
 
-- **Extension installée seule** : **Mettre en place depuis une URL** demande l'URL de votre dépôt de départ, puis le dossier de l'espace de travail. Corral y clone le dossier de départ, propose de cloner toute la flotte à côté, écrit le fichier `.code-workspace` et l'ouvre.
-- **Dossier déjà là** : ouvrez dans VS Code le dossier qui contient `repos.txt`, ou son dossier parent.
-- **Nouveau** : **Créer repos.txt ici** écrit un `repos.txt` vide et ajoute `corral.env`, `corral.vault` et `.corral/` au `.gitignore`.
+## 3. Set up the workspace (full mode)
 
-## 4. Suivre l'accueil
+- **Extension installed alone**: **Set up from a URL** asks for the URL of your starter repository, then the folder of the workspace. Corral clones the starter folder there, offers to clone the whole fleet next to it, writes the `.code-workspace` file and opens it.
+- **Folder already there**: open in VS Code the folder that holds `repos.txt`, or its parent folder.
+- **New**: **Create repos.txt here** writes an empty `repos.txt` and adds `corral.env`, `corral.vault` and `.corral/` to `.gitignore`.
 
-L'accueil montre huit étapes et met en avant la suivante :
+## 4. Follow the home screen
 
-| Étape | Ce que Corral vérifie | L'action proposée |
+The home screen shows eight steps and highlights the next one:
+
+| Step | What Corral checks | The action offered |
 |---|---|---|
-| Dossier de départ | `repos.txt` trouvé | Créer repos.txt |
-| Forge | GitHub, GitLab, Gitea ou Forgejo joignable avec un jeton | Se connecter (jeton, page de création du jeton, ou GitHub CLI) |
-| corral.env | `CORRAL_ORG` défini | Ouvrir Environnement |
-| Coffre | `corral.vault` existe et est ouvert | Créer ou déverrouiller |
-| Clones | chaque dépôt actif est cloné | Cloner ce qui manque |
-| Conformité | chaque dépôt passe la base | Vérifier la flotte |
-| Pipelines | chaque dépôt a un pipeline Corral | Ouvrir Pipelines |
-| Version | une première version existe | Ouvrir Versions |
+| Starter folder | `repos.txt` found | Create repos.txt |
+| Forge | GitHub, GitLab, Gitea or Forgejo reachable with a token | Sign in (token, token creation page, or GitHub CLI) |
+| corral.env | `CORRAL_ORG` set | Open Environment |
+| Vault | `corral.vault` exists and is open | Create or unlock |
+| Clones | each active repository is cloned | Clone what is missing |
+| Conformity | each repository passes the baseline | Check the fleet |
+| Pipelines | each repository has a Corral pipeline | Open Pipelines |
+| Version | a first version exists | Open Versions |
 
-La même progression apparaît dans la vue *Flotte* et dans la visite guidée **Corral : Mise en place guidée**.
+The same progress appears in the *Fleet* view and in the guided tour **Corral: Guided setup**.
 
-## 5. Travailler
+## 5. Work
 
-- **Ctrl+K** : aller à un écran, un dépôt ou une commande.
-- Le sélecteur en haut de chaque écran choisit le **dépôt courant** des écrans Source, Pull requests, Tickets, Pipelines, Versions, Documentation, Parcours et Sécurité.
-- **Ctrl+\`** : le mini terminal `corral` sous l'écran courant.
-- La barre d'état indique le nombre de dépôts à cloner et si le coffre est ouvert.
+- **Ctrl+K**: go to a screen, a repository or a command.
+- The selector at the top of each screen chooses the **current repository** of the Source, Pull requests, Issues, Pipelines, Versions, Documentation, Flows and Security screens.
+- **Ctrl+\`**: the `corral` mini terminal under the current screen.
+- The status bar shows the number of repositories to clone and whether the vault is open.
 
-## Raccourcis
+## Shortcuts
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| Ctrl+Alt+C (Cmd+Alt+C) | Ouvrir Corral |
-| Ctrl+Alt+T (Cmd+Alt+T) | Terminal VS Code Corral |
-| Ctrl+K | Recherche rapide dans le panneau |
-| Ctrl+\` | Dock du mini terminal |
+| Ctrl+Alt+C (Cmd+Alt+C) | Open Corral |
+| Ctrl+Alt+T (Cmd+Alt+T) | Corral VS Code terminal |
+| Ctrl+K | Quick search in the panel |
+| Ctrl+\` | Mini terminal dock |

@@ -1,113 +1,115 @@
-# Documents et pack d'assets
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Fdocuments.md)
 
-Corral produit la documentation d'un dépôt à partir des **modèles** d'un **pack d'assets**, comme la CLI (`corral docs …`) : les deux lisent et écrivent les mêmes fichiers.
+# Documents and assets pack
+
+Corral produces the documentation of a repository from the **templates** of an **assets pack**, like the CLI (`corral docs …`): both read and write the same files.
 
 ```
-pack d'assets (<org>.assets)               dépôt
+assets pack (<org>.assets)                  repository
  ├ docs/metadata.json   (index)             documentation/v0.1/
- ├ docs/md/NN_Modele.md (modèles)   ──▶      FLP-001_Compte_Rendu_de_Reunion_v0.1.md
- ├ docs/md/schemas/     (schémas)            FLP-002_Systeme_et_Architecture_v0.1.md
- ├ docs/TEMPLATES.md    (liste des modèles)
- ├ design/tokens.xml, themes.xml (charte)
+ ├ docs/md/NN_Template.md (templates) ──▶    FLP-001_Meeting_Minutes_v0.1.md
+ ├ docs/md/schemas/     (diagrams)           FLP-002_System_and_Architecture_v0.1.md
+ ├ docs/TEMPLATES.md    (list of templates)
+ ├ design/tokens.xml, themes.xml (brand)
  └ visuals/logos/       (logos)
 ```
 
-## Où Corral trouve le pack
+## Where Corral finds the pack
 
-Dans cet ordre : `CORRAL_ASSETS` (environnement ou `corral.env`, relatif au dossier de départ), le réglage `corral.docsAssets`, puis `<org>.assets` ou `<org>-assets` dans le dossier des clones, son parent ou son grand-parent (l'organisation sans tenir compte de la casse), puis `assets` ou `docs-assets` s'ils contiennent `docs/metadata.json`.
+In this order: `CORRAL_ASSETS` (environment or `corral.env`, relative to the starter folder), the `corral.docsAssets` setting, then `<org>.assets` or `<org>-assets` in the folder of the clones, its parent or its grandparent (the organization regardless of case), then `assets` or `docs-assets` when they hold `docs/metadata.json`.
 
-## Créer le pack s'il manque
+## Create the pack when it is missing
 
-**Documents → Modèles et charte → Créer le pack** (ou `corral docs pack create`) propose :
+**Documents → Templates and brand → Create the pack** (or `corral docs pack create`) offers:
 
-| Choix | Effet |
+| Choice | Effect |
 |---|---|
-| Sur la forge, puis cloner | crée le dépôt privé `<org>.assets` sur la forge (GitHub, GitLab, Gitea, Forgejo), l'ajoute à `repos.txt`, le clone et y écrit le pack |
-| Dossier local | crée `<org>.local.assets`, `git init`, l'ajoute à `repos.txt` (marqué `"local": true` dans `docs/metadata.json`) |
-| Dossier existant | écrit `CORRAL_ASSETS` dans `corral.env` |
+| On the forge, then clone | creates the private repository `<org>.assets` on the forge (GitHub, GitLab, Gitea, Forgejo), adds it to `repos.txt`, clones it and writes the pack in it |
+| Local folder | creates `<org>.local.assets`, `git init`, adds it to `repos.txt` (marked `"local": true` in `docs/metadata.json`) |
+| Existing folder | writes `CORRAL_ASSETS` in `corral.env` |
 
-Le pack écrit est conforme à l'outil : `docs/metadata.json`, les **34 modèles** et les **17 schémas** du kit Flipova, `docs/TEMPLATES.md`, un `design/` **neutre** (jetons et thèmes clair et sombre, couleur principale `#245B65`, polices système : ce n'est la charte d'aucune marque), des **logos génériques** au nom de l'organisation (`logo-cover.svg`, `logo-header.svg`, `logo-footer.svg`, `mark.svg`, `mark.png`, `favicon.png`), un `README.md` et un `.gitignore`. Remplacez les couleurs dans `design/` et les logos dans `visuals/logos/` (mêmes noms, ou la clé `images` de `docs/metadata.json`). Rien n'est commité : les fichiers apparaissent dans **Modifications**.
+The pack written fits the tool: `docs/metadata.json`, the **34 templates** and the **17 diagrams** of the Flipova kit, `docs/TEMPLATES.md`, a **neutral** `design/` (tokens and light and dark themes, main color `#245B65`, system fonts: it is the brand of no one), **generic logos** in the name of the organization (`logo-cover.svg`, `logo-header.svg`, `logo-footer.svg`, `mark.svg`, `mark.png`, `favicon.png`), a `README.md` and a `.gitignore`. Replace the colors in `design/` and the logos in `visuals/logos/` (same names, or the `images` key of `docs/metadata.json`). Nothing is committed: the files appear in **Changes**.
 
-## Créer un document
+## Create a document
 
-**Nouveau document** : un modèle du pack (ou la base vierge), une référence (proposée : le préfixe le plus utilisé du dépôt puis le numéro suivant, sinon `CORRAL_DOC_PREFIX`), un titre facultatif (sinon « produit, type de modèle ») et la version. Le fichier est écrit dans `documentation/<version>/<REF>_<Modèle>_<version>.md` ; un document existant n'est jamais écrasé.
+**New document**: a template of the pack (or the blank base), a reference (proposed: the most used prefix of the repository then the next number, else `CORRAL_DOC_PREFIX`), an optional title (else "product, type of template") and the version. The file is written in `documentation/<version>/<REF>_<Template>_<version>.md`; an existing document is never overwritten.
 
-Les zones automatiques `[=clé]` sont remplies tout de suite : titre, référence, version, date, propriétaire (`git config user.name`), statut, organisation, dépôt, fiche produit (`corral.product.json`), derniers commits, branche, adresse du dépôt et des tickets sur la forge, dernière version.
+The automatic fields `[=key]` are filled at once: title, reference, version, date, owner (`git config user.name`), status, organization, repository, product sheet (`corral.product.json`), last commits, branch, address of the repository and of the issues on the forge, last version.
 
-## Remplir les zones
+## Fill the fields
 
-**Remplir** liste les zones `[?…]` du document, groupées par section, avec la ligne et le texte autour :
+**Fill** lists the `[?…]` fields of the document, grouped by section, with the line and the text around:
 
-| Consigne | Saisie proposée |
+| Instruction | Input offered |
 |---|---|
-| `JJ/MM/AAAA` | texte, bouton **Aujourd'hui** |
-| `Brouillon / En revue / Validé` (2 à 6 choix) | boutons de choix |
-| longue (plus de 70 caractères) ou dans un schéma | zone de texte |
-| autre | champ texte |
+| `DD/MM/YYYY` | text, **Today** button |
+| `Draft / In review / Approved` (2 to 6 choices) | choice buttons |
+| long (more than 70 characters) or in a diagram | text area |
+| other | text field |
 
-**Enregistrer** écrit les zones remplies (elles deviennent du texte normal) ; les autres restent pour plus tard. Si le fichier a changé entre-temps (éditeur, CLI), l'enregistrement est refusé plutôt que d'écrire au mauvais endroit : rechargez.
+**Save** writes the filled fields (they become normal text); the others stay for later. When the file changed in the meantime (editor, CLI), the save is refused rather than writing at the wrong place: reload.
 
-Le menu d'un document : ouvrir dans l'éditeur avec l'aperçu, **insérer un schéma** du pack après une section, **rafraîchir les zones automatiques**, changer le **statut**, aperçu et export (Markdown, HTML, PDF, par audience), **retirer** (déplacé dans les sauvegardes, jamais supprimé).
+The menu of a document: open in the editor with the preview, **insert a diagram** of the pack after a section, **refresh the automatic fields**, change the **status**, preview and export (Markdown, HTML, PDF, per audience), **remove** (moved to the backups, never deleted).
 
 ## Versions
 
-Les documents d'une même version vivent ensemble dans `documentation/vX.Y/`. **Nouvelle version** copie tous les documents dans la version suivante en rafraîchissant `doc.version` et `doc.date` ; une version existante n'est jamais écrasée.
+The documents of the same version live together in `documentation/vX.Y/`. **New version** copies every document into the next version, refreshing `doc.version` and `doc.date`; an existing version is never overwritten.
 
-## Sans dépôt choisi
+## Without a chosen repository
 
-L'écran Documents montre quand même les **modèles et la charte** du pack d'assets (ils valent pour toute l'organisation) et donne accès à l'écran **Style** ; choisir un dépôt ouvre ses documents.
+The Documents screen still shows the **templates and the brand** of the assets pack (they apply to the whole organization) and gives access to the **Style** screen; choosing a repository opens its documents.
 
-## Référence des documents
+## Reference of the documents
 
-La référence d'un nouveau document se remplit selon le modèle choisi : `PRÉFIXE-CODE-NNN`. Le préfixe vient de `CORRAL_DOC_PREFIX` (`corral.env`), sinon du préfixe le plus utilisé du dépôt ; le code vient du modèle (ARC pour l'architecture, SPC pour les spécifications, GST pour la prise en main, REF pour la référence, FAQ, REL pour les notes de version…) ; le numéro est le suivant libre pour ce préfixe et ce code. Changer de modèle change la référence proposée, tant que vous ne l'avez pas modifiée.
+The reference of a new document is filled according to the chosen template: `PREFIX-CODE-NNN`. The prefix comes from `CORRAL_DOC_PREFIX` (`corral.env`), else from the most used prefix of the repository; the code comes from the template (ARC for architecture, SPC for specifications, GST for getting started, REF for reference, FAQ, REL for release notes…); the number is the next free one for this prefix and this code. Changing the template changes the proposed reference, as long as you have not edited it.
 
-## L'éditeur
+## The editor
 
-Un document s'ouvre dans l'**éditeur** : ce que vous voyez est ce qui est exporté. Chaque bloc du document (section, schéma) est une carte :
+A document opens in the **editor**: what you see is what is exported. Each block of the document (section, diagram) is a card:
 
-- **Texte mis en forme** : style de paragraphe (texte, titres 1 à 3, citation, bloc de code), gras, italique, barré, code, lien, listes à puces et numérotées, tableau, ligne de séparation, image ;
-- **Texte à trous** : les zones à remplir sont des pastilles ; un clic écrit la valeur à sa place. **[?]** ajoute une zone à remplir, **[=]** une zone automatique (titre, version, date, organisation, dépôt…) ; les zones automatiques et les commentaires des modèles sont gardés tels quels ;
-- **Schémas** : la source Mermaid à gauche, l'aperçu à droite, mis à jour à la frappe ; une légende par schéma ;
-- **Images** : copiées à côté du document (`documentation/vX.Y/assets/`), sous un nom sûr ;
-- **Par bloc** : qui le lit (tous, équipe et plus, interne et audit, audit seulement), nouvelle section, nouveau schéma, schéma du pack, retrait (la page de garde est verrouillée : Corral la remplit).
+- **Formatted text**: paragraph style (text, headings 1 to 3, quote, code block), bold, italic, strikethrough, code, link, bulleted and numbered lists, table, horizontal rule, image;
+- **Text with fields**: the fields to fill are chips; a click writes the value at its place. **[?]** adds a field to fill, **[=]** an automatic field (title, version, date, organization, repository…); the automatic fields and the comments of the templates are kept as they are;
+- **Diagrams**: the Mermaid source on the left, the preview on the right, updated while typing; a caption per diagram;
+- **Images**: copied next to the document (`documentation/vX.Y/assets/`), under a safe name;
+- **Per block**: who reads it (everyone, team and above, internal and audit, audit only), new section, new diagram, diagram of the pack, removal (the cover page is locked: Corral fills it).
 
-**Versions.** Si le document est déjà commité dans la dernière version, Corral demande où vont les modifications : **commencer la version suivante** (chaque document de la version est copié, avec ses images, dates et version rafraîchies, puis vos modifications sont appliquées à la copie ; la version précédente reste telle quelle), ou les garder dans la version actuelle. Un document en cours (modifié, pas encore commité) est enregistré sans question. Chaque enregistrement est tracé dans `documentation/vX.Y/CHANGES.md` : date, auteur, document, version d'origine, et la différence de chaque bloc modifié.
+**Versions.** When the document is already committed in the last version, Corral asks where the changes go: **start the next version** (each document of the version is copied, with its images, dates and version refreshed, then your changes are applied to the copy; the previous version stays as it is), or keep them in the current version. A document in progress (changed, not committed yet) is saved without a question. Each save is traced in `documentation/vX.Y/CHANGES.md`: date, author, document, original version, and the difference of each changed block.
 
-**Enregistrer** (ou Ctrl+S) n'écrit que les blocs modifiés, en Markdown : le reste du fichier ne change pas d'un octet. Si le fichier a changé sur le disque entre-temps, l'enregistrement est refusé plutôt que d'écraser. Le mode **Zones à remplir** reste disponible pour remplir les zones une par une.
+**Save** (or Ctrl+S) writes only the changed blocks, in Markdown: the rest of the file does not change by a byte. When the file changed on disk in the meantime, the save is refused rather than overwriting. The **Fields to fill** mode stays available to fill the fields one by one.
 
-## Documentation consolidée
+## Consolidated documentation
 
-**Documentation consolidée** (onglet Documents, ou `corral docs consolidate --repo <nom>`) assemble tous les documents de la version en **un seul document complet**, dans `.corral/out/docs/<dépôt>/` :
+**Consolidated documentation** (Documents tab, or `corral docs consolidate --repo <name>`) assembles every document of the version into **one complete document**, in `.corral/out/docs/<repository>/`:
 
-| Élément | Contenu |
+| Element | Content |
 |---|---|
-| Page de garde | logo de couverture du pack, organisation, titre, version, date, diffusion et ce qu'elle permet |
-| Table des matières | chaque document et ses sections, avec liens ; zones restantes pour l'interne et l'audit |
-| Documents | un par page sur papier ; schémas Mermaid dessinés, images copiées |
-| Suivi des documents | interne et audit : statut, zones à remplir, date de modification (et fichier source pour l'audit) |
-| Sur papier | en-tête (organisation, titre, diffusion) et pied de page (diffusion, dépôt, version, numéro de page) sur chaque page sauf la garde |
+| Cover page | cover logo of the pack, organization, title, version, date, distribution and what it allows |
+| Table of contents | each document and its sections, with links; remaining fields for internal and audit |
+| Documents | one per page on paper; Mermaid diagrams drawn, images copied |
+| Document tracking | internal and audit: status, fields to fill, modification date (and source file for audit) |
+| On paper | header (organization, title, distribution) and footer (distribution, repository, version, page number) on each page except the cover |
 
-La **charte** du pack s'applique : couleur principale, polices (`design/tokens.xml`, et les fichiers de police du dossier `fonts/` du pack), logos (`images` de `docs/metadata.json`). L'**audience** décide du contenu : les blocs destinés à une audience plus élevée sont retirés, les secrets et adresses e-mail masqués, et pour le public les adresses internes aussi.
+The **brand** of the pack applies: main color, fonts (`design/tokens.xml`, and the font files of the `fonts/` folder of the pack), logos (`images` of `docs/metadata.json`). The **audience** decides the content: blocks meant for a higher audience are removed, secrets and email addresses masked, and for the public the internal addresses too.
 
-| Audience | Pour qui |
+| Audience | For whom |
 |---|---|
-| Public | diffusion libre |
-| Équipe | les équipes du projet |
-| Interne | l'organisation, avec le suivi des documents |
-| Audit | tout, avec le suivi des documents et les sources |
+| Public | free distribution |
+| Team | the teams of the project |
+| Internal | the organization, with the document tracking |
+| Audit | everything, with the document tracking and the sources |
 
-Les fichiers : `README.md` (lisible sur GitHub), `README.html`, `README.pdf` sur demande (Chrome ou Edge), `README.css`, `assets/`, `index.json`, et `docs/INDEX.md` pour la flotte.
+The files: `README.md` (readable on GitHub), `README.html`, `README.pdf` on request (Chrome or Edge), `README.css`, `assets/`, `index.json`, and `docs/INDEX.md` for the fleet.
 
-**Exporter un document** (menu d'un document, ou l'onglet Publication) produit la même mise en page pour ce seul document, `<RÉF>-<audience>.html`, `.pdf` ou `.md`, dans le même dossier, puis l'ouvre. Il n'y a ni boîte de dialogue ni notification à fermer : les boutons restent disponibles pendant et après l'export.
+**Export a document** (menu of a document, or the Publishing tab) produces the same layout for that document only, `<REF>-<audience>.html`, `.pdf` or `.md`, in the same folder, then opens it. There is no dialog or notification to close: the buttons stay available during and after the export.
 
-## Publication
+## Publishing
 
-L'onglet **Publication** reprend l'export filtré par audience (`internal`, `team`, `audit`, `public`), l'aperçu, la traduction DeepL du texte public, la relecture des traductions segment par segment, et la génération d'un site (Docusaurus, MkDocs, VitePress, mdBook, Sphinx).
+The **Publishing** tab covers the export filtered by audience (`internal`, `team`, `audit`, `public`), the preview, the DeepL translation of the public text, the review of the translations segment by segment, and the generation of a site (Docusaurus, MkDocs, VitePress, mdBook, Sphinx).
 
-## En commandes
+## As commands
 
 ```
-corral docs pack                               # où est le pack, ce qu'il contient
+corral docs pack                               # where the pack is, what it holds
 corral docs pack create
 corral docs list --repo flipova.api
 corral docs new --repo flipova.api --template 22 --ref FLP-010
