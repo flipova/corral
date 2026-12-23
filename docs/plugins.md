@@ -15,7 +15,7 @@ A plugin of the starter folder that carries the id of a library plugin replaces 
 
 ## Reproducible: `corral.plugins.json`
 
-The `corral.plugins.json` file of the starter folder (to commit) records, for each plugin, whether it is enabled, its version, where it comes from (Git repository and commit, or folder) and the **SHA-256 of its files**. A plugin whose files changed since its approval no longer runs: it shows "files changed: to approve". The fleet therefore runs the same plugins everywhere, or none.
+The `corral.plugins.json` file of the starter folder (to commit) records, for each plugin, whether it is enabled, its version, where it comes from (Git repository and commit, or folder) and the **SHA-256 of its files**. A plugin whose files changed since its approval no longer runs: it shows "files changed: to approve", with the reason. One exception: a new version of a plugin of the library whose files are exactly those of its `catalog.json` (as published, so reviewed in the library) and that asks for no new permission stays enabled, and `corral.plugins.json` is updated (a notice says so). `CORRAL_PLUGINS_AUTO_UPDATE=false` in corral.env asks every time. The SHA-256 counts text files with LF line ends, so a Windows checkout gives the same. The fleet therefore runs the same plugins everywhere, or none.
 
 ## Permissions
 

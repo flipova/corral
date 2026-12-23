@@ -509,7 +509,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     let library = await libraryDir();
     // nothing on this computer yet: the public library is fetched once, in the background of this call
     if (!library && !libraryTried) { libraryTried = true; library = await fetchLibrary({ quiet: true }).then(d => path.join(d, 'plugins')).catch(() => null); }
-    return plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION, library });
+    const autoUpdate = String(envfile.parse(envText).CORRAL_PLUGINS_AUTO_UPDATE || 'true').toLowerCase() !== 'false';
+    const list = await plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION, library, autoUpdate });
+    // the new versions taken by themselves are written to corral.plugins.json, once, and said
+    const updated = list.filter(p => p.updated);
+    if (updated.length && where?.starter) {
+      for (const p of updated) await plugins.setEnabled(where.starter, p, true);
+      post({ type: 'toast', tone: 'ok', text: t('Plugins updated (same permissions, files as published): ', 'Plugins mis à jour (mêmes permissions, fichiers tels que publiés) : ') + updated.map(p => p.id + ' ' + p.updated.to).join(', ') });
+      await record?.('Plugins updated: ' + updated.map(p => p.id + ' ' + (p.updated.from || '?') + ' -> ' + p.updated.to).join(', '));
+    }
+    return list;
   }
   async function findPlugin(id) { const p = (await pluginList()).find(x => x.id === id); if (!p) throw Error(t('Unknown plugin: ', 'Plugin inconnu : ') + id); return p; }
   /** ci/ci.yml of version 1 or 2 rewritten in version 3 (tracks), after the change is shown. */
@@ -680,7 +689,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const l = (fr() ? p.manifest?.l10n?.fr : p.manifest?.l10n?.en) || {};
     const commands = (p.manifest?.contributes?.commands || []).map(c => { const lc = l.commands?.[c.id] || {}; return { ...c, title: lc.title || c.title, description: lc.description || c.description, args: (c.args || []).map(a => ({ ...a, label: lc.args?.[a.id] || a.label })) }; });
     const actions = p.state === 'enabled' ? (p.manifest?.contributes?.actions || []).map(a => ({ ...a, title: l.actions?.[a.id] || a.title, command: commands.find(c => c.id === a.command) || null })).filter(a => a.command) : [];
-    return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
+    return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, why: p.why || '', problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
   };
   async function postPlugins() { post({ type: 'plugins', items: (await pluginList()).map(pluginView), lock: !!where }); }
   const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code') });

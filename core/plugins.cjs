@@ -148,10 +148,12 @@ async function writeLock(starter, lock) {
  * Every plugin found: the library's, then the starter's (a starter plugin of the same id replaces the library's one).
  * [{ id, dir, origin: 'library'|'starter', manifest, problems, state, integrity, locked }]
  * state: enabled | disabled | approve (enabled in the lock but its files changed) | invalid | incompatible
+ * updated: { from, to } when an enabled plugin of the library moved to files exactly as published, with no new
+ * permission: it stays enabled (autoUpdate, CORRAL_PLUGINS_AUTO_UPDATE=false in corral.env turns it off)
  * library: the plugins folder of the library (default: defaultLibrary()); lockDir: where corral.plugins.json is
  * (default: the starter).
  */
-async function discover({ starter, corralVersion, library, lockDir }) {
+async function discover({ starter, corralVersion, library, lockDir, autoUpdate = true }) {
   const found = new Map();
   const lib = library === undefined ? defaultLibrary() : library;
   for (const [origin, root] of [['library', lib], ['starter', starter ? path.join(starter, 'plugins') : null]]) {
@@ -165,6 +167,8 @@ async function discover({ starter, corralVersion, library, lockDir }) {
     }
   }
   const lock = await readLock(lockDir || starter);
+  // the catalog of the library: the SHA-256 of each plugin as it was published (reviewed in its repository)
+  const catalog = lib ? Object.fromEntries(((await readJson(path.join(lib, '..', CATALOG)))?.plugins || []).map(x => [x.id, x])) : {};
   const out = [];
   for (const p of found.values()) {
     const entry = lock.plugins[p.id];
@@ -173,8 +177,14 @@ async function discover({ starter, corralVersion, library, lockDir }) {
     if (p.problems.length) p.state = 'invalid';
     else if (!satisfies(corralVersion, p.manifest.engines?.corral)) p.state = 'incompatible';
     else if (!entry?.enabled) p.state = 'disabled';
-    else if (entry.integrity !== p.integrity) p.state = 'approve';
-    else p.state = 'enabled';
+    else if (entry.integrity !== p.integrity) {
+      // a new version of an enabled plugin of the library, exactly as published, that asks for no new permission:
+      // enabled again by itself (corral.plugins.json is updated); anything else waits for an approval
+      const published = p.origin === 'library' && catalog[p.id]?.integrity === p.integrity;
+      const same = Array.isArray(entry.permissions) && (p.manifest.permissions || []).every(x => entry.permissions.includes(x));
+      if (autoUpdate && published && same) { p.state = 'enabled'; p.updated = { from: entry.version || '', to: p.manifest.version }; }
+      else { p.state = 'approve'; p.why = !published ? 'not the published files' : 'new permissions: ' + (p.manifest.permissions || []).filter(x => !(entry.permissions || []).includes(x)).join(', '); }
+    } else p.state = 'enabled';
     out.push(p);
   }
   return out.sort((a, b) => (a.origin === b.origin ? a.id.localeCompare(b.id) : a.origin === 'library' ? -1 : 1));
