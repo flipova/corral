@@ -422,24 +422,112 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       await g(dir, 'branch', '-D', name);
       return status(dir);
     }),
-    runners: async dir => {
+    /** Prepare a release from local work; only merge the reviewed GitHub head, never bypass protection.
+     * Pending checks, review requirements and conflicts leave the branch and PR intact for a retry.
+     */
+    prepareDelivery: (dir, { message, expected, authorize = async () => {}, report = () => {}, wait = async () => false } = {}) => exclusive(dir, async () => {
+      await githubRepository(dir); // fail before changing anything on unsupported providers
+      let s = await status(dir); guard(s);
+      if (expected && (s.branch !== expected.branch || JSON.stringify(s.files) !== JSON.stringify(expected.files)))
+        throw Error('Local changes changed since confirmation. Review and retry.');
+      const base = await defaultBranch(dir);
+      await g(dir, 'fetch', '--prune', 'origin');
+      const baseRef = 'refs/remotes/origin/' + base;
+      const baseTip = await g(dir, 'rev-parse', baseRef);
+      const localBase = await g(dir, 'rev-parse', 'refs/heads/' + base);
+      const ancestor = (a,b) => g(dir, 'merge-base', '--is-ancestor', a,b).then(() => true, () => false);
+      if (!await ancestor(localBase, baseTip)) throw Error('Local default branch contains unpublished commits or diverges. Resolve it first; no reset was performed.');
+      if (s.branch === base && localBase !== baseTip) throw Error('Default branch is behind origin. Synchronize before preparing local changes.');
+      if (s.files.length) {
+        if (!message?.trim()) throw Error('A commit message is required.');
+        await authorize('save', [s.branch, message, s.files.map(f => f.path)]);
+        if (s.branch === base) await authorize('start', [base, message]);
+        await workBranch(dir, s, message);
+        const paths = [...new Set(s.files.flatMap(f => [f.path, f.original].filter(Boolean)))];
+        await g(dir, '--literal-pathspecs', 'add', '-A', '--', ...paths);
+        await g(dir, 'commit', '-m', message);
+        report({ name: 'Commit', ok: true, detail: message });
+      }
+      s = await status(dir); guard(s, true);
+      if (s.branch === base) return { ready: true, detail: 'Default branch is clean and synchronized.' };
+      await protect(dir, s.branch);
+      const branch = s.branch;
+      const sha = await g(dir, 'rev-parse', 'HEAD');
+      const fields = 'number,url,state,headRefOid,headRefName,baseRefName,isCrossRepository,mergeStateStatus,reviewDecision,statusCheckRollup';
+      const list = async state => JSON.parse(await h(dir, 'pr', 'list', '--head', branch, '--base', base, '--state', state, '--json', fields));
+      const matches = prs => prs.filter(p => !p.isCrossRepository && p.headRefName === branch && p.baseRefName === base);
+      let pr = matches(await list('merged')).find(p => p.headRefOid === sha);
+      if (!pr) {
+        if (await ancestor(sha, baseTip)) throw Error('Branch already belongs to default history but no matching merged PR was found; clean it up from Branches.');
+        const files = (await g(dir, 'diff', '--name-only', '-z', baseRef + '...HEAD')).split('\0').filter(Boolean);
+        const scan = await require('./security.cjs').scanTrackedFiles(dir, files);
+        if (scan.findings.length) throw Error('Possible credentials in changed files: ' + scan.findings.map(f=>f.name).join(', ') + '. Review before publishing.');
+        report({name:'Credential scan',ok:true,detail:scan.checked+' scanned · '+scan.skipped+' skipped (heuristic only)'});
+        await authorize('publish', [branch, sha]);
+        await g(dir, 'push', '--set-upstream', 'origin', 'HEAD:refs/heads/' + branch);
+        report({ name: 'Push', ok: true, detail: branch });
+        pr = matches(await list('open'))[0];
+        if (!pr) {
+          await authorize('review', [branch, base, sha]);
+          await h(dir, 'pr', 'create', '--head', branch, '--base', base, '--fill');
+          pr = matches(await list('open'))[0];
+        }
+        if (!pr || pr.headRefOid !== sha) throw Error('Pull request head differs from the local commit; no merge performed.');
+        report({ name: 'Pull request #' + pr.number, ok: true, url: pr.url, detail: branch + ' → ' + base });
+        for (;;) {
+          pr = JSON.parse(await h(dir, 'pr', 'view', numeric(pr.number), '--json', fields));
+          if (pr.headRefOid !== sha || pr.headRefName !== branch || pr.baseRefName !== base || pr.isCrossRepository)
+            throw Error('Pull request changed during preparation.');
+          if (pr.state === 'MERGED') break;
+          if (pr.state !== 'OPEN') throw Error('Pull request was closed without merging.');
+          const checks = pr.statusCheckRollup || [];
+          const failed = checks.some(c => c.state === 'FAILURE' || c.state === 'ERROR' || (c.status === 'COMPLETED' && !['SUCCESS','NEUTRAL','SKIPPED'].includes(c.conclusion)));
+          const pending = checks.some(c => c.status && c.status !== 'COMPLETED' || c.state && c.state !== 'SUCCESS');
+          const workflowDir = path.join(dir, '.github', 'workflows');
+          const expectsChecks = (await fs.readdir(workflowDir).catch(e => { if (e.code === 'ENOENT') return []; throw e; })).some(n => /\.ya?ml$/i.test(n));
+          if (failed || ['DIRTY','BEHIND','DRAFT'].includes(pr.mergeStateStatus) || ['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.reviewDecision))
+            return { ready: false, url: pr.url, detail: 'Checks, required review or branch update blocking PR #' + pr.number + ' (' + pr.mergeStateStatus + '). Resolve and retry.' };
+          if (pr.mergeStateStatus === 'CLEAN' && !pending && (!expectsChecks || checks.length)) {
+            await authorize('mergeDelivery', [pr.number, branch, base, sha]);
+            await h(dir, 'pr', 'merge', numeric(pr.number), '--merge', '--match-head-commit', sha);
+            pr = JSON.parse(await h(dir, 'pr', 'view', numeric(pr.number), '--json', fields));
+            if (pr.state !== 'MERGED' || pr.headRefOid !== sha) throw Error('Merge not confirmed; branch retained.');
+            break;
+          }
+          if (!await wait()) return { ready: false, url: pr.url, detail: 'PR #' + pr.number + ' is waiting for checks / merge eligibility. Retry after CI or review; nothing deleted.' };
+        }
+      }
+      report({ name: 'Merged PR #' + pr.number, ok: true, url: pr.url });
+      await g(dir, 'fetch', '--prune', 'origin');
+      if (!await ancestor(sha, baseRef)) throw Error('Merged work is not an ancestor of the default branch (e.g. squash merge). Branch retained for manual verification.');
+      s = await status(dir); guard(s, true);
+      if (s.branch !== branch || await g(dir, 'rev-parse', 'HEAD') !== sha) throw Error('Local branch changed during delivery; cleanup stopped.');
+      await authorize('deleteDelivery', [branch, sha, base]);
+      if ((await status(dir)).files.length || await g(dir, 'rev-parse', 'HEAD') !== sha) throw Error('Working tree changed; cleanup stopped.');
+      const remoteTip = await g(dir, 'rev-parse', '--verify', 'refs/remotes/origin/' + branch).catch(() => '');
+      if (remoteTip && remoteTip !== sha) throw Error('Remote branch changed after merging; nothing deleted.');
+      if (remoteTip) await g(dir, 'push', '--force-with-lease=refs/heads/' + branch + ':' + sha, 'origin', ':refs/heads/' + branch);
+      await g(dir, 'switch', base);
+      await g(dir, 'merge', '--ff-only', baseRef);
+      await g(dir, 'branch', '-d', branch);
+      report({ name: 'Cleanup', ok: true, detail: branch + ' → ' + base });
+      return { ready: true, url: pr.url, detail: 'Merged, branch removed and default branch synchronized. Ready to prepare release.' };
+    }),
+    runnerInventory: async dir => {
       const repository = await githubRepository(dir);
-      // the runners of the repository, then those of its organization (they serve it too; reading them needs admin:org)
-      const own = await run(gh, dir, ['api', '--paginate', 'repos/' + repository + '/actions/runners', '--jq', '.runners[] | @json']).catch(() => '');
-      const org = await run(gh, dir, ['api', '--paginate', 'orgs/' + repository.split('/')[0] + '/actions/runners', '--jq', '.runners[] | @json']).catch(() => '');
-      const output = [own, org].filter(Boolean).join('\n').trim();
-      if (!output) return [];
-      const seen = new Set();
-      return output.split('\n').filter(line => { const id = JSON.parse(line).id; if (seen.has(id)) return false; seen.add(id); return true; }).map(line => {
-        const runner = JSON.parse(line);
-        return {
-          name: runner.name,
-          id: runner.id,
-          labels: runner.labels.map(label => label.name),
-          status: runner.status,
-          detail: [runner.os, runner.busy ? 'Busy' : 'Idle', ...runner.labels.map(label => label.name)].join(' · '),
-        };
-      });
+      const scopes = ['repos/' + repository, 'orgs/' + repository.split('/')[0]];
+      const settled = await Promise.allSettled(scopes.map(scope => run(gh, dir, ['api', '--paginate', scope + '/actions/runners', '--jq', '.runners[] | @json'])));
+      const seen = new Set(), rows = [];
+      for (const x of settled) if (x.status === 'fulfilled') for (const line of x.value.split('\n').filter(Boolean)) {
+        const r = JSON.parse(line); if (seen.has(r.id)) continue; seen.add(r.id);
+        rows.push({ name:r.name, id:r.id, labels:r.labels.map(l=>l.name), status:r.status, detail:[r.os,r.busy?'Busy':'Idle',...r.labels.map(l=>l.name)].join(' · ') });
+      }
+      return { rows, errors: settled.flatMap((x,i) => x.status === 'rejected' ? [(i ? 'Organization' : 'Repository') + ': ' + x.reason.message] : []) };
+    },
+    runners: async dir => {
+      const inventory = await createGit({git,gh,run:invoke}).runnerInventory(dir);
+      if (inventory.errors.length === 2) throw Error(inventory.errors.join(' · '));
+      return inventory.rows;
     },
     pullRequests: dir => h(dir, 'pr', 'list', '--limit', '30', '--json', 'number,title,url,state,isDraft'),
     workflows: dir => h(dir, 'workflow', 'list', '--json', 'id,name,state'),

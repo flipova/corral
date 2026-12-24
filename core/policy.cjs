@@ -9,6 +9,8 @@ const operations = {
   save: ['git commit', 'write'],
   publish: ['git push', 'write', true],
   review: ['work pr open', 'write', true],
+  mergeDelivery: ['work pr merge', 'write', true],
+  deleteDelivery: ['branch delete', 'write', true],
   switchBranch: ['git checkout', 'write'],
   createIssue: ['work issue create', 'write', true],
   dispatch: ['ci run', 'write', true],

@@ -27,3 +27,9 @@ test('reject malformed graphs and unregistered commands', () => {
     assert.throws(()=>G.order(nodes));
   }
 });
+
+test('the explicit automation plan includes gated delivery but stops at manual actions', () => {
+  const nodes=G.template(['inventory','scanSecrets','prepareDelivery','pipelines','createRelease','releases']);
+  assert.deepEqual(G.batch(nodes).map(n=>n.id),[1,2]);
+  assert.deepEqual(G.batch(nodes,{delivery:true}).map(n=>n.id),[1,2,3,4]);
+});

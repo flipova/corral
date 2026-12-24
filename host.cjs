@@ -85,7 +85,7 @@ async function pool(items, n, task) {
   return results;
 }
 
-function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel, openPluginView, record, authorize }) {
+function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel, openPluginView, record, authorize, prepareDelivery }) {
   const views = new Set();
   const cfg = () => vscode.workspace.getConfiguration('corral');
   let where = null;
@@ -1266,6 +1266,12 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     },
     async branchDelete(a, ctx) { await handle(null, { type: 'branch:delete', dir: repoDir(a.flags.repo || ''), name: a._[0] }).catch(e => { throw e; }); ctx.out(t('Done.', 'Fait.'), 'dim'); },
     async branchPrune(a, ctx) { await handle(null, { type: 'branch:prune', dir: repoDir(a.flags.repo || '') }); ctx.out(t('Done.', 'Fait.'), 'dim'); },
+    async releasePrepare(a, { out }) {
+      const name = a.flags.repo || a._[0]; if (!name) throw Error('--repo <name>');
+      const result = await prepareDelivery(repoDir(name), r => out(r.name + ' · ' + (r.detail || r.url || ''), r.ok ? 'ok' : 'warn'));
+      if (!result?.ready) throw Error(result?.detail || 'Delivery cancelled.');
+      out(result.detail, 'ok');
+    },
     async releaseInfo(a, { out }) {
       const name = a.flags.repo || a._[0]; if (!name) throw Error('--repo <name>');
       const r = await repotools.releaseInfo(repoDir(name));
@@ -2256,6 +2262,24 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (termQueue.busy('term')) out(t('Queued after the running command: ', 'En attente de la commande en cours : ') + id, 'dim');
     return termQueue.run('term', () => executeNow(line, out), { id });
   }
+  async function runFlowCommand(dir, line) {
+    const tokens = cli.tokenize(String(line || '').trim());
+    if (tokens[0] === 'corral') tokens.shift();
+    const command = cli.match(tokens);
+    if (!command || !command.use.includes('--repo') || tokens.some(t=>t==='--' || t==='--repo' || t.startsWith('--repo=')))
+      throw Error('Choose a Corral command supporting --repo, without supplying --repo or raw arguments.');
+    const name = path.basename(dir);
+    if (await fs.realpath(repoDir(name)) !== await fs.realpath(dir)) throw Error('The selected repository is not in this Corral fleet.');
+    const quoted = tokens.map(t=>JSON.stringify(t)).join(' ') + ' --repo ' + JSON.stringify(name);
+    if (!await confirm(t('Run Corral command?', 'Exécuter la commande Corral ?'), quoted, t('Run','Exécuter'))) return [{name:'Cancelled',ok:false}];
+    const rows = [];
+    await termQueue.run('term', async () => {
+      const ctx = { api, out: (name,tone) => { if (rows.length<200) rows.push({name:String(name),ok:tone==='bad'?false:undefined}); }, language:fr()?'fr':'en' };
+      await cli.run(quoted, ctx);
+    });
+    return rows.length ? rows : [{ name:'Command returned; review outcome before marking done.' }];
+  }
+
   async function executeNow(line, out) {
     const source = new vscode.CancellationTokenSource();
     running = source;
@@ -3139,7 +3163,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   return {
     updateFolders,
     confirmForce,
-    handle, push, snapshot, execute, cancel, openTerminal, pseudoterminal, api, initWorkspace,
+    handle, push, snapshot, execute, runFlowCommand, cancel, openTerminal, pseudoterminal, api, initWorkspace,
     onDidChange: changed.event,
     attach: v => views.add(v), detach: v => views.delete(v),
     /** The plugins that are enabled, as the Plugins screen shows them (side bar). */

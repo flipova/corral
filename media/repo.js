@@ -35,6 +35,7 @@ window.corralRepo = kit => {
   let model = { repositories: [], selected: '', state: null, configs: [], flow: {} };
   let cli = null;
   const pending = [];
+  let requestCounter = 0;
   const results = {};
   const errors = {};
   const V = {
@@ -43,17 +44,20 @@ window.corralRepo = kit => {
   };
   const dir = () => model.selected;
   const repoName = () => model.repositories?.find(r => r.id === model.selected)?.name || (model.selected || '').split(/[\\/]/).pop();
-  const isBusy = type => pending.some(p => p.type === type);
+  const isBusy = type => pending.some(p => p.type === type && p.repo === dir());
   let screen = '';
 
   // ---- requests ----------------------------------------------------------------------------------------------------------
   function request(type, extra = {}, forScreen = screen) {
     const key = type + JSON.stringify(extra);
-    if (pending.some(p => p.key === key)) return;
-    pending.push({ type, key, screen: forScreen });
+    const duplicate = pending.find(p => p.key === key && p.repo === dir());
+    if (duplicate) return duplicate.id;
+    const id = ++requestCounter;
+    pending.push({ id, type, key, screen: forScreen, repo: dir() });
     errors[forScreen] = '';
-    post(type, extra);
+    post(type, { ...extra, requestId: id, ...(type === 'select' || !dir() ? {} : { repoId: dir() }) });
     kit.render();
+    return id;
   }
   const hostReq = (type, extra = {}) => post(type, { dir: dir(), ...extra });
   const action = (label, type, extra = {}, opts = {}) => btn(label, () => request(type, extra), { ...opts, busy: isBusy(type) });
@@ -70,13 +74,30 @@ window.corralRepo = kit => {
         return true;
       }
       case 'results': {
-        const p = pending[0];
-        // The forge's release list feeds the version check; what an action returns (manifests, a draft…) is kept apart.
-        if (m.section === 'releases' && p && p.type !== 'releases') { results.releaseAction = m.data; request('releases', {}, 'releases'); kit.render(); return true; }
-        if (m.section === 'releases' && Array.isArray(m.data)) hostReq('release:info', { published: m.data.map(x => x.tagName).filter(Boolean) });
-        results[m.section || p?.type || 'misc'] = m.data; if (p) results['@' + p.screen] = { type: p.type, data: m.data }; flows.result(m.data); kit.render(); return true; }
-      case 'error': { const p = pending[0]; errors[p?.screen || screen] = m.message; flows.error(); toast(m.message, 'bad'); kit.render(); return true; }
-      case 'idle': pending.shift(); flows.idle(); kit.render(); return true;
+        const p = pending.find(p => p.id === m.requestId);
+        if (!p || p.repo !== dir()) return true;
+        if (m.section === 'runners') results.runnerOverview = m.runnerOverview;
+        if (m.section === 'delivery') hostReq('release:info');
+        if (m.section === 'releases' && p.type !== 'releases') {
+          results.releaseAction = m.data;
+          if (p.screen === 'releases') request('releases', {}, 'releases');
+        } else {
+          if (m.section === 'releases' && Array.isArray(m.data)) hostReq('release:info', { published: m.data.map(x => x.tagName).filter(Boolean) });
+          results[m.section || p.type] = m.data;
+        }
+        results['@' + p.screen] = { type: p.type, data: m.data };
+        flows.result(p.id, m.data); kit.render(); return true;
+      }
+      case 'error': {
+        const p = pending.find(p => p.id === m.requestId);
+        if (p && p.repo === dir()) { errors[p.screen] = m.message; flows.error(p.id, m.message); }
+        toast(m.message, 'bad'); kit.render(); return true;
+      }
+      case 'idle': {
+        const i = pending.findIndex(p => p.id === m.requestId);
+        if (i !== -1) { const [p] = pending.splice(i, 1); flows.idle(p.id); if (p.repo === dir() && ['runnerAdmin','runnerMonitoring','runnerService'].includes(p.type)) request('runners', {}, 'ci'); }
+        kit.render(); return true;
+      }
       case 'configs': if (m.dir === model.selected) { model.configs = m.configs; kit.render(); } return true;
       case 'ghStatus': cli = m.info; kit.render(); return true;
       case 'flowSaved': flows.saved(m.flow); kit.render(); return true;
@@ -393,10 +414,33 @@ window.corralRepo = kit => {
       body = h('div', { class: 'stack' }, h('div', { class: 'toolbar' }, action(T('Run a workflow', 'Lancer un workflow'), 'dispatch', {}, { icon: 'play', kind: 'primary' }), counts ? h('span', { class: 'row' }, state(counts.ok + ' ' + T('passed', 'réussies'), 'ok'), state(counts.bad + ' ' + T('failed', 'en échec'), counts.bad ? 'bad' : ''), state(counts.run + ' ' + T('running', 'en cours'), counts.run ? 'run' : '')) : null, h('span', { class: 'grow' }), action('', 'pipelines', {}, { icon: 'refresh', kind: 'quiet', title: T('Refresh', 'Actualiser') })),
         panel({ title: T('Recent runs', 'Exécutions récentes') }, resultRows(runs, { log: true }) || empty('ci', isBusy('pipelines') ? T('Loading…', 'Chargement…') : T('Not loaded yet', 'Pas encore chargées'), '')));
     } else if (V.ciTab === 'runners') {
-      // the CI runners plugin first: the switch between GitHub machines and your own, and the runners of this computer
-      const plug = kit.slotButtons('repo.runners', { repo: repoName() }, { small: false, kind: 'primary' });
-      body = h('div', { class: 'stack' }, plug.length ? h('div', { class: 'toolbar' }, ...plug, h('span', { class: 'muted small' }, T('where the pipelines run, the runners of this computer and their log', 'où tournent les pipelines, les runners de cet ordinateur et leur journal'))) : null, h('div', { class: 'toolbar' }, action(T('Manage runners', 'Gérer les runners'), 'runnerAdmin', {}, { icon: 'tools' }), action(T('Availability monitoring', 'Surveillance de disponibilité'), 'runnerMonitoring', {}, { icon: 'eye' }), action(T('Local runner service', 'Service runner local'), 'runnerService', {}, { icon: 'server' }), h('span', { class: 'grow' }), action('', 'runners', {}, { icon: 'refresh', kind: 'quiet', title: T('Refresh', 'Actualiser') })),
-        panel({ title: T('Self-hosted runners', 'Runners auto-hébergés') }, Array.isArray(results.runners) ? (results.runners.length ? rows(...results.runners.map(r => row({ icon: 'server', title: r.name, sub: [state(r.paused ? T('paused', 'en pause') : word(r.status), r.status === 'online' ? 'ok' : r.paused ? 'off' : 'warn'), ...(r.labels || []).map(l => tag(l))] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('No self-hosted runner.', 'Aucun runner auto-hébergé.'))) : empty('server', isBusy('runners') ? T('Loading…', 'Chargement…') : T('Not loaded yet', 'Pas encore chargés'), '')));
+      const plug = kit.slotButtons('repo.runners', { repo: repoName() }, { small: false });
+      const overview = results.runnerOverview, list = results.runners;
+      const online = list?.filter(r => r.status === 'online' && !r.paused).length || 0;
+      const routing = overview?.routing;
+      const monitor = overview?.monitoring;
+      const routingText = routing?.error ? T('Unavailable', 'Indisponible') : routing?.value ? routing.value : overview ? T('Workflow default', 'Défaut du workflow') : '—';
+      body = h('div', { class: 'stack' },
+        panel({ title: T('How execution works', 'Comment fonctionne l’exécution') },
+          h('div', { class: 'ops-chain' },
+            ...[[T('CI contract', 'Contrat CI'), 'ci/ci.yml', T('Defines the checks and build steps.', 'Définit les contrôles et les étapes de build.')],
+              [T('Pipeline', 'Pipeline'), T('Generated workflow', 'Workflow généré'), T('Orders and triggers jobs on the forge.', 'Ordonne et déclenche les tâches sur la forge.')],
+              [T('Runner', 'Runner'), T('Execution machine', 'Machine d’exécution'), T('Actually executes each job.', 'Exécute effectivement chaque tâche.')],
+              [T('Run', 'Exécution'), T('Results and logs', 'Résultats et journaux'), T('One execution of the workflow.', 'Une exécution du workflow.')]].map(([title,sub,desc]) =>
+                h('div', { class:'ops-step' }, h('strong',null,title), h('code',null,sub), h('span',{class:'muted small'},desc)))),
+          h('div',{class:'panel-b muted small'},T('Hosted runners are supplied by the forge; self-hosted runners are registered machines you manage. The CI runners plugin manages local runner installation and processes; the forge list shows registered runners, which may be on other computers.', 'Les runners hébergés sont fournis par la forge ; les runners auto-hébergés sont des machines que vous administrez. Le plugin CI runners gère les installations et processus locaux ; la liste de la forge montre les runners enregistrés, éventuellement sur d’autres machines.'))),
+        h('div',{class:'ops-metrics'},
+          panel({},h('div',{class:'panel-b stack xs'},h('span',{class:'muted small'},T('Registered runners', 'Runners enregistrés')),h('strong',{class:'ops-value'},list && !overview?.errors?.length ? String(list.length) : list ? '≥ '+list.length : '—'),h('span',{class:'muted small'},list ? online+' '+T('online','en ligne') : T('Not checked','Non vérifié')))),
+          panel({},h('div',{class:'panel-b stack xs'},h('span',{class:'muted small'},T('Job routing','Affectation des tâches')),h('strong',{class:'ops-value'},routingText),h('span',{class:'muted small'},T('Only workflows using this setting', 'Seulement les workflows utilisant ce réglage')))),
+          panel({},h('div',{class:'panel-b stack xs'},h('span',{class:'muted small'},T('Availability monitoring','Surveillance')),h('strong',{class:'ops-value'},!overview?'—':monitor?.stopped?T('Stopped','Arrêtée'):monitor?T('Enabled','Activée'):T('Disabled','Désactivée')),h('span',{class:'muted small'},monitor?.lastError || monitor?.stopped || T('Optional fallback while workspace is open','Bascule facultative si l’espace est ouvert'))))),
+        overview?.errors?.length ? note(T('Runner inventory incomplete: ','Inventaire des runners incomplet : ')+overview.errors.join(' · '),'warn') : null,
+        routing?.error ? note(routing.error,'warn') : null,
+        panel({ title: T('Registered machines on the forge','Machines enregistrées sur la forge'), sub:overview?.provider, actions:[action(T('Refresh','Actualiser'),'runners',{}, {icon:'refresh',small:true}),action(T('Manage runners','Gérer les runners'),'runnerAdmin',{}, {icon:'tools',small:true})] },
+          Array.isArray(list) ? (list.length ? rows(...list.map(r=>row({icon:'server',title:r.name,sub:[state(r.paused?T('paused','en pause'):word(r.status),r.status==='online'?'ok':'warn'),r.detail,...(r.labels||[]).map(l=>tag(l))]}))) : empty('server',overview?.errors?.length?T('No runners could be confirmed','Aucun runner confirmé'):T('No registered self-hosted runner','Aucun runner auto-hébergé enregistré'),T('Hosted jobs can still run. Register a machine if you want to execute jobs yourself.','Les tâches hébergées peuvent toujours fonctionner. Enregistrez une machine pour exécuter vous-même les tâches.'))) : empty('server',isBusy('runners')?T('Loading…','Chargement…'):T('Inventory not available','Inventaire indisponible'),T('Refresh to query the forge.','Actualisez pour interroger la forge.'))),
+        h('div',{class:'cols'},
+          panel({title:T('Local execution','Exécution locale'),actions:[action(T('Service controls','Contrôle du service'),'runnerService',{}, {icon:'server',small:true,disabled:!!overview && overview.platform!=='linux'})]},h('div',{class:'panel-b stack sm'},h('p',{class:'muted small'},T('Control a configured systemd service on Linux, or use the local CI runners plugin on this machine. A running service is not necessarily registered to this repository.','Contrôlez un service systemd configuré sous Linux, ou utilisez le plugin CI runners sur cette machine. Un service actif n’est pas nécessairement enregistré pour ce dépôt.')),overview?.services?.length?resultRows(overview.services):null,h('div',{class:'toolbar'},...plug))),
+          panel({title:T('Monitoring and fallback','Surveillance et bascule'),actions:[action(T('Configure','Configurer'),'runnerMonitoring',{}, {icon:'eye',small:true})]},h('div',{class:'panel-b muted small'},T('Can temporarily switch compatible jobs to hosted runners when the self-hosted machines are offline, then restore routing when they return. It does not install or start runners.','Peut basculer les tâches compatibles vers les runners hébergés lorsque les machines auto-hébergées sont indisponibles, puis restaurer le routage. N’installe ni ne démarre les runners.')))),
+        lastResults('ci') && !['runners','pipelines','inspectCI'].includes(lastResults('ci').type) ? outputPanel('ci') : null);
     } else if (V.ciTab === 'contract') {
       body = h('div', { class: 'stack' }, h('div', { class: 'toolbar' }, action(T('Check the contract', 'Vérifier le contrat'), 'inspectCI', {}, { icon: 'shield', kind: 'primary' }), action(T('Edit ci/ci.yml', 'Modifier ci/ci.yml'), 'editCI', {}, { icon: 'edit' }), action(T('Generate the pipeline', 'Générer le pipeline'), 'generateWorkflow', {}, { icon: 'wand' }), ...kit.slotButtons('repo.ci', { repo: repoName() }, { small: false })),
         note(T('The pipeline files (.github/workflows/release.yml, .gitlab-ci.yml) are generated from ci/ci.yml: change the contract, then generate them again. A preview opens before anything is written.', 'Les fichiers de pipeline (.github/workflows/release.yml, .gitlab-ci.yml) sont générés depuis ci/ci.yml : modifiez le contrat, puis générez-les à nouveau. Un aperçu s’ouvre avant toute écriture.')),
@@ -437,7 +481,13 @@ window.corralRepo = kit => {
     const actionResult = Array.isArray(results.releaseAction) && results.releaseAction.length ? panel({ title: T('Last action', 'Dernière action'), actions: [btn('', () => { results.releaseAction = null; kit.render(); }, { icon: 'close', kind: 'quiet', small: true, title: T('Close', 'Fermer') })] }, resultRows(results.releaseAction)) : null;
     const releases = panel({ title: T('Releases on the forge', 'Versions sur la forge'), actions: [action(T('Publish a draft', 'Publier un brouillon'), 'publishRelease', {}, { small: true, icon: 'upload' }), action(T('Recover from a tag', 'Récupérer depuis un tag'), 'recoverRelease', {}, { small: true }), action('', 'releases', {}, { icon: 'refresh', kind: 'quiet', small: true, title: T('Refresh', 'Actualiser') })] }, resultRows(results.releases) || empty('tag', isBusy('releases') ? T('Loading…', 'Chargement…') : T('Not loaded yet', 'Pas encore chargées'), ''));
     const tagsPanel = r?.tags?.length ? panel({ title: 'Tags', sub: String(r.tags.length) }, rows(...r.tags.slice(0, 20).map(x => row({ icon: 'tag', title: x.name, mono: true, sub: [x.sha ? h('code', null, x.sha) : null, x.date ? h('span', null, ago(x.date)) : null, !x.version ? tag(T('not a version', 'pas une version')) : !x.series ? tag(T('other series', 'autre série')) : null, x.remoteOnly ? tag(T('on the forge only', 'sur la forge seulement')) : null, x.series && x.released === false ? tag(T('no release', 'sans version publiée')) : null] })))) : null;
-    return h('div', { class: 'stack' }, forgeNote(), errorNote('releases'), ...warned, head, actionResult, h('div', { class: 'cols' }, changes, h('div', { class: 'stack' }, releases, tagsPanel)));
+    return h('div', { class: 'stack' }, forgeNote(), errorNote('releases'),
+      panel({title:T('Prepare the delivery','Préparer la livraison'),actions:[action(T('Prepare in one click','Préparer en un clic'),'prepareDelivery',{}, {kind:'primary',icon:'play'})]},
+        h('div',{class:'panel-b stack sm'},h('div',{class:'ops-chain'},...[T('Local changes','Modifications locales'),T('Commit & push','Commit & push'),T('PR & CI','PR & CI'),T('Merge & clean','Fusion & nettoyage')].map(label=>h('div',{class:'ops-step'},h('strong',null,label)))),
+          h('p',{class:'muted small'},T('Commit the listed local changes on a work branch, publish, open/reuse a pull request, wait for checks, merge and clean up the merged branch. GitHub only. The release itself stays a separate action; required approvals or failed CI stop delivery.','Commitez les modifications locales listées sur une branche de travail, publiez, ouvrez/réutilisez une PR, attendez les contrôles, fusionnez et nettoyez la branche fusionnée. GitHub uniquement. La release reste une action séparée ; les validations requises ou une CI en échec arrêtent la livraison.')),
+          model.state ? state(model.state.branch+' · '+model.state.files.length+' '+T('changed files','fichiers modifiés'),model.state.files.length?'warn':'info'):null,
+          results.delivery?resultRows(results.delivery):null)),
+      ...warned, head, actionResult, h('div', { class: 'cols' }, changes, h('div', { class: 'stack' }, releases, tagsPanel)));
   }
 
   // ---- documents --------------------------------------------------------------------------------------------------------
@@ -649,16 +699,16 @@ window.corralRepo = kit => {
     const W = 220, H = 82;
     const presets = () => ({
       [T('Project overview', 'Vue d’ensemble')]: ['diagnostics', 'issues', 'pullRequests', 'pipelines', 'releases'],
-      [T('Local audit', 'Audit local')]: ['inventory', 'inspectCI', 'diagnostics'],
+      [T('Local audit', 'Audit local')]: ['inventory', 'inspectCI', 'scanSecrets', 'diagnostics'],
       [T('Feature delivery', 'Livraison d’une fonctionnalité')]: ['issues', 'switchBranch', 'task', 'runTask', 'publish', 'review', 'pipelines'],
-      [T('Release checklist', 'Préparation d’une version')]: ['pipelines', 'calculateVersion', 'syncManifests', 'task', 'createRelease', 'publishRelease'],
+      [T('Release checklist', 'Préparation d’une version')]: ['inventory', 'inspectCI', 'scanSecrets', 'prepareDelivery', 'pipelines', 'calculateVersion', 'syncManifests', 'createRelease', 'publishRelease'],
       [T('Empty canvas', 'Canevas vide')]: [],
     });
     let repoId, revision, nodes = [], sel = null, wire = null, dirty = false, notice = '', history = [];
-    let queue = [], running = null, response, pan = { x: 24, y: 24 }, zoom = 1, needFit = true;
+    let queue = [], running = null, runningId = null, response, pan = { x: 24, y: 24 }, zoom = 1, needFit = true;
     const reports = new Map();
     const kindIcon = k => (k === 'task' ? 'check' : G.reads[k] ? 'search' : 'play');
-    function reset() { repoId = undefined; }
+    function reset() { repoId = undefined; running = null; runningId = null; queue = []; response = undefined; }
     function load(m) {
       if (!G || m.selected === repoId && (dirty || revision === m.flow?.revision)) return;
       repoId = m.selected; revision = m.flow?.revision;
@@ -666,23 +716,29 @@ window.corralRepo = kit => {
       sel = nodes[0]?.id ?? null; wire = null; history = []; reports.clear(); notice = ''; dirty = false; needFit = true;
     }
     function change(edit) {
+      if (running) return;
       const before = structuredClone(nodes);
       try { edit(); G.normalize(nodes); history.push(before); if (history.length > 40) history.shift(); dirty = true; notice = ''; }
       catch (e) { nodes = before; notice = e.message; }
       kit.render();
     }
-    function next() { running = queue.shift(); response = undefined; if (running) request(running.kind, {}, 'flows'); kit.render(); }
-    const result = data => { if (running) response = data; };
-    const error = () => { if (running) { running = null; queue = []; } };
-    function idle() {
-      if (!running) return;
-      const step = running; running = null;
-      if (response) {
-        reports.set(step.id, response);
-        if (G.reads[step.kind]) {
-          if (response.some(r => r.ok === false || r.conclusion === 'failure')) { queue = []; sel = step.id; notice = T('Review the results before going on.', 'Regardez les résultats avant de continuer.'); }
-          else { const n = nodes.find(x => x.id === step.id); if (n) { n.done = true; dirty = true; } }
-        }
+    function next() {
+      running = queue.shift(); response = undefined;
+      if (running) runningId = request(running.kind, running.kind === 'flowCommand' ? {command:running.command || ''} : {}, 'flows');
+      kit.render();
+    }
+    const result = (id, data) => { if (running && id === runningId) response = data; };
+    const error = (id, message) => { if (running && id === runningId) { reports.set(running.id,[{name:message,ok:false}]); sel=running.id; running=null; runningId=null; queue=[]; notice=message; } };
+    function idle(id) {
+      if (!running || id !== runningId) return;
+      const step = running; running = null; runningId = null;
+      if (Array.isArray(response)) reports.set(step.id, response);
+      const automatic = Object.hasOwn(G.reads, step.kind) || step.kind === 'prepareDelivery';
+      if (automatic && Array.isArray(response) && !response.some(r => r.ok === false || r.conclusion === 'failure')) {
+        const n = nodes.find(x => x.id === step.id); if (n) { n.done = true; dirty = true; }
+      } else {
+        queue = []; sel = step.id;
+        notice = T('Stopped: review the result or confirm the manual step before continuing.', 'Arrêt : vérifiez le résultat ou validez l’étape manuelle avant de poursuivre.');
       }
       if (queue.length) next(); else if (!notice) notice = T('Checks done. Save to keep the progress.', 'Contrôles terminés. Enregistrez pour garder l’avancement.');
     }
@@ -691,6 +747,7 @@ window.corralRepo = kit => {
     function draw() {
       if (!G) return panel({}, empty('flow', 'graph.js', ''));
       const plan = G.batch(nodes);
+      const automation = G.batch(nodes, {delivery:true});
       const current = nodes.find(n => n.id === sel);
       const viewport = h('div', { class: 'viewport', tabindex: '0', 'aria-label': T('Flow canvas', 'Canevas du parcours') });
       const gridBg = h('div', { class: 'grid-bg' });
@@ -838,6 +895,7 @@ window.corralRepo = kit => {
       const inspector = current ? panel({ title: '#' + current.id + ' · ' + G.labels[current.kind] },
         h('div', { class: 'panel-b stack sm' },
           field(T('Name', 'Nom'), (() => { const i = h('input', { class: 'input', id: 'flow-title', maxlength: 80, value: current.title }); i.addEventListener('change', () => change(() => { current.title = i.value; })); return i; })()),
+          current.kind === 'flowCommand' ? field(T('Corral command (repository selected automatically)', 'Commande Corral (dépôt sélectionné automatiquement)'), (()=>{const i=h('input',{class:'input',id:'flow-command',maxlength:500,placeholder:'conform',value:current.command||''});i.addEventListener('change',()=>change(()=>{current.command=i.value;current.done=false;}));return i;})(), T('Example: conform, docs list, release info. See Corral commands for syntax.','Exemples : conform, docs list, release info. Voir les commandes Corral pour la syntaxe.')) : null,
           field(T('Notes, owner, due date', 'Notes, responsable, échéance'), (() => { const ta = h('textarea', { class: 'input', id: 'flow-notes', rows: 4, maxlength: 2000 }); ta.value = current.notes; ta.addEventListener('change', () => change(() => { current.notes = ta.value; })); return ta; })()),
           current.after.length ? h('div', { class: 'stack xs' }, h('span', { class: 'muted small' }, T('After', 'Après')), ...current.after.map(id => h('div', { class: 'row' }, h('span', { class: 'grow ellipsis' }, '#' + id + ' · ' + (nodes.find(x => x.id === id)?.title || '')), btn('', () => change(() => { current.after = current.after.filter(p => p !== id); }), { icon: 'x', kind: 'quiet', small: true, title: T('Remove the link', 'Retirer le lien') })))) : null),
         h('div', { class: 'panel-f' },
@@ -850,9 +908,16 @@ window.corralRepo = kit => {
           : panel({}, empty('flow', T('Select a step', 'Sélectionnez une étape'), T('Its name, notes and links show here.', 'Son nom, ses notes et ses liens s’affichent ici.')));
       const done = nodes.filter(n => n.done).length;
       return h('div', { class: 'stack' },
+        panel({title:T('Automation workspace','Espace d’automatisation'),actions:[btn(T('Corral commands','Commandes Corral'),()=>kit.go('commands'),{icon:'list'}),btn(T('Saved scripts','Scripts enregistrés'),()=>kit.go('scripts'),{icon:'script'})]},
+          h('div',{class:'panel-b stack sm'},
+            h('div',{class:'row'},h('strong',null,done+' / '+nodes.length+' '+T('steps completed','étapes terminées')),h('span',{class:'grow'}),state(running?T('Running','En cours'):T('Idle','Au repos'),running?'run':'off')),
+            h('progress',{class:'ops-progress',max:Math.max(nodes.length,1),value:done}),
+            h('p',{class:'muted small'},T('Checks run in dependency order. Delivery requires confirmation; other write actions and manual tasks require explicit execution; blocked or cancelled steps never unlock dependants. Use scripts for custom sequences of Corral commands.','Les contrôles suivent les dépendances. La livraison exige une confirmation ; les autres écritures et tâches manuelles nécessitent un lancement explicite ; une étape bloquée ou annulée ne débloque pas les suivantes. Utilisez les scripts pour des séquences personnalisées de commandes Corral.')),
+            h('div',{class:'toolbar'},btn(T('Prepare delivery','Préparer la livraison'),()=>kit.go('releases'),{icon:'tag'}),btn(T('Runner status','État des runners'),()=>{V.ciTab='runners';kit.go('ci');},{icon:'server'}),btn(T('Reset progress','Réinitialiser la progression'),()=>change(()=>{for(const n of nodes)n.done=false;reports.clear();}),{disabled:!!running}),running?btn(T('Stop after current step','Arrêter après cette étape'),()=>{queue=[];notice=T('Stopping after current step','Arrêt après cette étape');kit.render();},{kind:'quiet'}):null))),
         h('div', { class: 'toolbar' },
           menuBtn(Object.entries(G.labels).map(([k, l]) => [l, kindIcon(k), () => addStep(k)]), { label: T('Add a step', 'Ajouter une étape'), icon: 'plus', small: false }),
           menuBtn(Object.entries(presets()).map(([name, kinds]) => [name, 'layers', () => change(() => { nodes = G.template(kinds); sel = nodes[0]?.id ?? null; reports.clear(); })]), { label: T('Templates', 'Modèles'), icon: 'layers', small: false }),
+          btn(T('Run automation','Lancer l’automatisation') + (automation.length?' ('+automation.length+')':''),()=>{queue=automation.map(s=>nodes.find(n=>n.id===s.id));notice='';next();},{kind:'primary',icon:'play',disabled:!automation.length||!!running}),
           btn(T('Run the checks', 'Lancer les contrôles') + (plan.length ? ' (' + plan.length + ')' : ''), () => { queue = plan.map(s => nodes.find(n => n.id === s.id)); notice = ''; next(); }, { icon: 'play', disabled: !plan.length || !!running }),
           h('span', { class: 'grow' }),
           state(done + ' / ' + nodes.length + ' ' + T('done', 'faites'), done === nodes.length && nodes.length ? 'ok' : ''),
