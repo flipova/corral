@@ -109,7 +109,6 @@ function body(kind0, contract0 = null) {
         // a step that repairs itself (fix:) pushes its repair to corral/fix/<branch> and opens a pull request
         VERIFY_PERMISSIONS: contract && legs.some((c) => STEPS.some((x) => x.stage === 'verify' && c.steps[x.id]?.fix !== undefined && c.steps[x.id].skip === undefined && c.steps[x.id].use === undefined)) ? '    permissions:\n      contents: write\n      pull-requests: write' : '',
         VERIFY_ADVISORY: contract?.dependencies ? `    continue-on-error: \${{ github.event_name == 'pull_request' && github.base_ref == '${contract.dependencies.branch}' }}` : '',
-        VERSION_SYNC_SCRIPT: versionSyncB64(),
         STAMP: use.stamp, DELIVER: deliverText, SUMMARY_NEEDS: needs.join(', '), SUMMARY_STEPS: read('summary-steps.yml').replace(/\n+$/, ''), KIND: kind, VERIFY_HINT: contract ? 'the steps of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.verify_hint ?? ''), DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitHub release are the delivery (deliver: skip in `ci/ci.yml`)' : delivery ? 'the `deliver` step of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.deliver_hint ?? ''),
     };
     const lines = [];
@@ -127,15 +126,9 @@ function body(kind0, contract0 = null) {
     const out = lines.join('\n');
     return tracks.length ? out.replace(/^(\s+)gh release create "\$GITHUB_REF_NAME" (.*)$/m, '$1gh release create "$GITHUB_REF_NAME" $2 || gh release view "$GITHUB_REF_NAME" >/dev/null') : out;
 }
-/** The bundled version-sync (data/pipeline/version-sync.js, without its header line), in base64 for the `new version` job. */
-let vsb64 = null;
-function versionSyncB64() {
-    if (vsb64 === null) {
-        const text = read('version-sync.js');
-        vsb64 = Buffer.from(text.slice(text.indexOf('\n') + 1)).toString('base64');
-    }
-    return vsb64;
-}
+/** The version-sync the `new version` job runs (data/pipeline/version-sync.js, bundled): written into the repository beside the pipeline. */
+export const VERSION_SYNC_FILE = 'ci/lib/version-sync/version-sync.bundle';
+export const versionSyncScript = () => read('version-sync.js');
 /** The verify steps of every track, step by step: a step every track runs the same way is written once, unguarded. */
 function verifyByTrack(contract, tracks) {
     const parts = STEPS.filter((s) => s.stage === 'verify' && s.id !== 'install' && s.id !== 'access' && s.id !== 'update').map((s) => perTrack(contract, tracks, (c) => renderStep(s.id, c.steps[s.id]).join('\n'))).filter(Boolean);

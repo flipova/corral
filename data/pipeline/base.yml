@@ -106,11 +106,12 @@ jobs:
         env:
           VERSION: ${{ steps.next.outputs.version }}
         run: |
-          # the version-sync of Corral, bundled (scripts/build-version-sync.mjs): node, rust, python, a VERSION file; go,
-          # docker and generic projects have no manifest (the tag is the version)
-          vs="${RUNNER_TEMP:-/tmp}/corral-version-sync.mjs"
-          node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.argv[2], 'base64'))" "$vs" '@VERSION_SYNC_SCRIPT@'
-          node "$vs"
+          # Corral's version-sync and the updaters of release-please, bundled (ci/lib/version-sync, written by Corral with
+          # this file): package.json and workspaces, Cargo, pyproject, pom.xml, .NET, composer, pubspec, Chart.yaml...
+          if [ -f ci/lib/version-sync/version-sync.bundle ]; then
+            cp ci/lib/version-sync/version-sync.bundle "${RUNNER_TEMP:-/tmp}/corral-version-sync.cjs"
+            CORRAL_VERSION_SYNC=1 node "${RUNNER_TEMP:-/tmp}/corral-version-sync.cjs"
+          else echo "::warning title=new version::ci/lib/version-sync/version-sync.bundle is missing (regenerate the pipeline with Corral): the manifests keep their version, deliver stamps it in the build"; fi
       - name: commit the manifests, tag, and run the pipeline on the tag
         env:
           TAG: ${{ steps.next.outputs.tag }}

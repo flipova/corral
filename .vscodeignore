@@ -10,3 +10,4 @@ scripts/**
 data/ci-lib/strix/**
 media/screens/**
 documentation/**
+ci/**

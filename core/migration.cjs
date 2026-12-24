@@ -53,6 +53,12 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
       state: libs.inspectLib(current, id, forge).state,
     });
   }
+  // the script the `new version` job runs to write the version into the manifests (GitHub-style pipelines)
+  if (forge === 'github') {
+    const current = await readFile(root, workflows.VERSION_SYNC_FILE);
+    const content = workflows.versionSyncScript();
+    files.push({ path: workflows.VERSION_SYNC_FILE, current, content, state: current === null ? 'missing' : current.replace(/\r\n/g, '\n') === content ? 'current' : 'outdated' });
+  }
   return files;
 }
 
