@@ -191,3 +191,32 @@ test('publishing the vault to GitHub by level: repository, environment and Depen
   assert.equal(gh.calls.find(c => c.key === 'PUT /repos/flipova/app/dependabot/secrets/ORG_READ_TOKEN').body.key_id, 'd1');
   assert.ok(!JSON.stringify(gh.calls).includes('tok-value'));
 });
+
+test('CI keys and deletion, whatever the forge: GitHub levels, GitLab scopes, Gitea arrays; the organization never deleted', async () => {
+  const seen = [];
+  const answer = (routes) => async (url, init) => {
+    const u = new URL(url); const key = (init.method || 'GET') + ' ' + u.pathname;
+    seen.push(key + u.search);
+    const hit = Object.entries(routes).find(([k]) => key === k);
+    return { ok: !!hit, status: hit ? 200 : 404, text: async () => (hit ? JSON.stringify(hit[1]) : '{"message":"Not Found"}') };
+  };
+  const gh = make({ CORRAL_TOKEN: 'x' }, { request: answer({
+    'GET /repos/o/r/environments': { environments: [{ name: 'staging' }] },
+    'GET /repos/o/r/actions/secrets': { secrets: [{ name: 'TOKEN', updated_at: '2026-01-01' }] },
+    'GET /repos/o/r/environments/staging/secrets': { secrets: [{ name: 'TOKEN' }] },
+    'GET /repos/o/r/actions/variables': { variables: [{ name: 'MODE', value: 'a' }] },
+  }) });
+  const k = await gh.ciKeys({ host: 'github.com', org: 'o', repo: 'r' });
+  assert.deepEqual(k.keys.map(x => [x.level, x.environment, x.key, x.kind, x.value]).sort(), [['environment', 'staging', 'TOKEN', 'secret', undefined], ['repository', '', 'MODE', 'variable', 'a'], ['repository', '', 'TOKEN', 'secret', undefined]]);
+  assert.deepEqual(k.problems, []);
+  await assert.rejects(gh.ciRemove({ host: 'github.com', org: 'o', repo: 'r' }, { level: 'organization', key: 'TOKEN' }), /organization/);
+  const gl = make({ CORRAL_HOST: 'gitlab.com', CORRAL_TOKEN: 'x' }, { request: answer({ 'GET /api/v4/projects/o%2Fr/variables': [{ key: 'TOKEN', masked: true, environment_scope: 'production' }, { key: 'MODE', value: 'b', environment_scope: '*' }], 'DELETE /api/v4/projects/o%2Fr/variables/TOKEN': {} }) });
+  const g = await gl.ciKeys({ host: 'gitlab.com', org: 'o', repo: 'r' });
+  assert.deepEqual(g.keys.map(x => [x.level, x.environment, x.key, x.kind]), [['environment', 'production', 'TOKEN', 'secret'], ['repository', '', 'MODE', 'variable']]);
+  await gl.ciRemove({ host: 'gitlab.com', org: 'o', repo: 'r' }, { level: 'environment', environment: 'production', key: 'TOKEN' });
+  assert.ok(seen.includes('DELETE /api/v4/projects/o%2Fr/variables/TOKEN?filter%5Benvironment_scope%5D=production'));
+  const gt = make({ CORRAL_HOST: 'git.example.org', CORRAL_FORGE: 'gitea', CORRAL_TOKEN: 'x' }, { request: answer({ 'GET /api/v1/repos/o/r/actions/secrets': [{ name: 'TOKEN', created_at: '2026-02-02' }], 'GET /api/v1/repos/o/r/actions/variables': [{ name: 'MODE', data: 'c' }] }) });
+  const t = await gt.ciKeys({ host: 'git.example.org', org: 'o', repo: 'r' });
+  assert.deepEqual(t.keys.map(x => [x.level, x.key, x.kind, x.value]), [['repository', 'TOKEN', 'secret', undefined], ['repository', 'MODE', 'variable', 'c']]);
+  await assert.rejects(gt.ciCall({ host: 'git.example.org', org: 'o', repo: 'r' }, '/collaborators'), /Not a CI route/);
+});

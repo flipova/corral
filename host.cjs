@@ -556,6 +556,14 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     try { text = ci.writeContract({}, { ...top, stages: model.stages, version: 3 }); } catch (e) { return { text: '', problems: [e.message] }; }
     try { ci.parseContract(text); return { text, problems: [] }; } catch (e) { return { text, problems: (e.problems || [e.message]).map(String) }; }
   }
+  /** The forge of one cloned repository of the fleet: { remote: { host, org, repo }, fw } (from the origin of its clone). */
+  async function forgeOf(repo) {
+    starter.assertName(repo);
+    const origin = (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: repoDir(repo), timeout: 15000 }).catch(() => '')).trim();
+    const remote = forge.parseRemote(origin);
+    if (!remote) throw Error(repo + t(': no usable origin (clone it first)', ' : pas d’origine utilisable (clonez-le d’abord)'));
+    return { remote, fw: await forge.adapter(remote.host, remote.org) };
+  }
   /** What a plugin may ask Corral (each call is checked against the permissions the plugin declared). */
   function pluginHost(plugin, out) {
     const name = plugin.manifest.name;
@@ -693,6 +701,50 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         await push(false);
         return { updated: r.updated, same: r.same };
       },
+      // the forge of a repository (GitHub, GitLab, Gitea, Forgejo), through Corral's own client: names of its CI keys, publishing from the vault, deleting, CI runs
+      forgeInfo: async ({ repo }) => {
+        const { remote, fw } = await forgeOf(String(repo));
+        const info = await forge.repoInfo?.(fw, remote).catch(() => null);
+        const settings = fw.kind === 'gitlab' ? fw.web + '/' + remote.org + '/' + remote.repo + '/-/settings/ci_cd' : fw.kind === 'github' ? fw.web + '/' + remote.org + '/' + remote.repo + '/settings/secrets/actions' : fw.web + '/' + remote.org + '/' + remote.repo + '/settings/actions/secrets';
+        return { kind: fw.kind, label: fw.label, host: remote.host, org: remote.org, repo: remote.repo, web: fw.web + '/' + remote.org + '/' + remote.repo, settings, environments: fw.forge.supports('environments'), orgLevel: fw.kind === 'github' ? vaultplan.orgLevelAllowed(info || {}) : true, caps: [...fw.forge.caps] };
+      },
+      forgeKeys: async ({ repo }) => { const { remote, fw } = await forgeOf(String(repo)); return { kind: fw.kind, label: fw.label, ...(await forge.ciKeys(remote)) }; },
+      forgePublish: async ({ repo, env, keys, purpose }) => {
+        if (!['dev', 'staging', 'prod'].includes(env)) throw Error('forge.publish: env dev, staging or prod');
+        const only = [].concat(keys || []).map(String).filter(k => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
+        if (!only.length) return { sent: [], empty: [], failed: [] };
+        const { remote, fw } = await forgeOf(String(repo));
+        const planned = await vaultPlanOf(String(repo), env);
+        let entries = planned.entries.filter(e => only.includes(e.key));
+        const empty = only.filter(k => !entries.some(e => e.key === k));
+        if (!entries.length) return { sent: [], empty, failed: [] };
+        if (fw.kind === 'github' && entries.some(e => e.level === 'organization')) {
+          const info = await forge.repoInfo?.(fw, remote).catch(() => null);
+          if (!vaultplan.orgLevelAllowed(info || {})) entries = entries.map(e => (e.level === 'organization' ? { ...e, level: 'repository' } : e));
+        }
+        if (!await confirm(name + t(' wants to send ', ' veut envoyer ') + entries.length + t(' value(s) of the vault to ', ' valeur(s) du coffre vers ') + fw.label + ' (' + remote.org + '/' + remote.repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + entries.map(e => e.key + ' → ' + (e.level === 'environment' ? (vaultplan.ENV_OF[env] || e.level) : e.level || 'repository') + (e.dependabot ? ' + Dependabot' : '')).join('\n') + t('\n\nThe values go straight from the vault to the forge: the plugin never sees them.', '\n\nLes valeurs vont directement du coffre à la forge : le plugin ne les voit jamais.'), t('Send', 'Envoyer'))) return { sent: [], empty, failed: entries.map(e => ({ key: e.key, why: t('not confirmed', 'non confirmé') })) };
+        try {
+          const sent = await forge.publish(remote, entries, env);
+          await record?.('Vault: ' + entries.length + ' entries of ' + repo + ' (' + env + ') sent to ' + fw.label + ' for the plugin ' + plugin.id);
+          return { sent: [...new Set(sent.map(r => r.key))], notes: sent.filter(r => r.note).map(r => r.key + ': ' + r.note), empty, failed: [] };
+        } catch (e) { return { sent: [], empty, failed: entries.map(x => ({ key: x.key, why: e.message })) }; }
+      },
+      forgeRemove: async ({ entries }) => {
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 200).map(e => ({ repo: String(e.repo || ''), level: String(e.level || ''), environment: String(e.environment || ''), key: String(e.key || ''), kind: e.kind === 'variable' ? 'variable' : 'secret' }));
+        for (const e of list) starter.assertName(e.repo);
+        const refused = list.filter(e => e.level === 'organization' || !['repository', 'environment', 'dependabot'].includes(e.level));
+        const todo = list.filter(e => !refused.includes(e));
+        if (!todo.length) return { removed: [], failed: refused.map(e => ({ ...e, why: t('the organization level is not deleted from here', 'le niveau organisation n’est pas supprimé d’ici') })) };
+        const lines = todo.map(e => e.repo + ' · ' + e.key + ' · ' + (e.level === 'environment' ? t('environment ', 'environnement ') + e.environment : e.level));
+        if (!await confirm(name + t(' wants to delete ', ' veut supprimer ') + todo.length + t(' secret(s) or variable(s) from the forge', ' secret(s) ou variable(s) de la forge'), lines.slice(0, 20).join('\n') + (lines.length > 20 ? '\n…' : '') + t('\n\nA deleted secret cannot be read back: the vault keeps its value when it has one.', '\n\nUn secret supprimé ne peut pas être relu : le coffre garde sa valeur s’il en a une.'), t('Delete', 'Supprimer'))) return { removed: [], failed: [] };
+        const removed = [], failed = [...refused.map(e => ({ ...e, why: 'organization' }))];
+        for (const e of todo) {
+          try { const { remote } = await forgeOf(e.repo); await forge.ciRemove(remote, e); removed.push(e); } catch (err) { failed.push({ ...e, why: err.message }); }
+        }
+        if (removed.length) await record?.('Forge: ' + removed.length + ' CI key(s) deleted by the plugin ' + plugin.id + ': ' + removed.map(e => e.repo + '/' + e.key).join(', '));
+        return { removed, failed };
+      },
+      forgeCall: async ({ repo, route, method, body }) => { const { remote } = await forgeOf(String(repo)); return forge.ciCall(remote, String(route || ''), { method: String(method || 'GET').toUpperCase(), body }); },
       // names only (never a value): every scope, its keys, their environments, what is still to fill
       vaultInventory: async () => vaultfile.inventory(await unlock()),
       // keys to fill, without values (a template): what already has a value is never touched
@@ -747,7 +799,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, why: p.why || '', problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
   };
   async function postPlugins() { post({ type: 'plugins', items: (await pluginList()).map(pluginView), lock: !!where }); }
-  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code') });
+  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), forge: t('use the forge of the fleet: names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs', 'utiliser la forge de la flotte : noms des secrets et variables de la CI, publication depuis le coffre et suppression (demandé à chaque fois), exécutions de la CI'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code') });
 
   // ---- the public repository of the plugins (corral.plugins) -----------------------------------------------------------
   /** A repository of the forge, looked up by name when the forge is connected (exists: null when it cannot be checked). */

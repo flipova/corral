@@ -273,6 +273,104 @@ function createFleetForge(deps) {
     return results;
   }
 
+  /**
+   * The CI secrets and variables one repository sees, names and dates only (a variable with its value, a secret never):
+   * [{ level: repository | environment | dependabot | organization, environment, key, kind: secret | variable, updated, value? }].
+   * GitHub: repository, each deployment environment, Dependabot, organization (shared with it). GitLab: project
+   * variables (environment_scope '*' is the repository level, any other scope an environment; masked ones are the
+   * secrets) and those of the group. Gitea / Forgejo: repository and organization. { keys, problems }.
+   */
+  async function ciKeys(remote) {
+    const where = await adapter(remote.host, remote.org);
+    const c = await client(where);
+    const keys = [], problems = [];
+    const add = (level, environment, list, kind) => { for (const x of list || []) keys.push({ level, environment, key: x.name || x.key, kind, updated: x.updated_at || x.created_at || '', ...(kind === 'variable' ? { value: x.value ?? x.data ?? '' } : {}) }); };
+    const read = async (route, field, level, environment, kind, pages = 1) => {
+      try {
+        for (let page = 1; page <= pages; page++) {
+          const v = await c.send(route + (route.includes('?') ? '&' : '?') + 'page=' + page);
+          const list = field ? v?.[field] : v;
+          add(level, environment, list, kind);
+          if (!Array.isArray(list) || list.length < (pages > 1 ? 30 : 100)) break;
+        }
+      } catch (e) { if (e.status !== 404) problems.push(route.split('?')[0] + ': ' + e.message); }
+    };
+    if (where.kind === 'gitlab') {
+      const P = '/projects/' + enc(remote.org + '/' + remote.repo);
+      const scoped = async (route, level) => {
+        try {
+          for (let page = 1; page <= 10; page++) {
+            const v = await c.send(route + '?per_page=100&page=' + page);
+            for (const x of v || []) {
+              const env = level === 'organization' || !x.environment_scope || x.environment_scope === '*' ? '' : x.environment_scope;
+              const secret = !!(x.masked || x.hidden);
+              keys.push({ level: env ? 'environment' : level, environment: env, key: x.key, kind: secret ? 'secret' : 'variable', updated: '', ...(secret ? {} : { value: x.value ?? '' }) });
+            }
+            if (!Array.isArray(v) || v.length < 100) break;
+          }
+        } catch (e) { if (e.status !== 404 && e.status !== 403) problems.push(route + ': ' + e.message); }
+      };
+      await Promise.all([scoped(P + '/variables', 'repository'), scoped('/groups/' + enc(remote.org) + '/variables', 'organization')]);
+      return { keys, problems };
+    }
+    const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
+    if (where.kind === 'github') {
+      const envs = await c.send(base + '/environments?per_page=100').then(x => (x?.environments || []).map(e => e.name), e => { if (e.status !== 404) problems.push('environments: ' + e.message); return []; });
+      await Promise.all([
+        read(base + '/actions/secrets?per_page=100', 'secrets', 'repository', '', 'secret'),
+        read(base + '/actions/variables?per_page=30', 'variables', 'repository', '', 'variable', 10),
+        read(base + '/dependabot/secrets?per_page=100', 'secrets', 'dependabot', '', 'secret'),
+        read(base + '/actions/organization-secrets?per_page=100', 'secrets', 'organization', '', 'secret'),
+        read(base + '/actions/organization-variables?per_page=30', 'variables', 'organization', '', 'variable', 10),
+        ...envs.flatMap(e => [
+          read(base + '/environments/' + enc(e) + '/secrets?per_page=100', 'secrets', 'environment', e, 'secret'),
+          read(base + '/environments/' + enc(e) + '/variables?per_page=30', 'variables', 'environment', e, 'variable', 10),
+        ]),
+      ]);
+      return { keys, problems };
+    }
+    // Gitea / Forgejo: plain arrays, the value of a variable in `data`
+    await Promise.all([
+      read(base + '/actions/secrets?limit=50', '', 'repository', '', 'secret'),
+      read(base + '/actions/variables?limit=50', '', 'repository', '', 'variable'),
+      read('/orgs/' + enc(remote.org) + '/actions/secrets?limit=50', '', 'organization', '', 'secret'),
+      read('/orgs/' + enc(remote.org) + '/actions/variables?limit=50', '', 'organization', '', 'variable'),
+    ]);
+    return { keys, problems };
+  }
+
+  /** Deletes one secret or variable of a repository ({ level, environment, key, kind }); never the organization level. */
+  async function ciRemove(remote, e) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(e.key || ''))) throw Error('Not a key name: ' + e.key);
+    if (e.level === 'organization') throw Error('The organization level is shared by every repository: not deleted from here');
+    const where = await adapter(remote.host, remote.org);
+    const c = await client(where);
+    if (where.kind === 'gitlab') {
+      const P = '/projects/' + enc(remote.org + '/' + remote.repo);
+      return c.send(P + '/variables/' + enc(e.key) + '?filter%5Benvironment_scope%5D=' + enc(e.level === 'environment' ? e.environment : '*'), { method: 'DELETE' });
+    }
+    const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
+    const what = e.kind === 'variable' ? 'variables' : 'secrets';
+    if (e.level === 'dependabot') return c.send(base + '/dependabot/secrets/' + enc(e.key), { method: 'DELETE' });
+    if (e.level === 'environment') return c.send(base + '/environments/' + enc(e.environment) + '/' + what + '/' + enc(e.key), { method: 'DELETE' });
+    return c.send(base + '/actions/' + what + '/' + enc(e.key), { method: 'DELETE' });
+  }
+
+  /**
+   * The CI routes a plugin may use on one repository, GitHub-shaped and translated for each forge: reading runs,
+   * workflows, runners and variables, and starting a workflow. Anything else is refused.
+   */
+  async function ciCall(remote, route, { method = 'GET', body } = {}) {
+    const r = String(route || '');
+    const read = method === 'GET' && /^\/(actions\/(runs|workflows|runners|variables)\b|org\/actions\/(runners|variables)\b|$)/.test(r) && !/\.\./.test(r);
+    const start = method === 'POST' && /^\/actions\/workflows\/[\w.-]+\/dispatches$/.test(r);
+    if (!read && !start) throw Error('Not a CI route a plugin may use: ' + method + ' ' + r);
+    const where = await adapter(remote.host, remote.org);
+    const c = await client(where);
+    const path = r.startsWith('/org/') ? '/orgs/' + enc(remote.org) + r.slice(4) : '/repos/' + enc(remote.org) + '/' + enc(remote.repo) + r;
+    return c.call(path.replace(/\/$/, ''), { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  }
+
   /** The routes of one repository of the fleet the update bots need (core/bots.cjs), whatever the forge. */
   async function repoApi(where, repo) {
     const c = await client(where);
@@ -298,7 +396,7 @@ function createFleetForge(deps) {
     const o = await c.send('/orgs/' + enc(remote.org)).catch(() => null);
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
-  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi, repoInfo };
+  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };

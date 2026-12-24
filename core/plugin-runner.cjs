@@ -52,6 +52,7 @@ process.on('message', async msg => {
       whereToGet: (kind, key) => call('whereToGet', { kind, key }),
       offerLink: (url, label) => call('offerLink', { url, label }),
       vault: { resolve: (repo, env, purpose) => call('vaultResolve', { repo, env, purpose }), plan: (repo, env, purpose) => call('vaultPlan', { repo, env, purpose }), keys: repo => call('vaultKeys', { repo }), inventory: () => call('vaultInventory'), declare: entries => call('vaultDeclare', { entries }), fill: entries => call('vaultFill', { entries }), targets: (repo, env) => call('vaultTargets', { repo, env }), compare: entries => call('vaultCompare', { entries }), update: entries => call('vaultUpdate', { entries }) },
+      forge: { info: repo => call('forgeInfo', { repo }), keys: repo => call('forgeKeys', { repo }), publish: (repo, env, keys, purpose) => call('forgePublish', { repo, env, keys, purpose }), remove: entries => call('forgeRemove', { entries }), call: (repo, route, init) => call('forgeCall', { repo, route, ...(init || {}) }) },
       secrets: { get: key => call('secretGet', { key }), set: (key, value) => call('secretSet', { key, value }) },
       storage: { get: key => call('storageGet', { key }), set: (key, value) => call('storageSet', { key, value }) },
     };

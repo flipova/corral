@@ -36,7 +36,7 @@ function defaultLibrary() {
   return list.find(d => d && fsSync.existsSync(d)) || null;
 }
 const LOCK = 'corral.plugins.json';
-const PERMISSIONS = ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'secrets'];
+const PERMISSIONS = ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets'];
 /** Where a plugin may add buttons in the screens of Corral; the screen gives the command its context as arguments. */
 const SLOTS = {
   'vault.publish': 'Vault, next to Publish (arguments: repo, env)',
@@ -280,7 +280,7 @@ function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token }
   const decl = plugin.manifest.contributes.commands.find(c => c.id === command);
   if (!decl) return Promise.reject(Error('Unknown command of ' + plugin.id + ': ' + command));
   const granted = new Set(plugin.manifest.permissions || []);
-  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', vaultTargets: 'vault', vaultCompare: 'vault', vaultUpdate: 'vault', secretGet: 'secrets', secretSet: 'secrets' };
+  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', vaultTargets: 'vault', vaultCompare: 'vault', vaultUpdate: 'vault', secretGet: 'secrets', secretSet: 'secrets', forgeInfo: 'forge', forgeKeys: 'forge', forgePublish: 'forge', forgeRemove: 'forge', forgeCall: 'forge' };
   return new Promise((resolve, reject) => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CORRAL_PLUGIN: plugin.id };
     delete env.NODE_TEST_CONTEXT; // a plugin is never a test file, even when Corral runs under node --test
