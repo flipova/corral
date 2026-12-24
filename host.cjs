@@ -1900,9 +1900,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       // GitHub: the github-forge plugin publishes (through gh) when it is enabled; the forge API below is the fallback
       if (fw.kind === 'github' && !a.flags.api) {
         const gp = (await pluginList()).find(p => p.id === 'github-forge' && p.state === 'enabled');
-        if (gp) return api.pluginRun({ _: ['github-forge', 'publish'], flags: { repo, env }, rest: [] }, ctx);
+        if (gp) return api.pluginRun({ _: ['github-forge', 'publish'], flags: { repo, env, ...(a.flags.only ? { only: String(a.flags.only) } : {}) }, rest: [] }, ctx);
       }
-      const { entries, missing } = await vaultPlanOf(repo, env);
+      // --only KEY[,KEY]: these keys alone
+      const only = String(a.flags.only || '').split(',').map(x => x.trim()).filter(Boolean);
+      const planned = await vaultPlanOf(repo, env);
+      const entries = only.length ? planned.entries.filter(e => only.includes(e.key)) : planned.entries;
+      const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
       for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
       if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
       const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : t('repository', 'dépôt'))
