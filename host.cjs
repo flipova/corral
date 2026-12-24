@@ -2271,12 +2271,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const name = path.basename(dir);
     if (await fs.realpath(repoDir(name)) !== await fs.realpath(dir)) throw Error('The selected repository is not in this Corral fleet.');
     const quoted = tokens.map(t=>JSON.stringify(t)).join(' ') + ' --repo ' + JSON.stringify(name);
-    if (!await confirm(t('Run Corral command?', 'Exécuter la commande Corral ?'), quoted, t('Run','Exécuter'))) return [{name:'Cancelled',ok:false}];
-    const rows = [];
+    if (!require('./media/graph.js').readOnlyCommand(line) && !await confirm(t('Run Corral command?', 'Exécuter la commande Corral ?'), quoted, t('Run','Exécuter'))) return [{name:'Cancelled',ok:false}];
+    const rows = []; let failed = false;
     await termQueue.run('term', async () => {
-      const ctx = { api, out: (name,tone) => { if (rows.length<200) rows.push({name:String(name),ok:tone==='bad'?false:undefined}); }, language:fr()?'fr':'en' };
+      const ctx = { api, out: (name,tone) => { if(tone==='bad') failed=true; if (rows.length<200) rows.push({name:String(name),ok:tone==='bad'?false:undefined}); }, language:fr()?'fr':'en' };
       await cli.run(quoted, ctx);
     });
+    if(failed && !rows.some(r=>r.ok===false)) rows.push({name:'Command reported a failure in truncated output',ok:false});
     return rows.length ? rows : [{ name:'Command returned; review outcome before marking done.' }];
   }
 

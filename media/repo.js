@@ -705,6 +705,7 @@ window.corralRepo = kit => {
       [T('Empty canvas', 'Canevas vide')]: [],
     });
     let repoId, revision, nodes = [], sel = null, wire = null, dirty = false, notice = '', history = [];
+    let viewMode = 'list';
     let queue = [], running = null, runningId = null, response, pan = { x: 24, y: 24 }, zoom = 1, needFit = true;
     const reports = new Map();
     const kindIcon = k => (k === 'task' ? 'check' : G.reads[k] ? 'search' : 'play');
@@ -733,7 +734,7 @@ window.corralRepo = kit => {
       if (!running || id !== runningId) return;
       const step = running; running = null; runningId = null;
       if (Array.isArray(response)) reports.set(step.id, response);
-      const automatic = Object.hasOwn(G.reads, step.kind) || step.kind === 'prepareDelivery';
+      const automatic = Object.hasOwn(G.reads, step.kind) || step.kind === 'prepareDelivery' || (step.kind === 'flowCommand' && G.readOnlyCommand(step.command));
       if (automatic && Array.isArray(response) && !response.some(r => r.ok === false || r.conclusion === 'failure')) {
         const n = nodes.find(x => x.id === step.id); if (n) { n.done = true; dirty = true; }
       } else {
@@ -749,6 +750,7 @@ window.corralRepo = kit => {
       const plan = G.batch(nodes);
       const automation = G.batch(nodes, {delivery:true});
       const current = nodes.find(n => n.id === sel);
+      const stepState = n => running?.id === n.id ? state(T('Running','En cours'),'run') : reports.get(n.id)?.some(r=>r.ok===false||r.conclusion==='failure') ? state(T('Blocked','Bloquée'),'bad') : n.done ? state(T('Done','Terminée'),'ok') : G.ready(nodes,n) ? state(T('Ready','Prête'),'info') : state(T('Waiting','En attente'),'off');
       const viewport = h('div', { class: 'viewport', tabindex: '0', 'aria-label': T('Flow canvas', 'Canevas du parcours') });
       const gridBg = h('div', { class: 'grid-bg' });
       const canvas = h('div', { class: 'canvas' });
@@ -793,7 +795,7 @@ window.corralRepo = kit => {
       const toCanvas = e => { const r = viewport.getBoundingClientRect(); return { x: (e.clientX - r.left - pan.x) / zoom, y: (e.clientY - r.top - pan.y) / zoom }; };
       for (const n of nodes) {
         const ready = G.ready(nodes, n);
-        const st = n.done ? state(T('Done', 'Fait'), 'ok') : running?.id === n.id ? state(T('Running', 'En cours'), 'run') : ready ? state(T('Ready', 'Prêt'), 'info') : state(T('Waiting', 'En attente'), 'off');
+        const st = stepState(n);
         const outPort = h('span', { class: 'port port-out', title: T('Drag to the next step', 'Glisser vers l’étape suivante') });
         const card = h('div', { class: 'node' + (sel === n.id ? ' sel' : ''), 'data-id': n.id, style: 'left:' + n.x + 'px;top:' + n.y + 'px' },
           h('span', { class: 'port port-in' }), outPort,
@@ -907,12 +909,15 @@ window.corralRepo = kit => {
         : wire ? panel({ title: T('Link', 'Lien') + ' #' + wire[0] + ' → #' + wire[1] }, h('div', { class: 'panel-b' }, btn(T('Remove the link', 'Retirer le lien'), () => { const [a, b] = wire; wire = null; change(() => { const t = nodes.find(x => x.id === b); t.after = t.after.filter(x => x !== a); }); }, { icon: 'trash', kind: 'danger' })))
           : panel({}, empty('flow', T('Select a step', 'Sélectionnez une étape'), T('Its name, notes and links show here.', 'Son nom, ses notes et ses liens s’affichent ici.')));
       const done = nodes.filter(n => n.done).length;
+      const listView = panel({title:T('Execution order','Ordre d’exécution'),sub:T('Select a step to edit, execute or inspect it','Sélectionnez une étape pour la modifier, l’exécuter ou inspecter son résultat')},
+        nodes.length ? rows(...G.order(nodes).map(n=>row({icon:kindIcon(n.kind),title:n.title||G.labels[n.kind],cls:sel===n.id?'flow-selected':'',onclick:()=>{sel=n.id;wire=null;kit.render();},sub:[stepState(n),n.kind==='flowCommand'?h('code',null,n.command||T('Configure command','Configurer la commande')):null,n.after.length?h('span',{class:'muted small'},T('After ','Après ')+n.after.map(id=>nodes.find(p=>p.id===id)?.title||'#'+id).join(', ')):null],actions:[btn(T('Inspect','Inspecter'),()=>{sel=n.id;wire=null;kit.render();},{small:true})]}))) : empty('flow',T('No steps yet','Aucune étape'),T('Use a template or add a step.','Utilisez un modèle ou ajoutez une étape.')));
+
       return h('div', { class: 'stack' },
         panel({title:T('Automation workspace','Espace d’automatisation'),actions:[btn(T('Corral commands','Commandes Corral'),()=>kit.go('commands'),{icon:'list'}),btn(T('Saved scripts','Scripts enregistrés'),()=>kit.go('scripts'),{icon:'script'})]},
           h('div',{class:'panel-b stack sm'},
             h('div',{class:'row'},h('strong',null,done+' / '+nodes.length+' '+T('steps completed','étapes terminées')),h('span',{class:'grow'}),state(running?T('Running','En cours'):T('Idle','Au repos'),running?'run':'off')),
             h('progress',{class:'ops-progress',max:Math.max(nodes.length,1),value:done}),
-            h('p',{class:'muted small'},T('Checks run in dependency order. Delivery requires confirmation; other write actions and manual tasks require explicit execution; blocked or cancelled steps never unlock dependants. Use scripts for custom sequences of Corral commands.','Les contrôles suivent les dépendances. La livraison exige une confirmation ; les autres écritures et tâches manuelles nécessitent un lancement explicite ; une étape bloquée ou annulée ne débloque pas les suivantes. Utilisez les scripts pour des séquences personnalisées de commandes Corral.')),
+            h('p',{class:'muted small'},T('Checks run in dependency order. Delivery requires confirmation; other write actions and manual tasks require explicit execution; blocked or cancelled steps never unlock dependants. Read-only Corral command steps (conform, release info, docs list/fields, branch list) can run automatically too. Use scripts for fleet-wide sequences.','Les contrôles suivent les dépendances. La livraison exige une confirmation ; les autres écritures et tâches manuelles nécessitent un lancement explicite ; une étape bloquée ou annulée ne débloque pas les suivantes. Les commandes Corral de lecture (conform, release info, docs list/fields, branch list) sont aussi automatisables. Utilisez les scripts pour les séquences multi-dépôts.')),
             h('div',{class:'toolbar'},btn(T('Prepare delivery','Préparer la livraison'),()=>kit.go('releases'),{icon:'tag'}),btn(T('Runner status','État des runners'),()=>{V.ciTab='runners';kit.go('ci');},{icon:'server'}),btn(T('Reset progress','Réinitialiser la progression'),()=>change(()=>{for(const n of nodes)n.done=false;reports.clear();}),{disabled:!!running}),running?btn(T('Stop after current step','Arrêter après cette étape'),()=>{queue=[];notice=T('Stopping after current step','Arrêt après cette étape');kit.render();},{kind:'quiet'}):null))),
         h('div', { class: 'toolbar' },
           menuBtn(Object.entries(G.labels).map(([k, l]) => [l, kindIcon(k), () => addStep(k)]), { label: T('Add a step', 'Ajouter une étape'), icon: 'plus', small: false }),
@@ -925,7 +930,8 @@ window.corralRepo = kit => {
           btn('', () => { if (!history.length) return; nodes = history.pop(); dirty = true; kit.render(); }, { icon: 'refresh', kind: 'quiet', title: T('Undo', 'Annuler'), disabled: !history.length }),
           btn(T('Discard', 'Abandonner'), () => { dirty = false; revision = undefined; repoId = undefined; request('refresh', {}, 'flows'); }, { kind: 'quiet', disabled: !dirty }),
           btn(T('Save', 'Enregistrer'), () => request('saveFlow', { repo: repoId, revision, nodes }, 'flows'), { kind: 'primary', disabled: !dirty })),
-        h('div', { class: 'flow-wrap' }, viewport, inspector));
+        h('div',{class:'toolbar'},btn(T('Execution list','Liste d’exécution'),()=>{viewMode='list';kit.render();},{kind:viewMode==='list'?'primary':'quiet',icon:'list'}),btn(T('Dependency graph','Graphe de dépendances'),()=>{viewMode='graph';needFit=true;kit.render();},{kind:viewMode==='graph'?'primary':'quiet',icon:'flow'})),
+        h('div', { class: 'flow-wrap' }, viewMode==='list'?listView:viewport, inspector));
     }
     return { draw, load, reset, result, error, idle, saved, get dirty() { return dirty; } };
   })();

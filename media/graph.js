@@ -46,10 +46,14 @@ const CorralGraph = (() => {
     for (const n of order(nodes)) if (!ready(nodes,n)) n.done = false;
     return nodes;
   }
+  // The host uses the same conservative list: no flags that can change repository state.
+  function readOnlyCommand(line) {
+    return /^(?:corral\s+)?(?:conform|branch\s+list|release\s+info|docs\s+list|docs\s+fields\s+--ref\s+[A-Za-z0-9._-]+)$/.test(String(line || '').trim());
+  }
   function batch(nodes, { delivery = false } = {}) {
     const plan = structuredClone(nodes);
     return order(plan).filter(n => {
-      if (n.done || !(Object.hasOwn(reads,n.kind) || (delivery && n.kind === 'prepareDelivery')) || !ready(plan,n)) return false;
+      if (n.done || !(Object.hasOwn(reads,n.kind) || (n.kind === 'flowCommand' && readOnlyCommand(n.command)) || (delivery && n.kind === 'prepareDelivery')) || !ready(plan,n)) return false;
       n.done = true;
       return true;
     });
@@ -162,6 +166,6 @@ const CorralGraph = (() => {
     }
     return n;
   }
-  return { reads, labels, order, template, ready, normalize, batch, layers, ports, route, through, rounded, crossings };
+  return { reads, labels, order, template, ready, normalize, batch, readOnlyCommand, layers, ports, route, through, rounded, crossings };
 })();
 if (typeof module !== 'undefined') module.exports = CorralGraph;

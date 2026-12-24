@@ -190,7 +190,12 @@ function activate(context) {
       origin: location,
       readRouting: () => runnerRouting(forge ? forge.routingApi : api, set),
       writeRouting: value => runnerRouting(forge ? forge.routingApi : api, set, value),
-      readRunners: () => forge ? forge.runners() : engine.runners(dir),
+      readRunners: async () => {
+        if (forge) return forge.runners();
+        const inventory = await engine.runnerInventory(dir);
+        if (inventory.errors.length) throw Error('Runner inventory incomplete; fallback paused: ' + inventory.errors.join(' · '));
+        return inventory.rows;
+      },
     };
   }
   async function monitorOnce() {
@@ -962,7 +967,7 @@ function activate(context) {
             location: vscode.ProgressLocation.Notification, title: 'Scanning tracked files for credentials',
           }, async () => scanTrackedFiles(dir, await engine.trackedFiles(dir)));
           await reply(view, { type: 'results', section: 'scanSecrets', data: [
-            { name: 'Tracked credential scan', ok: !report.findings.length && !report.skipped, detail: report.checked + ' scanned · ' + report.skipped + ' skipped' },
+            { name: 'Tracked credential scan', ok: !report.findings.length, detail: report.checked + ' scanned · ' + report.skipped + ' skipped' },
             ...report.findings,
           ] });
           return;

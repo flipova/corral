@@ -33,3 +33,12 @@ test('the explicit automation plan includes gated delivery but stops at manual a
   assert.deepEqual(G.batch(nodes).map(n=>n.id),[1,2]);
   assert.deepEqual(G.batch(nodes,{delivery:true}).map(n=>n.id),[1,2,3,4]);
 });
+
+test('read-only Corral commands can run automatically; write or scoped overrides are not automatic', () => {
+  const nodes=G.template(['flowCommand','flowCommand','flowCommand']);
+  nodes[0].command='conform';
+  nodes[1].command='release info';
+  nodes[2].command='conform --fix';
+  assert.deepEqual(G.batch(nodes).map(n=>n.id),[1,2]);
+  assert.equal(G.readOnlyCommand('release info --repo other'),false);
+});
