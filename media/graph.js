@@ -3,15 +3,15 @@ const CorralGraph = (() => {
   const reads = {
     diagnostics: 'Git diagnostics', inventory: 'Project files', inspectCI: 'CI contract',
     issues: 'Open issues', pullRequests: 'Pull requests', pipelines: 'Recent runs',
-    releases: 'Releases', activity: 'Recent activity'
+    releases: 'Releases', activity: 'Recent activity', scanSecrets: 'Credential scan'
   };
   const labels = {
     ...reads, task: 'Manual task', createIssue: 'New issue', switchBranch: 'Switch branch',
     sync: 'Synchronize', publish: 'Publish branch', review: 'Open pull request',
     runTask: 'Local task', dispatch: 'Run workflow', generateWorkflow: 'Workflow preview',
-    docs: 'Documentation', scanSecrets: 'Credential scan', backup: 'Git backup',
+    docs: 'Documentation', backup: 'Git backup',
     calculateVersion: 'Next version', syncManifests: 'Manifest preview',
-    createRelease: 'Draft release', publishRelease: 'Publish release'
+    flowCommand: 'Corral command', prepareDelivery: 'Prepare delivery (GitHub)', createRelease: 'Draft release', publishRelease: 'Publish release'
   };
   function order(nodes) {
     if (!Array.isArray(nodes) || nodes.length > 100) throw Error('Maximum 100 steps.');
@@ -21,6 +21,7 @@ const CorralGraph = (() => {
           !Object.hasOwn(labels,n.kind) || typeof n.kind !== 'string' ||
           typeof n.title !== 'string' || n.title.length > 80 ||
           typeof n.notes !== 'string' || n.notes.length > 2000 ||
+          (n.command !== undefined && (n.kind !== 'flowCommand' || typeof n.command !== 'string' || n.command.length > 500)) ||
           typeof n.done !== 'boolean' || !Array.isArray(n.after) ||
           new Set(n.after).size !== n.after.length || n.after.length > nodes.length ||
           ![n.x,n.y].every(v => Number.isInteger(v) && v >= 0 && v <= 20000))
@@ -45,10 +46,14 @@ const CorralGraph = (() => {
     for (const n of order(nodes)) if (!ready(nodes,n)) n.done = false;
     return nodes;
   }
-  function batch(nodes) {
+  // The host uses the same conservative list: no flags that can change repository state.
+  function readOnlyCommand(line) {
+    return /^(?:corral\s+)?(?:conform|branch\s+list|release\s+info|docs\s+list|docs\s+fields\s+--ref\s+[A-Za-z0-9._-]+)$/.test(String(line || '').trim());
+  }
+  function batch(nodes, { delivery = false } = {}) {
     const plan = structuredClone(nodes);
     return order(plan).filter(n => {
-      if (n.done || !Object.hasOwn(reads,n.kind) || !ready(plan,n)) return false;
+      if (n.done || !(Object.hasOwn(reads,n.kind) || (n.kind === 'flowCommand' && readOnlyCommand(n.command)) || (delivery && n.kind === 'prepareDelivery')) || !ready(plan,n)) return false;
       n.done = true;
       return true;
     });
@@ -161,6 +166,6 @@ const CorralGraph = (() => {
     }
     return n;
   }
-  return { reads, labels, order, template, ready, normalize, batch, layers, ports, route, through, rounded, crossings };
+  return { reads, labels, order, template, ready, normalize, batch, readOnlyCommand, layers, ports, route, through, rounded, crossings };
 })();
 if (typeof module !== 'undefined') module.exports = CorralGraph;

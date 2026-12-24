@@ -140,6 +140,31 @@ function activate(context) {
       },
     });
   }
+  async function prepareDelivery(dir, progress = () => {}) {
+    const current = await engine.status(dir);
+    const L = require('./core/lang.cjs').isFr();
+    const message = current.files.length ? await vscode.window.showInputBox({
+      prompt: L ? 'Message de commit (tous les fichiers modifiés listés seront inclus)' : 'Commit message (all listed changes will be included)',
+      value: 'chore: prepare release', ignoreFocusOut: true, validateInput: v => v.trim() ? null : 'Required',
+    }) : '';
+    if (message === undefined) return null;
+    const detail = current.branch + '\n' + current.files.map(f => f.path).join('\n') +
+      (L ? '\n\nPublier, ouvrir/réutiliser la PR, attendre les contrôles, fusionner puis supprimer uniquement la branche fusionnée. Aucun tag ni release ne sera publié.' :
+        '\n\nPublish, open/reuse PR, wait for checks, merge and remove only the merged branch. No release or tag is published.');
+    const go = L ? 'Préparer' : 'Prepare';
+    if (await vscode.window.showWarningMessage((L ? 'Préparer la livraison : ' : 'Prepare delivery: ') + path.basename(dir), { modal: true, detail }, go) !== go) return null;
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L ? 'Corral : préparation de livraison' : 'Corral: prepare delivery', cancellable: true }, async (p, token) => {
+      const deadline = Date.now() + 90_000;
+      const result = await engine.prepareDelivery(dir, {
+        message, expected: current,
+        authorize: (op, args) => { if (token.isCancellationRequested) throw Error('Delivery cancelled; work retained.'); return authorize(dir, op, args, op + ' · ' + path.basename(dir)); },
+        report: row => { p.report({ message: row.name }); progress(row); },
+        wait: async () => { if (token.isCancellationRequested || Date.now() >= deadline) return false; p.report({ message: L ? 'Attente CI / PR…' : 'Waiting for CI / PR…' }); await new Promise(r => setTimeout(r, 5000)); return !token.isCancellationRequested; },
+      });
+      await writeActivity(dir, 'Delivery preparation: ' + result.detail);
+      return result;
+    });
+  }
   const monitorKey = 'corral:runner-monitors';
   const monitors = () => context.workspaceState.get(monitorKey, {});
   const configuredServices = () => {
@@ -165,7 +190,12 @@ function activate(context) {
       origin: location,
       readRouting: () => runnerRouting(forge ? forge.routingApi : api, set),
       writeRouting: value => runnerRouting(forge ? forge.routingApi : api, set, value),
-      readRunners: () => forge ? forge.runners() : engine.runners(dir),
+      readRunners: async () => {
+        if (forge) return forge.runners();
+        const inventory = await engine.runnerInventory(dir);
+        if (inventory.errors.length) throw Error('Runner inventory incomplete; fallback paused: ' + inventory.errors.join(' · '));
+        return inventory.rows;
+      },
     };
   }
   async function monitorOnce() {
@@ -274,6 +304,8 @@ function activate(context) {
         return;
       }
       if (!vscode.workspace.isTrusted) { await send(view,{type:'error',message:'Trust this workspace before using Corral.'}); await send(view,{type:'idle'}); return; }
+      // Correlate replies with the originating request, including unsolicited refreshes.
+      const reply = (view, message) => view.postMessage({ ...message, requestId: m.requestId });
       // requests of one repository wait their turn; the same request sent twice runs once
       await legacyQueue.run('repo:' + (selections.get(view) || ''), async () => {
       try {
@@ -281,7 +313,7 @@ function activate(context) {
           engine = git();
           const bin = ghPath();
           const info = await githubCli.check(bin,m.type === 'ghCheck');
-          await send(view,{type:'ghStatus',info});
+          await reply(view,{type:'ghStatus',info});
           if (m.type === 'ghLogin' && info.state !== 'missing') {
             vscode.window.createTerminal({name:'Corral · GitHub',shellPath:bin,
               shellArgs:['auth','login','--hostname','github.com','--web']}).show();
@@ -349,13 +381,13 @@ function activate(context) {
           if (!value?.trim()) return;
           const name = value.trim();
           if (!creating) {
-            await send(view, { type: 'results', section: 'Projects', data: await engine.remoteProjects(undefined, name) });
+            await reply(view, { type: 'results', section: 'Projects', data: await engine.remoteProjects(undefined, name) });
             return;
           }
           if (await vscode.window.showWarningMessage('Create private repository ' + name + ' on GitHub?',
             { modal: true }, 'Create repository') !== 'Create repository') return;
           const url = await engine.createRemoteProject(undefined, name);
-          await send(view, { type: 'results', section: 'Projects', data: [{ name, url, detail: 'Private' }] });
+          await reply(view, { type: 'results', section: 'Projects', data: [{ name, url, detail: 'Private' }] });
           return;
         }
         if (m.type === 'restoreBackup') {
@@ -408,15 +440,16 @@ function activate(context) {
           return;
         }
         const dir = selections.get(view);
+        if (m.repoId && m.repoId !== dir) throw Error('Repository selection changed. Retry in the intended repository.');
         if (!dir || !repositories.has(dir)) throw new Error('Choose a repository first.');
-        if (await studio(dir,m,context.secrets,message=>send(view,message))) return;
+        if (await studio(dir,m,context.secrets,message=>reply(view,message))) return;
         if (m.type === 'saveFlow') {
           if (dir !== m.repo || m.revision !== getFlow(dir).revision)
             throw Error('Flow changed in another view. Reload before saving.');
           graph.normalize(m.nodes);
           const flow = { revision: m.revision + 1, nodes: m.nodes };
           await context.workspaceState.update('corral:flow:' + dir, flow);
-          await send(view, { type: 'flowSaved', flow });
+          await reply(view, { type: 'flowSaved', flow });
           return;
         }
         if (m.type === 'projectStarter') {
@@ -443,8 +476,8 @@ function activate(context) {
               name: row.name, ok: row.missing ? undefined : !row.issues.length,
               detail: row.missing ? 'Optional' : row.issues.join(' · ')
             });
-            await send(view,{type:'results',section:m.type,data:files});
-          } else await send(view,{type:'results',section:m.type,data});
+            await reply(view,{type:'results',section:m.type,data:files});
+          } else await reply(view,{type:'results',section:m.type,data});
           return;
         }
         if (m.type === 'generateWorkflow') {
@@ -487,7 +520,7 @@ function activate(context) {
           }
           const results = plan.changes.map(change => ({ name: change.path, detail: change.from + ' → ' + change.to }));
           results.push(...plan.skipped.map(file => ({ name: file.path, detail: file.reason })));
-          await send(view, { type: 'results', section: 'releases', data: results });
+          await reply(view, { type: 'results', section: 'releases', data: results });
           return;
         }
         if (m.type === 'releaseProtection') {
@@ -503,7 +536,7 @@ function activate(context) {
           }, 'Add rulesets') !== 'Add rulesets') return;
           await authorize(dir, 'protectBranch', ['channels', current.branch, reviews], 'Protect release branches and tags with ' + reviews + ' approving reviews');
           const created = await protectGithubChannels(api, current.branch, Number(reviews));
-          await send(view, { type: 'results', section: 'Settings', data: [
+          await reply(view, { type: 'results', section: 'Settings', data: [
             ...created.map(name => ({ name, detail: 'Added' })),
             ...(!created.length ? [{ name: 'Existing rulesets preserved' }] : []),
           ] });
@@ -565,7 +598,7 @@ function activate(context) {
           const forge = await forgeFor(dir);
           const api = (route, options) => engine.githubApi(dir, route, options);
           const current = await (forge ? forge.projectProtection() : githubProtection(api));
-          await send(view, { type: 'results', section: 'Settings', data: [
+          await reply(view, { type: 'results', section: 'Settings', data: [
             { name: current.branch, detail: current.rules.join(' · ') || 'No protection rules reported' },
           ] });
           const confirmed = await vscode.window.showWarningMessage('Protect ' + current.branch + ' on ' + repositories.get(dir).name + '?', {
@@ -578,7 +611,7 @@ function activate(context) {
           if (confirmed !== 'Protect') return;
           await authorize(dir, 'protectBranch', [current.branch], 'Protect default branch ' + current.branch);
           const result = await (forge ? forge.projectProtection(current.branch) : githubProtection(api, current.branch));
-          await send(view, { type: 'results', section: 'Settings', data: [
+          await reply(view, { type: 'results', section: 'Settings', data: [
             { name: result.branch, detail: result.changed ? 'Protection applied' : 'Protection already in effect' },
           ] });
           return;
@@ -629,7 +662,7 @@ function activate(context) {
             await authorize(dir, m.type, [unit, action], action + ' user runner service ' + unit);
           }
           const state = await runnerService(units, unit, action);
-          await send(view, { type: 'results', section: 'CI', data: [
+          await reply(view, { type: 'results', section: 'CI', data: [
             { name: unit, detail: [state.LoadState, state.ActiveState, state.SubState].filter(Boolean).join(' · ') },
           ] });
           return;
@@ -727,7 +760,7 @@ function activate(context) {
             }, label) !== label) return;
             await authorize(dir, remove ? 'removeRunner' : m.type, [chosen.runner.id, names], label + ' for ' + chosen.label);
             await githubRunnerChange(api, chosen.runner.id, remove ? 'remove' : 'add-labels', labels);
-            await send(view, { type: 'results', section: 'CI', data: await engine.runners(dir) });
+            await reply(view, { type: 'results', section: 'CI', data: await engine.runners(dir) });
             return;
           }
           if (action === 'Pause or resume project runner') {
@@ -741,7 +774,7 @@ function activate(context) {
             if (await vscode.window.showWarningMessage(verb + ' runner ' + chosen.label + '?', { modal: true }, verb) !== verb) return;
             await authorize(dir, m.type, [chosen.runner.id, paused], verb + ' runner ' + chosen.label);
             await forge.setGitlabRunnerPaused(chosen.runner.id, paused);
-            await send(view, { type: 'results', section: 'CI', data: await forge.runners() });
+            await reply(view, { type: 'results', section: 'CI', data: await forge.runners() });
             return;
           }
           const getOrSet = (value) => runnerRouting(forge ? forge.routingApi : api,
@@ -766,12 +799,35 @@ function activate(context) {
             delete configured[dir];
             await context.workspaceState.update(monitorKey, configured);
           }
-          await send(view, { type: 'results', section: 'CI', data: [{ name: 'CORRAL_RUNS_ON', detail: value }] });
+          await reply(view, { type: 'results', section: 'CI', data: [{ name: 'CORRAL_RUNS_ON', detail: value }] });
           return;
         }
         if (m.type === 'runners') {
           const forge = await forgeFor(dir);
-          await send(view, { type: 'results', section: 'CI', data: await (forge ? forge.runners() : engine.runners(dir)) });
+          const inventory = forge ? await forge.runners().then(rows => ({rows, errors: []}), e => ({rows: [], errors: [e.message]})) : await engine.runnerInventory(dir);
+          const routing = await runnerIo(dir).then(io => io.readRouting()).then(value => ({value}), e => ({error:e.message}));
+          const monitoring = monitors()[dir];
+          const services = configuredServices();
+          const serviceRows = await Promise.all(services.map(async name => {
+            try { const r = await runnerService(services, name, 'status'); return { name, detail: [r.LoadState,r.ActiveState,r.SubState].filter(Boolean).join(' · ') }; }
+            catch(e) { return {name, detail:e.message, ok:false}; }
+          }));
+          await reply(view, { type: 'results', section: 'runners', data: inventory.rows, runnerOverview: { provider: forge?.label || 'GitHub', errors: inventory.errors, routing, monitoring: monitoring ? { stopped:monitoring.stopped, lastError:monitoring.lastError, preferred:monitoring.preferred, hosted:monitoring.hosted } : null, platform:process.platform, services:serviceRows } });
+          return;
+        }
+        if (m.type === 'flowCommand') {
+          const data = await host.runFlowCommand(dir, m.command);
+          await reply(view, {type:'results',section:'flowCommand',data});
+          return;
+        }
+        if (m.type === 'prepareDelivery') {
+          const rows = [];
+          try {
+            const result = await prepareDelivery(dir, row => rows.push(row));
+            await reply(view, { type: 'results', section: 'delivery', data: [...rows, result ? {name:result.ready?'Ready for release':'Waiting / blocked',ok:result.ready,detail:result.detail,url:result.url} : {name:'Cancelled',ok:false}] });
+          } catch (e) {
+            await reply(view, { type:'results', section:'delivery', data:[...rows, {name:'Delivery stopped',ok:false,detail:e.message}] });
+          } finally { await refresh(view); }
           return;
         }
         if (m.type === 'runTask') {
@@ -806,7 +862,7 @@ function activate(context) {
           const stage = await vscode.window.showQuickPick(['alpha', 'beta', 'rc', 'stable'], { placeHolder: 'Release channel' });
           if (!stage) return;
           const tag = 'v' + project.nextVersion(version, bump, stage);
-          await send(view, { type: 'results', section: 'releases', data: [{ name: tag }] });
+          await reply(view, { type: 'results', section: 'releases', data: [{ name: tag }] });
           return;
         }
         if (m.type === 'openConfig') {
@@ -884,7 +940,7 @@ function activate(context) {
             'Generate ' + chosen.length + ' public documentation files?', { modal: true }, 'Generate') === 'Generate') {
             await applyGeneratedFiles(dir, chosen.map(item => item.file), m.type);
           }
-          await send(view, { type: 'results', section: 'Docs', data: [
+          await reply(view, { type: 'results', section: 'Docs', data: [
             ...plan.untranslated,
             ...plan.preserved.map(name => ({ name, detail: 'Existing file preserved' })),
             ...plan.links.map(link => ({ name: link.page, detail: 'Unresolved link: ' + link.target })),
@@ -910,8 +966,8 @@ function activate(context) {
           const report = await vscode.window.withProgress({
             location: vscode.ProgressLocation.Notification, title: 'Scanning tracked files for credentials',
           }, async () => scanTrackedFiles(dir, await engine.trackedFiles(dir)));
-          await send(view, { type: 'results', section: 'Security', data: [
-            { name: 'Tracked credential scan', detail: report.checked + ' scanned · ' + report.skipped + ' skipped' },
+          await reply(view, { type: 'results', section: 'scanSecrets', data: [
+            { name: 'Tracked credential scan', ok: !report.findings.length, detail: report.checked + ' scanned · ' + report.skipped + ' skipped' },
             ...report.findings,
           ] });
           return;
@@ -937,7 +993,7 @@ function activate(context) {
           if (action === 'Inspect repository access') {
             const info = await (forge ? forge.repositorySettings() : api(''));
             const people = await (forge ? forge.collaborators() : api('/collaborators?per_page=100', { paginate: true }));
-            await send(view, { type: 'results', section: 'Settings', data: [
+            await reply(view, { type: 'results', section: 'Settings', data: [
               { name: 'Default branch', detail: info.default_branch },
               ...people.map(person => ({ name: person.login, detail: Object.keys(person.permissions || {}).filter(key => person.permissions[key]).join(', ') })),
             ] });
@@ -981,7 +1037,7 @@ function activate(context) {
         }
         if (m.type === 'collaboration') {
           const data = await engine.githubCollaboration(dir);
-          await send(view, { type: 'results', section: 'Settings', data });
+          await reply(view, { type: 'results', section: 'Settings', data });
           return;
         }
         if (m.type === 'importAudit') {
@@ -1030,10 +1086,10 @@ function activate(context) {
           const data = context.workspaceState.get('corral:activity', [])
             .filter(entry => entry.root === dir)
             .map(entry => ({ name: entry.operation, detail: entry.at }));
-          await send(view, { type: 'results', section: 'Settings', data });
+          await reply(view, { type: 'results', section: 'activity', data });
           return;
         }
-        if (m.type === 'diagnostics') { await send(view,{type:'results',section:m.type,data:await engine.diagnostics(dir)}); return; }
+        if (m.type === 'diagnostics') { await reply(view,{type:'results',section:m.type,data:await engine.diagnostics(dir)}); return; }
         if (m.type === 'diff') {
           const diff = await engine.diff(dir,String(m.file || ''));
           const doc = await vscode.workspace.openTextDocument({language:'diff',content:diff || 'No tracked diff; open the file in Source Control.'});
@@ -1110,7 +1166,7 @@ function activate(context) {
             }, 'Recover release') !== 'Recover release') return;
           await authorize(dir, m.type, [tag.trim(), notes], 'Recover release ' + tag.trim());
           const result = await engine.recoverRelease(dir, tag.trim(), notes);
-          await send(view, { type: 'results', section: 'releases', data: [{
+          await reply(view, { type: 'results', section: 'releases', data: [{
             name: tag, url: result.url, detail: result.created ? 'Draft created from the existing tag' : result.draft ? 'Existing draft' : 'Published release',
           }] });
           return;
@@ -1124,7 +1180,7 @@ function activate(context) {
           if (confirm !== 'Publish release') return;
           await authorize(dir, m.type, [tag], 'Publish release ' + tag);
           await engine.publishRelease(dir, tag);
-          await send(view, { type: 'results', section: 'releases', data: JSON.parse(await engine.releases(dir)) });
+          await reply(view, { type: 'results', section: 'releases', data: JSON.parse(await engine.releases(dir)) });
           return;
         }
         if (['dispatch','createIssue','createRelease'].includes(m.type)) {
@@ -1139,7 +1195,7 @@ function activate(context) {
               if (await vscode.window.showWarningMessage('Run GitLab CI for ' + ref + '?', { modal: true }, 'Run') !== 'Run') return;
               await authorize(dir, m.type, [ref], 'Run GitLab CI for ' + ref);
               await forge.dispatch(ref);
-              await send(view, { type: 'results', section: 'pipelines', data: await forge.pipelines() });
+              await reply(view, { type: 'results', section: 'pipelines', data: await forge.pipelines() });
               return;
             }
             const title = await vscode.window.showInputBox({ prompt: 'Issue title' });
@@ -1150,7 +1206,7 @@ function activate(context) {
               { modal: true }, 'Create issue') !== 'Create issue') return;
             await authorize(dir, m.type, [title.trim(), body], 'Create a forge issue');
             await forge.createIssue(title.trim(), body);
-            await send(view, { type: 'results', section: 'issues', data: await forge.issues() });
+            await reply(view, { type: 'results', section: 'issues', data: await forge.issues() });
             return;
           }
           let args = [];
@@ -1168,12 +1224,12 @@ function activate(context) {
           await authorize(dir, m.type, args, m.type + ': ' + args[0]);
           await engine[m.type](dir,...args);
           const section = {dispatch:'pipelines',createIssue:'issues',createRelease:'releases'}[m.type];
-          await send(view,{type:'results',section,data:JSON.parse(await engine[section](dir))}); return;
+          await reply(view,{type:'results',section,data:JSON.parse(await engine[section](dir))}); return;
         }
         if (['pipelines','releases','issues','pullRequests'].includes(m.type)) {
           const forge = await forgeFor(dir);
           const data = forge ? await forge[m.type]() : JSON.parse(await engine[m.type](dir));
-          await send(view, { type: 'results', section: m.type, data }); return;
+          await reply(view, { type: 'results', section: m.type, data }); return;
         }
         if (!['sync','start','save','publish','review','stage','unstage','quickPush','afterMerge','deleteMarked','overwriteLocal','overwriteRemote'].includes(m.type)) return;
         const L = require('./core/lang.cjs').isFr();
@@ -1224,15 +1280,15 @@ function activate(context) {
             overwriteLocal: (L ? 'Local écrasé : ' : 'Local overwritten: ') + b + (L ? ' est maintenant celle d’origin' : ' is now origin’s') + (forced?.stashed ? (L ? ' · modifications dans une remise' : ' · changes in a stash') : '') + (forced?.backup ? (L ? ' · gardé dans ' : ' · kept in ') + forced.backup : ''),
             overwriteRemote: (L ? 'origin écrasé : ' : 'origin overwritten: ') + 'origin/' + b + (L ? ' a maintenant la branche locale' : ' now holds the local branch') + (forced?.backup ? (L ? ' · ancienne pointe gardée dans ' : ' · old tip kept in ') + forced.backup : ''),
           }[m.type];
-          if (done) await send(view, { type: 'toast', tone: 'ok', text: repositories.get(dir).name + ' · ' + done });
-          await send(view, { type: 'repo:done', dir, starter: !!repositories.get(dir)?.starter });
+          if (done) await reply(view, { type: 'toast', tone: 'ok', text: repositories.get(dir).name + ' · ' + done });
+          await reply(view, { type: 'repo:done', dir, starter: !!repositories.get(dir)?.starter });
         }
       } catch (e) {
         if (['GH_LOGIN','GH_MISSING'].includes(e.code))
-          await send(view,{type:'ghStatus',info:{state:e.code==='GH_LOGIN'?'login':'missing',detail:e.message}});
-        await send(view, { type: 'error', message: e.message });
+          await reply(view,{type:'ghStatus',info:{state:e.code==='GH_LOGIN'?'login':'missing',detail:e.message}});
+        await reply(view, { type: 'error', message: e.message });
       }
-      finally { await send(view, { type: 'idle' }); }
+      finally { await reply(view, { type: 'idle' }); }
       }, { id: JSON.stringify(m) });
     });
     return vscode.Disposable.from(saved, messages, { dispose: () => host.detach(view) });
@@ -1276,6 +1332,7 @@ function activate(context) {
     gitPath: () => cfg().get('gitPath') || 'git',
     openPanel: open,
     openPluginView,
+    prepareDelivery,
     authorize: (dir, operation, parameters, detail) => authorize(dir, operation, parameters, detail),
     record: async operation => {
       const key = 'corral:activity';
