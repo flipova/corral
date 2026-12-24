@@ -120,6 +120,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 
 | Command | Role | Screen |
 |---|---|---|
+| `corral main [--repo <name>] [--yes]` | Every clone back on its default branch (main), forward to origin; a clone with local changes is left as it is. | fleet |
 | `corral pull [--repo <name>]` | git pull --ff-only, everywhere (never a merge). | fleet |
 
 ### exec

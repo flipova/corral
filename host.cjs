@@ -161,9 +161,59 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   async function gitStatus(dir) {
     try {
       const s = await engine().status(dir);
-      return { branch: s.branch, changes: s.files.length, ahead: s.ahead, behind: s.behind, upstream: s.upstream, conflict: s.conflict };
+      return { branch: s.branch, changes: s.files.length, ahead: s.ahead, behind: s.behind, upstream: s.upstream, conflict: s.conflict, ...(await waitingBranches(dir)) };
     } catch (e) { return { error: e.message }; }
   }
+
+  /**
+   * The branches of a clone not merged into its default branch (local, and on origin as last fetched): what waits
+   * beside main. { main, waiting: [{ name, local, remote, date, bot }] }, newest first, at most 30.
+   */
+  async function waitingBranches(dir) {
+    try {
+      const main = await repotools.defaultBranch(dir);
+      const base = (await runProcess(gitPath(), ['rev-parse', '--verify', '--quiet', 'origin/' + main], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() ? 'origin/' + main : main;
+      const text = await runProcess(gitPath(), ['for-each-ref', '--sort=-committerdate', '--no-merged=' + base, '--format=%(refname)\t%(committerdate:iso-strict)', 'refs/heads', 'refs/remotes/origin'], { cwd: dir, timeout: 15000 });
+      const by = new Map();
+      for (const line of text.split(/\r?\n/).filter(Boolean)) {
+        const [ref, date] = line.split('\t');
+        if (ref.endsWith('/HEAD')) continue;
+        const local = ref.startsWith('refs/heads/');
+        const name = local ? ref.slice(11) : ref.slice('refs/remotes/origin/'.length);
+        if (name === main) continue;
+        const b = by.get(name) || { name, local: false, remote: false, date, bot: /^(dependabot|renovate)\//.test(name) };
+        if (local) b.local = true; else b.remote = true;
+        if (date > b.date) b.date = date;
+        by.set(name, b);
+      }
+      return { main, waiting: [...by.values()].slice(0, 30) };
+    } catch { return { main: '', waiting: [] }; }
+  }
+
+  // ---- periodic fetch: every corral.fetchMinutes (0: never), each enabled clone, quietly; the screens follow
+  let fetchTimer, fetching = false;
+  function scheduleFetch() {
+    clearInterval(fetchTimer);
+    const minutes = Number(cfg().get('fetchMinutes') ?? 15);
+    if (!(minutes > 0)) return;
+    fetchTimer = setInterval(() => { void fetchQuietly(); }, Math.max(1, minutes) * 60000);
+    fetchTimer.unref?.();
+  }
+  async function fetchQuietly() {
+    if (fetching || !where || where.simple) return;
+    fetching = true;
+    try {
+      await scanFleet();
+      // never a prompt in the background: a repository that needs a sign-in is left for the next manual fetch
+      const env = { ...commandEnvironment(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+      await pool(fleet.filter(r => r.enabled && r.cloned), 3, r => runProcess(gitPath(), ['fetch', '--prune', '--quiet'], { cwd: r.dir, env, timeout: 120000 }).catch(() => ''));
+      lastFetch = Date.now();
+      await push();
+    } finally { fetching = false; }
+  }
+  let lastFetch = 0;
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral.fetchMinutes')) scheduleFetch(); }), { dispose: () => clearInterval(fetchTimer) });
+  scheduleFetch();
 
   // Plugin lookups need clone locations, without refreshing Git status or the sidebar.
   async function pluginFleet() {
@@ -225,6 +275,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       guide: guide(),
       folders: (vscode.workspace.workspaceFolders || []).length,
       appearance: await appearanceState(),
+      fetchEvery: Number(cfg().get('fetchMinutes') ?? 15), lastFetch,
     };
   }
 
@@ -1153,8 +1204,31 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       if (r === 'unreadable') return out(t('The workspace file is not valid JSON: left as it is. ', 'Le fichier d’espace de travail n’est pas du JSON valide : laissé tel quel. ') + where.workspaceFile, 'warn');
       out((r === 'same' ? t('Workspace file up to date: ', 'Fichier d’espace de travail à jour : ') : r === 'live' ? t('Open workspace updated: ', 'Espace de travail ouvert mis à jour : ') : t('Workspace file written: ', 'Fichier d’espace de travail écrit : ')) + where.workspaceFile, r === 'same' ? 'dim' : 'ok');
     },
-    async fleetFetch(a, ctx) { await fleetGit(['fetch', '--prune'], a, ctx); },
+    async fleetFetch(a, ctx) { await fleetGit(['fetch', '--prune'], a, ctx); if (!a.flags.repo) lastFetch = Date.now(); },
     async fleetPull(a, ctx) { await fleetGit(['pull', '--ff-only'], a, ctx); },
+    /** Every enabled clone back on its default branch (main), brought up to origin when it can go forward; a clone with local changes is left as it is. */
+    async fleetMain(a, { out, token }) {
+      needStarter();
+      await scanFleet();
+      const targets = fleet.filter(r => r.enabled && r.cloned && !r.error && (!a.flags.repo || r.name === a.flags.repo));
+      const away = targets.filter(r => r.main && r.branch !== r.main);
+      const dirty = away.filter(r => r.changes || r.conflict);
+      const go = away.filter(r => !dirty.includes(r));
+      if (!away.length) { out(t('Every clone is already on its default branch.', 'Chaque clone est déjà sur sa branche par défaut.'), 'ok'); }
+      else if (go.length && !a.flags.yes && !await confirm(t('Switch ', 'Basculer ') + go.length + t(' clone(s) to their default branch?', ' clone(s) sur leur branche par défaut ?'), go.map(r => r.name + ' : ' + (r.branch || t('detached', 'détachée')) + ' → ' + r.main).join('\n') + (dirty.length ? t('\n\nLeft as they are (local changes): ', '\n\nLaissés tels quels (modifications locales) : ') + dirty.map(r => r.name).join(', ') : '') + t('\n\nThe other branches stay as they are.', '\n\nLes autres branches restent telles quelles.'), t('Switch', 'Basculer'))) return out(t('Nothing switched.', 'Rien n’a été basculé.'), 'dim');
+      for (const r of dirty) out('▸ ' + r.name + t('  local changes on ', '  modifications locales sur ') + r.branch + t(': left as it is (commit or stash them first)', ' : laissé tel quel (validez-les ou mettez-les de côté d’abord)'), 'warn');
+      await pool(go, 4, async r => {
+        if (token?.isCancellationRequested) return;
+        try {
+          const hasLocal = (await runProcess(gitPath(), ['rev-parse', '--verify', '--quiet', 'refs/heads/' + r.main], { cwd: r.dir, timeout: 15000 }).catch(() => '')).trim();
+          await runProcess(gitPath(), hasLocal ? ['switch', r.main] : ['switch', '--track', '-c', r.main, 'origin/' + r.main], { cwd: r.dir, timeout: 60000 });
+          out('▸ ' + r.name + '  ' + (r.branch || '?') + ' → ' + r.main, 'ok');
+        } catch (e) { out('▸ ' + r.name + '  ' + e.message.split('\n')[0], 'bad'); }
+      });
+      // on the default branch, forward to origin when nothing local is in the way (never a merge)
+      await pool(targets.filter(r => !dirty.includes(r)), 4, r => runProcess(gitPath(), ['merge', '--ff-only', '--quiet', '@{u}'], { cwd: r.dir, timeout: 60000 }).catch(() => ''));
+      await push();
+    },
     async fleetExec(a, ctx) {
       const args = a.rest.length ? a.rest : a._;
       if (!args.length) throw Error(t('Give the git arguments after `--`, e.g. corral exec -- log -1', 'Donnez les arguments git après `--`, par ex. corral exec -- log -1'));
@@ -2371,6 +2445,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'fleet:workspace': await act(api.workspaceFile); break;
       case 'fleet:fetch': await act(api.fleetFetch, A([], m.name ? { repo: m.name } : {})); break;
       case 'fleet:pull': await act(api.fleetPull, A([], m.name ? { repo: m.name } : {})); break;
+      case 'fleet:main': await act(api.fleetMain, A([], m.name ? { repo: m.name } : {})); break;
       case 'fleet:select': { const r = findRepo(m.name); if (r?.cloned) await onSelectRepo(r.dir, m.screen); break; }
       case 'fleet:reveal': { const r = findRepo(m.name); if (r) await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(r.dir)); break; }
       case 'fleet:openWindow': { const r = findRepo(m.name); if (r) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.dir), { forceNewWindow: true }); break; }
