@@ -53,13 +53,15 @@ Lists of the forge (GitHub, GitLab, Gitea, Forgejo), opening a pull request from
 
 ## Versions
 
-The current version, the number of commits since and the **advised next version** from the commits (breaking change → major, feature → minor, else patch). A click on a proposal (patch, minor, major, alpha, beta, rc, move to stable) prepares a **draft** with that tag. The changes since the last version are grouped by type; the versions of the forge (publish a draft, fetch from a tag) and the tags are next to them. **Manifests** updates the manifests (package.json…) for a version.
+The current version, the number of commits since and the **advised next version** from the commits (breaking change → major, feature → minor, else patch). A click on a proposal (patch, minor, major, alpha, beta, rc, move to stable) prepares a **draft** with that tag. The changes since the last version are grouped by type; the versions of the forge (publish a draft, fetch from a tag) and the tags are next to them. **Manifests** updates the manifests (package.json…) for a version; since the pipelines write them themselves (below), it is only needed for a branch the pipeline cannot push to.
+
+**The manifests follow each release by themselves.** The `new version` job of the generated pipeline (Run workflow, or a release from Corral) writes the version it computed into every file that declares it, whatever the kind of project: `package.json`, its lock and its workspaces with the ranges between them, `Cargo.toml` and `Cargo.lock`, `pyproject.toml` (PEP 440 spelling), `setup.cfg`, `uv.lock`, a `VERSION` file. It commits that (`chore(release): <tag> [skip ci]`) on the branch and tags that commit, so the head of the branch and the tag say the same version. Go, docker and generic projects have no manifest: the tag is the version. A protected branch that refuses the commit (a ruleset without a bypass for github-actions) keeps it: the tag is made on the commit as before, a warning says so, and `deliver` still stamps the version into what it builds. It is Corral's own version-sync, bundled into the pipeline (no outside action): release-please or semantic-release do the same with their own versioning rules, which would fight with the channels and the tag series of Corral.
 
 **One source of truth for the version.**
 
 | Type of project | Source of truth |
 |---|---|
-| node, python, rust | the manifest (`package.json`, `pyproject.toml`, `Cargo.toml`); **Manifests** aligns it with the published tag, writing the files directly (a file changed locally, unsaved or uncommitted asks first whether to overwrite it) |
+| node, python, rust | the manifest (`package.json`, `pyproject.toml`, `Cargo.toml`), written by the `new version` job of the pipeline at each release; **Manifests** aligns it with the published tag by hand when needed, writing the files directly (a file changed locally, unsaved or uncommitted asks first whether to overwrite it) |
 | go, docker, generic | the version tag of the repository; a `VERSION` file at the root, when there is one, follows it |
 | generic without any tag | `version` of `corral.product.json`, starting version |
 

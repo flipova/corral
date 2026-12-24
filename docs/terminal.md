@@ -114,7 +114,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 
 | Command | Role | Screen |
 |---|---|---|
-| `corral fetch [--repo <name>]` | git fetch --prune, everywhere. | fleet |
+| `corral fetch [--repo <name>]` | git fetch --prune --force, everywhere (a tag moved on the forge replaces the local one). | fleet |
 
 ### pull
 

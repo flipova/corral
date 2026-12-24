@@ -259,7 +259,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     },
     sync: dir => exclusive(dir, async () => {
       guard(await status(dir));
-      await g(dir, 'fetch', '--prune', 'origin');
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
       const s = await status(dir); guard(s);
       if (!s.upstream || !s.upstream.startsWith('origin/')) throw new Error('No origin upstream. Publish the work branch first.');
       if (s.ahead && s.behind) throw new Error('Branches diverged. Review the differences in VS Code; no automatic merge.');
@@ -272,7 +272,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
      */
     forcePreview: dir => exclusive(dir, async () => {
       guard(await status(dir));
-      await g(dir, 'fetch', '--prune', 'origin');
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
       const s = await status(dir); guard(s);
       const remote = 'refs/remotes/origin/' + s.branch;
       const has = await g(dir, 'show-ref', '--verify', '--quiet', remote).then(() => true, () => false);
@@ -286,7 +286,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
      */
     overwriteLocal: dir => exclusive(dir, async () => {
       const s = await status(dir); guard(s);
-      await g(dir, 'fetch', '--prune', 'origin');
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
       const remote = 'refs/remotes/origin/' + s.branch;
       if (!await g(dir, 'show-ref', '--verify', '--quiet', remote).then(() => true, () => false)) throw new Error(s.branch + ' is not on origin: nothing to take from it.');
       const backup = 'corral-backup/' + s.branch;
@@ -303,7 +303,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     overwriteRemote: dir => exclusive(dir, async () => {
       const s = await status(dir); guard(s);
       if (['main', 'master'].includes(s.branch) || s.branch === await defaultBranch(dir).catch(() => 'main')) throw new Error('Never forced on the default branch: its history is shared. Work on a branch, then a pull request.');
-      await g(dir, 'fetch', '--prune', 'origin');
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
       const remote = 'refs/remotes/origin/' + s.branch;
       const tip = await g(dir, 'rev-parse', '--verify', '--quiet', remote).catch(() => '');
       let backup = '';
@@ -394,7 +394,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
      */
     afterMerge: dir => exclusive(dir, async () => {
       const s = await status(dir); guard(s);
-      await g(dir, 'fetch', '--prune', 'origin');
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
       const main = await defaultBranch(dir);
       const marked = [];
       const rows = (await g(dir, 'for-each-ref', '--format=%(refname:short)%00%(upstream:track)%00%(upstream)', 'refs/heads')).split('\n').filter(Boolean).map(l => l.split('\0'));
@@ -449,7 +449,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     createRelease: (dir, tag, notes) => exclusive(dir, async () => {
       const s = await status(dir); guard(s, true);
       if (!splitTag(tag)) throw new Error('Use a release tag: SemVer, with an optional prefix (v1.2.0, app@1.2.0).');
-      await g(dir, 'fetch', 'origin', '--tags');
+      await g(dir, 'fetch', 'origin', '--tags', '--force');
       if (await g(dir, 'show-ref', '--verify', 'refs/tags/' + tag).then(() => true, () => false)) throw new Error('Tag already exists. Choose a new version.');
       const base = await defaultBranch(dir);
       const sha = await g(dir, 'rev-parse', 'refs/remotes/origin/' + base);

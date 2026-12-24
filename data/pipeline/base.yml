@@ -5,7 +5,9 @@
 #   verify   @VERIFY_HINT@
 #   deliver  @DELIVER_HINT@
 #
-# The version is the git tag. Nothing is committed: `deliver` stamps the tag's version into the build inside the runner.
+# The version is the git tag. `new version` writes it into the manifests of the project (package.json and its lock and
+# workspaces, Cargo.toml, pyproject.toml, VERSION...), commits that on the branch and tags the commit; a protected branch
+# keeps its commit and only the tag is made. `deliver` stamps the tag's version into the build inside the runner as well.
 # A tag is the only thing that publishes. The FILE is called release.yml on purpose (registries bind trusted publishers to it).
 name: pipeline
 run-name: >-
@@ -100,16 +102,39 @@ jobs:
           console.log('current ' + (cur.tag || 'none') + ' -> ' + tag);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'tag=' + tag + '\nversion=' + version + '\n');
           JS
-      - name: tag this commit and run the pipeline on the tag
+      - name: the manifests say the new version
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          # the version-sync of Corral, bundled (scripts/build-version-sync.mjs): node, rust, python, a VERSION file; go,
+          # docker and generic projects have no manifest (the tag is the version)
+          vs="${RUNNER_TEMP:-/tmp}/corral-version-sync.mjs"
+          node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.argv[2], 'base64'))" "$vs" '@VERSION_SYNC_SCRIPT@'
+          node "$vs"
+      - name: commit the manifests, tag, and run the pipeline on the tag
         env:
           TAG: ${{ steps.next.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          git tag "$TAG" "$GITHUB_SHA"
+          sha="$GITHUB_SHA"
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q -a -m "chore(release): $TAG [skip ci]"
+            if git push -q origin "HEAD:refs/heads/$GITHUB_REF_NAME" 2>push.err; then
+              sha=$(git rev-parse HEAD)
+              echo "manifests at $TAG committed on $GITHUB_REF_NAME (${sha::7})"
+            else
+              echo "::warning title=new version::$GITHUB_REF_NAME refused the commit of the manifests ($(head -n1 push.err)): the tag is made on ${GITHUB_SHA::7} and deliver stamps the version in the build; let github-actions push to $GITHUB_REF_NAME (ruleset bypass) for the manifests to follow"
+              git reset -q --hard "$GITHUB_SHA"
+            fi
+            rm -f push.err
+          fi
+          git tag "$TAG" "$sha"
           git push origin "refs/tags/$TAG"
           gh workflow run release.yml --ref "$TAG" -f release="checks only"
           echo "### new version \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Tagged on \`${GITHUB_SHA::7}\` of \`$GITHUB_REF_NAME\`; the pipeline runs on the tag: Actions > pipeline > $TAG." >> "$GITHUB_STEP_SUMMARY"
+          echo "Tagged on \`${sha::7}\` of \`$GITHUB_REF_NAME\`; the pipeline runs on the tag: Actions > pipeline > $TAG." >> "$GITHUB_STEP_SUMMARY"
 
   integrity:
     name: model integrity

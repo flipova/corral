@@ -174,7 +174,7 @@ function createRepoTools(git) {
   const remove = (dir, name, force = false) => run(dir, 'branch', force ? '-D' : '-d', assertRef(name));
   const removeRemote = (dir, name, remoteName = 'origin') => run(dir, 'push', assertRef(remoteName), '--delete', assertRef(name));
   const publish = (dir, name) => run(dir, 'push', '-u', 'origin', assertRef(name));
-  const fetch = dir => run(dir, 'fetch', '--prune', 'origin');
+  const fetch = dir => run(dir, 'fetch', '--prune', '--force', 'origin');
 
   /** Facts for the Releases screen: latest version tag, tags, commits since it grouped by type, the advised bump. */
   /**

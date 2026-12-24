@@ -206,7 +206,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await scanFleet();
       // never a prompt in the background: a repository that needs a sign-in is left for the next manual fetch
       const env = { ...commandEnvironment(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
-      await pool(fleet.filter(r => r.enabled && r.cloned), 3, r => runProcess(gitPath(), ['fetch', '--prune', '--quiet'], { cwd: r.dir, env, timeout: 120000 }).catch(() => ''));
+      await pool(fleet.filter(r => r.enabled && r.cloned), 3, r => runProcess(gitPath(), ['fetch', '--prune', '--force', '--quiet'], { cwd: r.dir, env, timeout: 120000 }).catch(() => ''));
       lastFetch = Date.now();
       await push();
     } finally { fetching = false; }
@@ -1137,7 +1137,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const plan = [];
         for (const n of names) {
           const r = findRepo(n); if (!r?.cloned) continue;
-          await runProcess(gitPath(), ['fetch', '--prune', 'origin'], { cwd: r.dir, timeout: 120000 }).catch(() => '');
+          await runProcess(gitPath(), ['fetch', '--prune', '--force', 'origin'], { cwd: r.dir, timeout: 120000 }).catch(() => '');
           const info = await repotools.branches(r.dir).catch(() => null); if (!info) continue;
           plan.push({ n, dir: r.dir, local: info.local.filter(b => (b.merged || b.toDelete) && !b.current && !b.isDefault).map(b => b.name), remote: info.remote.filter(x => x.remote === 'origin' && x.merged && x.name !== info.default).map(x => x.name), unmerged: info.remote.filter(x => x.remote === 'origin' && !x.merged && x.name !== info.default).map(x => x.name) });
         }
@@ -1152,7 +1152,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         await record?.('Cleaned up merged branches of ' + plan.length + ' repositories');
         return void await push();
       }
-      const one = { clone: n => api.clone(A1(n), ctx), fetch: n => fleetGit(['fetch', '--prune'], A1([], { repo: n }), ctx), pull: n => fleetGit(['pull', '--ff-only'], A1([], { repo: n }), ctx), check: n => api.conform(A1([], { repo: n }), ctx), folder: async n => { const r = findRepo(n); if (r?.cloned && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); } }[action];
+      const one = { clone: n => api.clone(A1(n), ctx), fetch: n => fleetGit(['fetch', '--prune', '--force'], A1([], { repo: n }), ctx), pull: n => fleetGit(['pull', '--ff-only', '--force'], A1([], { repo: n }), ctx), check: n => api.conform(A1([], { repo: n }), ctx), folder: async n => { const r = findRepo(n); if (r?.cloned && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); } }[action];
       if (!one) throw Error(t('Unknown action: ', 'Action inconnue : ') + action);
       let failed = 0;
       for (const n of names) {
@@ -1204,8 +1204,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       if (r === 'unreadable') return out(t('The workspace file is not valid JSON: left as it is. ', 'Le fichier d’espace de travail n’est pas du JSON valide : laissé tel quel. ') + where.workspaceFile, 'warn');
       out((r === 'same' ? t('Workspace file up to date: ', 'Fichier d’espace de travail à jour : ') : r === 'live' ? t('Open workspace updated: ', 'Espace de travail ouvert mis à jour : ') : t('Workspace file written: ', 'Fichier d’espace de travail écrit : ')) + where.workspaceFile, r === 'same' ? 'dim' : 'ok');
     },
-    async fleetFetch(a, ctx) { await fleetGit(['fetch', '--prune'], a, ctx); if (!a.flags.repo) lastFetch = Date.now(); },
-    async fleetPull(a, ctx) { await fleetGit(['pull', '--ff-only'], a, ctx); },
+    async fleetFetch(a, ctx) { await fleetGit(['fetch', '--prune', '--force'], a, ctx); if (!a.flags.repo) lastFetch = Date.now(); },
+    async fleetPull(a, ctx) { await fleetGit(['pull', '--ff-only', '--force'], a, ctx); },
     /** Every enabled clone back on its default branch (main), brought up to origin when it can go forward; a clone with local changes is left as it is. */
     async fleetMain(a, { out, token }) {
       needStarter();
@@ -2536,7 +2536,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         // the clean-up after merges: local branches merged or marked after a merge on the forge, and branches of the forge
         // merged into the default one (picked); the forge's unmerged branches are offered, not picked
         const dir = await repoOf(m.dir);
-        await runProcess(gitPath(), ['fetch', '--prune', 'origin'], { cwd: dir, timeout: 120000 }).catch(() => '');
+        await runProcess(gitPath(), ['fetch', '--prune', '--force', 'origin'], { cwd: dir, timeout: 120000 }).catch(() => '');
         const info = await repotools.branches(dir);
         const items = [
           ...info.local.filter(b => (b.merged || b.toDelete) && !b.current && !b.isDefault).map(b => ({ label: b.name, description: b.toDelete ? t('merged on the forge', 'fusionnée sur la forge') : t('merged', 'fusionnée'), detail: b.last.subject, picked: true, kind: 'local' })),
