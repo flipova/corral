@@ -312,6 +312,13 @@
           "scope": "machine-overridable",
           "markdownDescription": "%cfg.starter%"
         },
+        "corral.fetchMinutes": {
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "maximum": 1440,
+          "markdownDescription": "%cfg.fetchMinutes%"
+        },
         "corral.vault.lockMinutes": {
           "type": "number",
           "default": 15,

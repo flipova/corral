@@ -28,7 +28,9 @@ Corral rewrites the file line by line: comments, empty lines and line endings ar
 | **Create on the forge** | creates the repository in the organization, the group or your namespace (private by default), adds it, clones it and offers its base files |
 | **From the forge** | lists the repositories of the namespace missing from `repos.txt`, added with one click |
 | **Clone what is missing** | clones every active repository that is missing |
-| **Fetch / Pull everywhere** | `git fetch --prune` and `git pull --ff-only` on each clone |
+| **Fetch / Pull everywhere** | `git fetch --prune` and `git pull --ff-only` on each clone; a quiet fetch also runs every `corral.fetchMinutes` minutes (setting of the extension, default 15, 0: never) |
+| **All on main** | every enabled clone back on its default branch and forward to origin; a clone with local changes is left as it is and said (`corral main`) |
+| **Branches waiting** | the branches not merged into main, per repository: local, on the forge (◦) or both, the update bots counted apart; a click opens the Branches screen |
 | Menu of a repository | open in Source, add to the VS Code workspace, open in a new window, show the folder, enable or disable, move up, move down, remove from `repos.txt` |
 | **Workspace file** | writes `<CORRAL_ORG>.code-workspace` in the folder of the clones, with the starter folder and the active clones; then it follows on its own (see below) |
 
@@ -50,6 +52,7 @@ corral repos remote [--all] # the repositories of the forge missing from repos.t
 corral bootstrap          # clones what is missing and writes the workspace file
 corral fetch [--repo …]
 corral pull [--repo …]
+corral main [--repo …]
 corral exec -- status -sb # a git command on each clone
 corral init flipova.labs [--public]
 ```

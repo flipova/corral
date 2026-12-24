@@ -60,5 +60,6 @@
   "view.plugins": "Plugins",
   "cmd.pluginsRefresh": "Refresh plugins",
   "cmd.pluginRun": "Run a plugin command",
-  "cfg.pluginWindows": "Open the tables and graphs of plugins in tabs of their own (they can be moved, pinned, put in a separate window or in the side bar). Off: over the Corral panel."
+  "cfg.pluginWindows": "Open the tables and graphs of plugins in tabs of their own (they can be moved, pinned, put in a separate window or in the side bar). Off: over the Corral panel.",
+  "cfg.fetchMinutes": "Minutes between two quiet `git fetch --prune` of every enabled clone of the fleet (the Repositories screen follows). 0: never."
 }

@@ -487,6 +487,26 @@
       ], { title: T('Forced operations', 'Opérations forcées') }),
       btn('', () => run('status'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Refresh', 'Actualiser') })));
   }
+  /** The branches not merged into main, repository by repository (local, on the forge, or both), and when the fleet was last fetched. */
+  function waitingPanel(s) {
+    const repos = s.repos.filter(r => r.enabled && r.cloned && (r.waiting?.length || (r.main && r.branch && r.branch !== r.main)));
+    const total = repos.reduce((n, r) => n + (r.waiting?.length || 0), 0);
+    const every = s.fetchEvery > 0 ? T('fetched every ', 'récupéré toutes les ') + s.fetchEvery + ' min' : T('periodic fetch off (corral.fetchMinutes)', 'récupération périodique coupée (corral.fetchMinutes)');
+    const sub = (total ? total + T(' branch(es) in ', ' branche(s) dans ') + repos.filter(r => r.waiting?.length).length + T(' repositories', ' dépôts') : T('Nothing waits beside main', 'Rien n’attend à côté de main')) + ' · ' + every + (s.lastFetch ? ' · ' + T('last ', 'dernière ') + ago(new Date(s.lastFetch).toISOString()) : '');
+    if (!repos.length) return panel({ title: T('Branches waiting', 'Branches en attente'), sub });
+    const where = b => (b.local && b.remote ? T('local and forge', 'local et forge') : b.local ? T('local only', 'local seulement') : T('forge only', 'forge seulement'));
+    return panel({ title: T('Branches waiting', 'Branches en attente'), sub }, rows(...repos.map(r => {
+      const own = (r.waiting || []).filter(b => !b.bot), bots = (r.waiting || []).filter(b => b.bot);
+      return row({
+        icon: 'branch', title: r.name, onclick: () => repo?.openByName(r.name, 'branches'),
+        sub: [r.branch && r.branch !== r.main ? state(T('on ', 'sur ') + r.branch, 'warn') : null,
+          ...own.slice(0, 6).map(b => h('span', { class: 'tag mono', title: where(b) + ' · ' + ago(b.date) }, (b.local ? '' : '◦ ') + b.name)),
+          own.length > 6 ? tag('+' + (own.length - 6)) : null,
+          bots.length ? tag(bots.length + T(' update bot(s)', ' bot(s) de mise à jour')) : null],
+      });
+    })));
+  }
+
   function fleetScreen() {
     const s = f();
     if (!s?.where) return noStarter();
@@ -520,6 +540,7 @@
       btn(T('Tidy update bots', 'Ranger les bots'), () => bulk('bots'), { icon: 'pr', small: true, title: T('Dependabot and Renovate pull requests: superseded or failing for a week closed, leftover branches deleted', 'PR Dependabot et Renovate : remplacées ou en échec depuis une semaine fermées, branches restantes supprimées') }),
       btn(T('Clean up branches', 'Nettoyer les branches'), () => bulk('prune'), { icon: 'branch', small: true, title: T('Merged branches, local and on the forge', 'Branches fusionnées, locales et sur la forge') }),
       h('span', { class: 'grow' }), btn(t('act.remove'), () => bulk('remove'), { icon: 'trash', small: true, kind: 'danger' }), btn('', toggleSelect, { icon: 'x', kind: 'quiet', small: true, title: T('Stop selecting', 'Arrêter la sélection') })) : null;
+    const awayCount = s.repos.filter(r => r.enabled && r.cloned && r.main && r.branch && r.branch !== r.main).length;
     return h('div', { class: 'stack' }, starterGitPanel(),
       h('div', { class: 'toolbar' },
         h('div', { class: 'join' }, input, btn(t('fleet.add'), add, { icon: 'plus', kind: 'primary' })),
@@ -529,9 +550,11 @@
         btn(t('fleet.cloneAll'), () => post('fleet:cloneAll'), { icon: 'clone' }),
         btn(t('fleet.fetchAll'), () => post('fleet:fetch'), { icon: 'download' }),
         btn(t('fleet.pullAll'), () => post('fleet:pull'), { icon: 'sync' }),
+        btn(T('All on main', 'Tout sur main') + (awayCount ? ' (' + awayCount + ')' : ''), () => post('fleet:main'), { icon: 'branch', title: T('Every enabled clone back on its default branch, forward to origin; a clone with local changes is left as it is', 'Chaque clone activé revient sur sa branche par défaut, avancé jusqu’à origin ; un clone avec des modifications locales reste tel quel') }),
         menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Write the public version of Corral', 'Écrire la version publique de Corral'), 'globe', () => post('fleet:public')], [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
       isSimple() ? note(T('Simple mode: the repositories are the git folders open in VS Code', 'Mode simple : les dépôts sont les dossiers git ouverts dans VS Code') + ' (' + s.where.workspace + ')' + T('; nothing of Corral is written in them.', ' ; rien de Corral n’y est écrit.') + (s.where.outside?.length ? T(' Left out (other parent folder): ', ' Laissés de côté (autre dossier parent) : ') + s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') : '')) : null,
       isSimple() ? null : publicCard(),
+      waitingPanel(s),
       bulkBar,
       panel({ actions: [selecting ? allBox : null, btn(T('Select', 'Sélectionner'), toggleSelect, { icon: 'check', small: true, kind: selecting ? 'primary' : '', title: T('Show the boxes to act on several repositories', 'Afficher les cases pour agir sur plusieurs dépôts') }),
         segmented(['all', 'enabled', 'cloned'].map(k => ({ id: k, label: k === 'all' ? T('Fleet', 'Flotte') : k === 'enabled' ? T('Enabled', 'Activés') : T('Cloned', 'Clonés'), count: scopeCounts[k] })), S.fleetScope, k => { S.fleetScope = k; render(); }),
