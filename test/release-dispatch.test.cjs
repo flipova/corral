@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 test('Run workflow with a new version: the next tag of the series, then the pipeline on the tag', async () => {
-  const base = fs.readFileSync(path.join(__dirname, '..', 'data', 'pipeline', 'base.yml'), 'utf8');
+  const base = fs.readFileSync(path.join(__dirname, '..', 'data', 'pipeline', 'base.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(base, /options: \["checks only", "patch", "minor", "major", "next"\]/);
   assert.match(base, /gh workflow run release\.yml --ref "\$TAG"/);
   assert.match(base, /integrity:\n {4}name: model integrity\n {4}if: \$\{\{ !\(github\.event_name == 'workflow_dispatch'/);
