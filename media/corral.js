@@ -952,6 +952,7 @@
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: a.confirm, confirm: a.label })) return;
+    g.line = null;
     const callId = begin(g, key); render();
     post('plugin:call', { id: g.source || g.editor?.plugin, command: a.command, callId, args: { repo: g.repo, ...(a.args || {}), ...more } });
   }
@@ -1188,7 +1189,7 @@
     const close = async () => { if (g.dirty && !await ask({ title: T('Close the graph?', 'Fermer le graphe ?'), text: T('The changes are not written into ci/ci.yml.', 'Les modifications ne sont pas écrites dans ci/ci.yml.'), confirm: T('Close', 'Fermer'), danger: true })) return; S.graph = null; render(); };
     const problems = g.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, g.problems.slice(0, 4).join(' · ') + (g.problems.length > 4 ? ' …' : ''))) : null;
     const wrap = h('div', { class: 'gv', role: 'dialog', 'aria-label': g.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
-      h('div', { class: 'gv-head' }, ic('flow'), h('strong', null, g.title), g.editor ? pluginBadge((S.plugins?.items || []).find(x => x.id === g.editor.plugin)?.name || g.editor.plugin) : null, g.version ? tag('v' + g.version) : null, g.dirty ? state(T('not written', 'non écrit'), 'warn') : g.saved ? state(T('written', 'écrit'), 'ok') : null, g.busy ? h('span', { class: 'faint small' }, T('updating…', 'mise à jour…')) : null, ...(g.notes || []).slice(0, 2).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+      h('div', { class: 'gv-head' }, ic('flow'), h('strong', null, g.title), g.editor ? pluginBadge((S.plugins?.items || []).find(x => x.id === g.editor.plugin)?.name || g.editor.plugin) : null, g.version ? tag('v' + g.version) : null, g.dirty ? state(T('not written', 'non écrit'), 'warn') : g.saved ? state(T('written', 'écrit'), 'ok') : null, g.busy ? h('span', { class: 'gv-line faint small ellipsis' }, g.line || T('updating…', 'mise à jour…')) : null, ...(g.notes || []).slice(0, 2).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
         h('span', { class: 'gv-legend small faint' }, ...Object.entries(g.legend || { verify: STAGE.verify, security: STAGE.security, deliver: STAGE.deliver, docs: STAGE.docs }).map(([k, label]) => h('span', null, h('i', { class: 'gv-key ' + k }), label))),
         editable ? btn(T('Add a track', 'Ajouter une piste'), async () => {
           const r = await ask({ title: T('New track', 'Nouvelle piste'), text: T('Tracks run one after the other; the new one runs last.', 'Les pistes s’exécutent l’une après l’autre ; la nouvelle passe en dernier.'), fields: [{ id: 'a', label: T('Name', 'Nom'), required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/, patternHint: T('lowercase letters, digits, -', 'minuscules, chiffres, -') }], confirm: T('Add', 'Ajouter') });
@@ -1536,7 +1537,7 @@
     if (S.dock && S.screen !== 'terminal') main.append(h('div', { class: 'dock' }, h('div', { class: 'dock-h' }, ic('terminal'), h('span', null, t('dock.title')), h('span', { class: 'grow' }), btn('', () => term.clear(), { icon: 'trash', kind: 'quiet', small: true, title: t('term.clear') }), btn('', () => { S.dock = false; keep(); render(); }, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), term.el));
     // a window of its own for one view of a plugin: only that view, no navigation
     if (S.solo) {
-      root.replaceChildren(S.graph ? graphView(S.graph) : S.table ? tableView(S.table) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
+      root.replaceChildren(S.table ? tableView(S.table) : S.graph ? graphView(S.graph) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
       root.querySelector('.gv')?.classList.add('solo');
       if (S.pending?.size) root.append(pendingCards());
       const tb = root.querySelector('.tv-body'); if (tb && tvScroll) tb.scrollTop = tvScroll;
@@ -1612,6 +1613,11 @@
       case 'plugin:done': if (S.pending?.delete(m.id + ':' + m.command)) render(); break;
       case 'plugin:progress': {
         const pend = S.pending?.get(m.id + ':' + m.command); if (pend) { pend.line = m.text; updatePending(); }
+        if (S.graph?.source === m.id && S.graph.busy) {
+          S.graph.line = m.text;
+          const el = document.querySelector('.gv-line');
+          if (el) el.textContent = m.text;
+        }
         if (S.table && S.table.source === m.id && S.table.busy) { S.table.line = m.text; const el = document.querySelector('.tv-line'); if (el) el.textContent = m.text; }
         break;
       }
@@ -1625,22 +1631,24 @@
         }
         if (m.quiet) {
           const g = S.graph;
-          if (!g && !S.table) break;
-          if (S.table && m.id === S.table.source) {
+          // A graph action may open a review table. Keep the graph for Back and for the confirmed result.
+          const fromTable = S.table?.source === m.id && S.table.calls?.has(m.callId);
+          const fromGraph = g?.source === m.id && g.calls?.has(m.callId);
+          if (!fromTable && !fromGraph) break;
+          if (fromTable) {
             settle(S.table, m);
             if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, filter: old.filter, tab: old.tab, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
-            render();
-            break;
+            if (m.error || v?.kind !== 'graph' || g?.source !== m.id || v.repo !== g.repo) { render(); break; }
+            S.table = null;
+          } else {
+            settle(g, m);
+            if (!m.error && v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
+            if (m.error || v?.kind !== 'graph' || v.repo !== g.repo) { render(); break; }
           }
-          if (!g) break;
-          settle(g, m);
-          if (m.error) { render(); break; }
-          if (v?.kind === 'graph' && v.repo === g.repo) {
-            const keep = { calls: g.calls, busy: g.busy, pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
-            S.graph = { ...v, ...keep, source: g.source, base: v.pos || {}, pos: { ...(v.pos || {}), ...keep.pos } };
-            if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
-            render();
-          }
+          const keep = { calls: g.calls, busy: g.busy, pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
+          S.graph = { ...v, ...keep, source: g.source, base: v.pos || {}, pos: { ...(v.pos || {}), ...keep.pos } };
+          if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
+          render();
           break;
         }
         S.pluginResult = m;

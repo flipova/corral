@@ -165,6 +165,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     } catch (e) { return { error: e.message }; }
   }
 
+  // Plugin lookups need clone locations, without refreshing Git status or the sidebar.
+  async function pluginFleet() {
+    if (!where) return [];
+    const { workspace, repos } = where;
+    const rows = starter.repos((await starter.readText(repos)) || '');
+    return pool(rows, 6, async ({ name, enabled }) => {
+      const dir = path.join(workspace, name);
+      return { name, enabled, dir, cloned: await starter.exists(path.join(dir, '.git')) };
+    });
+  }
+
   async function scanFleet() {
     if (!where) { fleet = []; strays = []; return; }
     const text = (await starter.readText(where.repos)) || '';
@@ -562,7 +573,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     };
     return {
       out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
-      fleet: async () => { await scanFleet(); return fleet.map(r => ({ name: r.name, dir: r.dir, cloned: r.cloned, enabled: r.enabled })); },
+      fleet: pluginFleet,
       env: ({ key }) => (envfile.isSecret(key) ? null : envfile.parse(envText)[key] ?? process.env[key] ?? null),
       pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many }); return r ? JSON.parse(JSON.stringify(r)) : null; },
       input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password })) ?? null,
@@ -718,8 +729,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (deps === null) throw Error(t('No repos.deps.txt yet: corral ecosystem writes a first one.', 'Pas encore de repos.deps.txt : corral ecosystem en écrit un premier.'));
         const env = envfile.parse(envText);
         const m = ecosystem.model(deps, (await starter.readText(w.repos)) || '', { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
-        await scanFleet();
-        const dirs = Object.fromEntries(fleet.map(r => [r.name, { dir: r.dir, cloned: r.cloned }]));
+        const dirs = Object.fromEntries((await pluginFleet()).map(r => [r.name, { dir: r.dir, cloned: r.cloned }]));
         return { ...m, nodes: m.nodes.map(n => ({ ...n, dir: dirs[n.name]?.dir || null, cloned: !!dirs[n.name]?.cloned })) };
       },
       // the release state of a repository: latest version, commits since, the advised bump and the next versions

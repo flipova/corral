@@ -245,7 +245,11 @@ const routed = (text) => text.replace(/^( {4}runs-on:[ \t]*)(?:ubuntu-latest|\$\
  */
 const VERIFIED = "${{ needs.integrity.outputs.verified != 'true' }}";
 const DELIVER_IF = "${{ always() && startsWith(github.ref, 'refs/tags/') && needs.integrity.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}";
-const AFTER_IF = "${{ always() && startsWith(github.ref, 'refs/tags/') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}";
+// At job level needs.* can include skipped ancestors. Require success only from the declared dependencies.
+function afterIf(dependencies) {
+    const passed = dependencies.split(',').map((id) => "needs." + id.trim() + ".result == 'success'");
+    return "${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && " + passed.join(' && ') + " }}";
+}
 function skipVerified(text) {
     const lines = text.split('\n');
     const out = [];
@@ -262,7 +266,7 @@ function skipVerified(text) {
             let k = i + 1;
             while (/^ {4}#/.test(lines[k] ?? '')) k++;
             if (lines[k] === "    if: startsWith(github.ref, 'refs/tags/')") {
-                out.push(l, ...lines.slice(i + 1, k), `    if: ${AFTER_IF}`);
+                out.push(l, ...lines.slice(i + 1, k), `    if: ${afterIf(n[1])}`);
                 i = k;
                 continue;
             }
