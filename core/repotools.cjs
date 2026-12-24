@@ -187,8 +187,10 @@ function createRepoTools(git) {
       .map(l => { const [name, date, sha] = l.split(SEP); return { name, date, sha }; });
     const known = new Set(local.map(t => t.name));
     // The forge may hold tags this clone has not fetched: they still count (offline, the local tags are enough).
-    const remote = lines(await run(dir, 'ls-remote', '--tags', '--refs', 'origin').catch(() => ''))
-      .map(l => l.split('\t')[1]?.replace(/^refs\/tags\//, '')).filter(name => name && !known.has(name))
+    // `onForge` on each tag when the forge answered (a tag of the clone only was never pushed), absent offline
+    const listed = await run(dir, 'ls-remote', '--tags', '--refs', 'origin').then(x => x, () => null);
+    const forge = listed === null ? null : new Set(lines(listed).map(l => l.split('\t')[1]?.replace(/^refs\/tags\//, '')).filter(Boolean));
+    const remote = [...(forge || [])].filter(name => !known.has(name))
       .map(name => ({ name, date: '', sha: '', remoteOnly: true }));
     const pkg = await readJson(nodePath.join(dir, 'package.json'));
     const release = await readJson(nodePath.join(dir, 'corral.release.json'));
@@ -196,7 +198,7 @@ function createRepoTools(git) {
     const releasedOn = published ? new Set(published) : null;
     const tags = [...local, ...remote].map(t => {
       const v = parseVersion(t.name);
-      return { ...t, version: !!v, series: v ? inSeries(v.prefix, series) : false, released: releasedOn ? releasedOn.has(t.name) : undefined };
+      return { ...t, version: !!v, series: v ? inSeries(v.prefix, series) : false, released: releasedOn ? releasedOn.has(t.name) : undefined, ...(forge ? { onForge: forge.has(t.name) } : {}) };
     });
     const versions = tags.filter(t => t.series).sort((a, b) => compareVersions(b.name, a.name) || (parseVersion(b.name).prefix === series) - (parseVersion(a.name).prefix === series));
     const latest = versions[0]?.name || '';
