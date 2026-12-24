@@ -169,7 +169,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
    * The branches of a clone not merged into its default branch (local, and on origin as last fetched): what waits
    * beside main. { main, waiting: [{ name, local, remote, date, bot }] }, newest first, at most 30.
    */
+  const waitingCache = new Map();
   async function waitingBranches(dir) {
+    // the refs of a clone change only with a fetch, a commit or a branch: the answer is kept until one of those moves
+    const stamp = (await Promise.all(['HEAD', 'logs/HEAD', 'FETCH_HEAD', 'packed-refs', 'refs/heads', 'refs/remotes/origin'].map(f => fs.stat(path.join(dir, '.git', f)).then(x => x.mtimeMs, () => 0)))).join(':');
+    const kept = waitingCache.get(dir);
+    if (kept?.stamp === stamp) return kept.value;
+    const value = await waitingBranchesNow(dir);
+    waitingCache.set(dir, { stamp, value });
+    return value;
+  }
+  async function waitingBranchesNow(dir) {
     try {
       const main = await repotools.defaultBranch(dir);
       const base = (await runProcess(gitPath(), ['rev-parse', '--verify', '--quiet', 'origin/' + main], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() ? 'origin/' + main : main;
@@ -2571,7 +2581,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       }); break;
       case 'release:fetch': {
         const dir = await repoOf(m.dir);
-        await actQueue.run('fetch-tags ' + dir, () => runProcess(gitPath(), ['fetch', '--tags', 'origin'], { cwd: dir, timeout: 120000 }));
+        await actQueue.run('fetch-tags ' + dir, () => runProcess(gitPath(), ['fetch', '--tags', '--force', 'origin'], { cwd: dir, timeout: 120000 }));
         post({ type: 'release:info', dir: m.dir, data: await repotools.releaseInfo(dir, { published: publishedCache.get(dir) }) });
         post({ type: 'toast', tone: 'ok', text: t('Tags fetched.', 'Tags récupérés.') });
         break;

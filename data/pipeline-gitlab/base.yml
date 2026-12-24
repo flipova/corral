@@ -5,7 +5,8 @@
 #   verify   @VERIFY_HINT@
 #   deliver  @DELIVER_HINT@
 #
-# The version is the git tag. Nothing is committed: `deliver` stamps the tag's version into the build inside the runner.
+# The version is the git tag. `new-version` writes it into the manifests, commits that on the branch and tags the commit;
+# `deliver` stamps the tag's version into the build inside the runner as well.
 # A tag is the only thing that publishes.
 @INCLUDES@
 workflow:
@@ -32,6 +33,73 @@ integrity:
         exit 1
       fi
 @INTEGRITY_CI@
+
+new-version:
+  # Run pipeline (web) or a release from Corral (api) with the variable `release`: the next version of the series of tags,
+  # written into the manifests (ci/lib/version-sync), committed on the branch and tagged; the tag starts the pipeline that
+  # publishes. Pushing needs CORRAL_PUSH_TOKEN, a project access token with write_repository (the job token cannot push).
+  stage: integrity
+  needs: []
+  image: node:22-alpine
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $release && $release != "checks only" && $CI_COMMIT_TAG == null
+  script:
+    - apk add --no-cache git >/dev/null
+    - |
+      set -eu
+      git fetch --tags --force --quiet origin
+      export BUMP="$release" CHANNEL="${channel:-latest}" EXACT="${version:-}" REPO="$CI_PROJECT_NAME" OWNER="$CI_PROJECT_NAMESPACE"
+      node - <<'JS'
+      const fs = require('fs'); const { execFileSync } = require('child_process');
+      const { BUMP, CHANNEL, EXACT, REPO, OWNER } = process.env;
+      const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/;
+      const tags = execFileSync('git', ['tag', '--list'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+      const parse = t => { const m = /^(.*?)(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)$/.exec(t); const v = m && SEMVER.exec(m[2]); return v ? { tag: t, prefix: m[1], core: [+v[1], +v[2], +v[3]], ch: v[4] || '', n: +(v[5] || 0) } : null; };
+      const all = tags.map(parse).filter(Boolean);
+      let declared = null;
+      try { declared = JSON.parse(fs.readFileSync('corral.release.json', 'utf8')).tagPrefix ?? null; } catch {}
+      const named = '@' + OWNER + '/' + REPO + '@';
+      const prefix = declared ?? (all.some(t => t.prefix === named) ? named : all.length ? all[all.length - 1].prefix : named);
+      const rank = { alpha: 1, beta: 2, rc: 3, '': 4 };
+      const cmp = (a, b) => a.core[0] - b.core[0] || a.core[1] - b.core[1] || a.core[2] - b.core[2] || rank[a.ch] - rank[b.ch] || a.n - b.n;
+      const series = all.filter(t => t.prefix === prefix || ((t.prefix === 'v' || t.prefix === '') && prefix !== 'v' && prefix !== '')).sort(cmp);
+      const cur = series[series.length - 1] || { core: [0, 0, 0], ch: '', n: 0 };
+      let version;
+      if (EXACT) { if (!SEMVER.test(EXACT)) { console.log('ERROR version ' + EXACT + ': x.y.z or x.y.z-rc.N'); process.exit(1); } version = EXACT; }
+      else {
+        let core = [...cur.core];
+        const next = BUMP === 'next' && cur.ch;
+        if (!next) { if (BUMP === 'major') core = [core[0] + 1, 0, 0]; else if (BUMP === 'minor') core = [core[0], core[1] + 1, 0]; else core = [core[0], core[1], core[2] + 1]; }
+        const base = core.join('.');
+        if (CHANNEL === 'latest') version = base;
+        else if (next && cur.ch === CHANNEL) version = base + '-' + CHANNEL + '.' + (cur.n + 1);
+        else version = base + '-' + CHANNEL + '.1';
+      }
+      const tag = prefix + version;
+      if (tags.includes(tag)) { console.log('ERROR ' + tag + ' exists already: choose another version'); process.exit(1); }
+      console.log('current ' + (cur.tag || 'none') + ' -> ' + tag);
+      fs.writeFileSync('next.env', 'TAG=' + tag + '\nVERSION=' + version + '\n');
+      JS
+      . ./next.env
+      if [ -f ci/lib/version-sync/version-sync.bundle ]; then
+        cp ci/lib/version-sync/version-sync.bundle /tmp/corral-version-sync.cjs
+        VERSION="$VERSION" CORRAL_VERSION_SYNC=1 node /tmp/corral-version-sync.cjs
+      else echo "WARNING ci/lib/version-sync/version-sync.bundle is missing (regenerate the pipeline with Corral): the manifests keep their version"; fi
+      if [ -z "${CORRAL_PUSH_TOKEN:-}" ]; then echo "ERROR CORRAL_PUSH_TOKEN is missing: a project access token with write_repository, as a masked CI/CD variable (corral vault set CORRAL_PUSH_TOKEN, then Publish)"; exit 1; fi
+      git remote set-url origin "https://oauth2:${CORRAL_PUSH_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+      git config user.name "Corral release"
+      git config user.email "release@corral.invalid"
+      sha="$CI_COMMIT_SHA"
+      if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        git commit -q -a -m "chore(release): $TAG [skip ci]"
+        if git push -q origin "HEAD:refs/heads/$CI_COMMIT_REF_NAME"; then sha=$(git rev-parse HEAD); echo "manifests at $TAG committed on $CI_COMMIT_REF_NAME"
+        else echo "WARNING $CI_COMMIT_REF_NAME refused the commit of the manifests: the tag is made on $CI_COMMIT_SHORT_SHA (allow the token to push to the branch for the manifests to follow)"; git reset -q --hard "$CI_COMMIT_SHA"; fi
+      fi
+      git tag "$TAG" "$sha"
+      git push -q origin "refs/tags/$TAG"
+      echo "new version $TAG: the pipeline of the tag publishes it"
 
 verify:
   stage: verify

@@ -96,16 +96,23 @@ function declared(entry, version) {
   return new Generic({ version });
 }
 
-export async function syncAll(root, raw) {
+/** dry: nothing written, the changes returned ({ path, from, to, content }) for a review first (the Manifests action of Corral). */
+export async function syncAll(root, raw, { dry = false } = {}) {
   const read = (name) => { try { return readFileSync(join(root, name), 'utf8'); } catch { return null; } };
   const list = (dir) => { try { return readdirSync(join(root, dir || '.'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
   const lines = [];
   const done = new Set();
-  const write = (path, before, after) => { if (after != null && after !== before) { writeFileSync(join(root, path), after); done.add(path); return true; } return false; };
+  const changes = [];
+  const write = (path, before, after, from = '', to = raw) => {
+    if (after == null || after === before) return false;
+    if (!dry) writeFileSync(join(root, path), after);
+    done.add(path); changes.push({ path, from, to, content: after });
+    return true;
+  };
   const releaseJson = read('corral.release.json');
   const { kind } = detectKind(readdirSync(root), releaseJson);
   const plan = await planVersionSync(kind, raw, read, list);
-  for (const c of plan.changes) { write(c.path, null, c.content); lines.push(`${c.path}: ${c.from} -> ${c.to}`); }
+  for (const c of plan.changes) { write(c.path, null, c.content, c.from, c.to); lines.push(`${c.path}: ${c.from} -> ${c.to}`); }
   for (const s of plan.skipped) lines.push(`${s.path}: left as it is (${s.reason})`);
   const version = Version.parse(raw);
   const files = walk(root);
@@ -129,7 +136,7 @@ export async function syncAll(root, raw) {
     const text = read(path);
     try { if (write(path, text, declared(e, version).updateContent(text, quiet))) lines.push(`${path}: -> ${raw} (versionFiles)`); } catch (err) { lines.push(`${path}: left as it is (${err.message})`); }
   }
-  return { kind, changed: [...done], lines };
+  return { kind, declared: plan.declared, changed: [...done], changes, skipped: plan.skipped, lines };
 }
 
 if (process.env.VERSION && process.env.CORRAL_VERSION_SYNC === '1') (async () => {

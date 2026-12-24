@@ -629,6 +629,8 @@ export class GitLabForge extends Forge {
             const list = await send(`${P}/pipelines${qs(o)}`, {});
             return { total_count: list.length, workflow_runs: list.map(glPipeline) };
         }
+        if ((m = tail.match(/^\/actions\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/)) && method === 'POST') // GitLab retries the failed jobs of a pipeline
+            return send(`${P}/pipelines/${m[1]}/${m[2] === 'cancel' ? 'cancel' : 'retry'}`, { method: 'POST' });
         if ((m = tail.match(/^\/actions\/runs\/(\d+)$/)) && method === 'DELETE')
             return send(`${P}/pipelines/${m[1]}`, { method: 'DELETE' });
         if ((m = tail.match(/^\/actions\/runs\/(\d+)$/)))

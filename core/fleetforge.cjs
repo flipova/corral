@@ -358,13 +358,16 @@ function createFleetForge(deps) {
 
   /**
    * The CI routes a plugin may use on one repository, GitHub-shaped and translated for each forge: reading runs,
-   * workflows, runners and variables, and starting a workflow. Anything else is refused.
+   * workflows, runners and variables; starting a workflow, rerunning, cancelling and deleting a run, enabling or
+   * disabling a workflow. Anything else is refused.
    */
   async function ciCall(remote, route, { method = 'GET', body } = {}) {
     const r = String(route || '');
     const read = method === 'GET' && /^\/(actions\/(runs|workflows|runners|variables)\b|org\/actions\/(runners|variables)\b|$)/.test(r) && !/\.\./.test(r);
-    const start = method === 'POST' && /^\/actions\/workflows\/[\w.-]+\/dispatches$/.test(r);
-    if (!read && !start) throw Error('Not a CI route a plugin may use: ' + method + ' ' + r);
+    const start = method === 'POST' && /^\/actions\/(workflows\/[\w.-]+\/dispatches|runs\/\d+\/(rerun|rerun-failed-jobs|cancel))$/.test(r);
+    const toggle = method === 'PUT' && /^\/actions\/workflows\/[\w.-]+\/(enable|disable)$/.test(r);
+    const remove = method === 'DELETE' && /^\/actions\/runs\/\d+$/.test(r);
+    if (!read && !start && !toggle && !remove) throw Error('Not a CI route a plugin may use: ' + method + ' ' + r);
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
     const path = r.startsWith('/org/') ? '/orgs/' + enc(remote.org) + r.slice(4) : '/repos/' + enc(remote.org) + '/' + enc(remote.repo) + r;

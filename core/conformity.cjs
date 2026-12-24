@@ -76,7 +76,15 @@ async function check(dir, git) {
   add('contract', await exists(path.join(dir, 'ci', 'ci.yml')));
   let pipeline = '';
   for (const f of L.pipelines) if (/^# corral-pipeline/m.test((await readText(path.join(dir, ...f.split('/')))) || '')) { pipeline = f; break; }
-  add('pipeline', !!pipeline, pipeline || L.pipelines[0]);
+  // a GitHub-style pipeline runs the version-sync written beside it: missing or older than this Corral, regenerate
+  let syncDetail = '';
+  if (pipeline && /version-sync\.bundle/.test((await readText(path.join(dir, ...pipeline.split('/')))) || '')) {
+    const vs = await readText(path.join(dir, 'ci', 'lib', 'version-sync', 'version-sync.bundle'));
+    const want = await readText(path.join(__dirname, '..', 'data', 'pipeline', 'version-sync.js'));
+    if (vs === null) syncDetail = 'ci/lib/version-sync/version-sync.bundle missing';
+    else if (want !== null && vs.replace(/\r\n/g, '\n') !== want) syncDetail = 'ci/lib/version-sync/version-sync.bundle older than this Corral';
+  }
+  add('pipeline', !!pipeline && !syncDetail, syncDetail || pipeline || L.pipelines[0]);
   const legacy = await legacyWorkflows(dir);
   add('legacy-ci', legacy.length === 0, legacy.join(', '));
   const hook = (await readText(path.join(dir, '.git', 'hooks', 'pre-commit'))) || '';

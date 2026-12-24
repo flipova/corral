@@ -53,8 +53,8 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
       state: libs.inspectLib(current, id, forge).state,
     });
   }
-  // the script the `new version` job runs to write the version into the manifests (GitHub-style pipelines)
-  if (forge === 'github') {
+  // the script the `new version` job runs to write the version into the manifests (every forge)
+  {
     const current = await readFile(root, workflows.VERSION_SYNC_FILE);
     const content = workflows.versionSyncScript();
     files.push({ path: workflows.VERSION_SYNC_FILE, current, content, state: current === null ? 'missing' : current.replace(/\r\n/g, '\n') === content ? 'current' : 'outdated' });
@@ -62,35 +62,19 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
   return files;
 }
 
+/**
+ * The manifests of a clone brought to a version, for a review before writing: the same code as the `new version` job
+ * of the pipelines (data/pipeline/version-sync.js: Corral's version-sync and the updaters of release-please), so what
+ * Corral proposes here is what the pipeline commits. { changes: [{ path, from, to, content, current }], skipped }.
+ */
 async function manifestPlan(root, tag) {
   const parts = splitTag(tag);
   if (!parts) throw Error('Enter a SemVer version.');
-  const [versions, ecosystem] = await Promise.all([
-    import('../services/version-sync.mjs'),
-    import('../services/release-kinds.mjs'),
-  ]);
-  const { kind } = ecosystem.detectKind(await fs.readdir(root));
-  const reads = new Map();
-  const plan = await versions.planVersionSync(
-    kind,
-    parts.version,
-    async name => {
-      if (!reads.has(name)) reads.set(name, await readFile(root, name));
-      return reads.get(name);
-    },
-    async name => {
-      try {
-        const directory = name && name !== '.' ? await inside(root, name) : root;
-        return (await fs.readdir(directory, { withFileTypes: true }))
-          .filter(entry => entry.isDirectory())
-          .map(entry => entry.name);
-      } catch (error) {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return [];
-        throw error;
-      }
-    },
-  );
-  return { ...plan, changes: plan.changes.map(change => ({ ...change, current: reads.get(change.path) })) };
+  const bundle = require('../data/pipeline/version-sync.js');
+  const r = await bundle.syncAll(root, parts.version, { dry: true });
+  const changes = [];
+  for (const c of r.changes) changes.push({ ...c, from: c.from || '·', current: await readFile(root, c.path) });
+  return { kind: r.kind, declared: r.declared, changes, skipped: r.skipped || [] };
 }
 
 async function projectStarter(root) {
