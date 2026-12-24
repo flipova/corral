@@ -2657,11 +2657,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (!config.pattern.test(name) || !config.SCOPES.starter.includes(kind)) throw Error(t('Not a starter file: ', 'Pas un fichier du dossier de départ : ') + name);
         const file = path.join(w.starter, name);
         if (!await starter.exists(file)) { await fs.writeFile(file, newFileText(kind), { flag: 'wx' }); await record?.('Created ' + name + ' in the starter'); }
-        await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+        await require('./core/form-editor.cjs').openForm(vscode.Uri.file(file));
         await postStarterFiles();
         break;
       }
-      case 'starter:open': { const w = needStarter(); const file = path.join(w.starter, ...String(m.file || '').split('/')); if (!['product.organization.json', 'legal/profile.json'].includes(m.file)) throw Error('?'); if (await starter.exists(file)) await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false }); else { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, newFileText(m.file === 'legal/profile.json' ? 'legal' : 'organization'), { flag: 'wx' }); await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false }); } await postStarterFiles(); break; }
+      case 'starter:open': { const w = needStarter(); const file = path.join(w.starter, ...String(m.file || '').split('/')); if (!['product.organization.json', 'legal/profile.json'].includes(m.file)) throw Error('?'); if (await starter.exists(file)) await require('./core/form-editor.cjs').openForm(vscode.Uri.file(file)); else { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, newFileText(m.file === 'legal/profile.json' ? 'legal' : 'organization'), { flag: 'wx' }); await require('./core/form-editor.cjs').openForm(vscode.Uri.file(file)); } await postStarterFiles(); break; }
       // ---- assets pack
       case 'pack:status': await postPack(); break;
       case 'pack:create': await act(createPack); break;

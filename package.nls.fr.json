@@ -61,5 +61,8 @@
   "cmd.pluginsRefresh": "Relire les plugins",
   "cmd.pluginRun": "Lancer une commande de plugin",
   "cfg.pluginWindows": "Ouvrir les tableaux et graphes des plugins dans des onglets à part (déplaçables, épinglables, dans une fenêtre séparée ou dans la barre latérale). Désactivé : par-dessus le panneau Corral.",
-  "cfg.fetchMinutes": "Minutes entre deux `git fetch --prune` silencieux de chaque clone activé de la flotte (l’écran Dépôts suit). 0 : jamais."
+  "cfg.fetchMinutes": "Minutes entre deux `git fetch --prune` silencieux de chaque clone activé de la flotte (l’écran Dépôts suit). 0 : jamais.",
+  "form.name": "Formulaire Corral",
+  "form.open": "Ouvrir en formulaire",
+  "form.json": "Éditer en JSON"
 }

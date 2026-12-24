@@ -18,14 +18,39 @@
           "claude-sonnet-5-5"
         ]
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "provider",
+      "x-keys": [
+        "anthropic",
+        "openai",
+        "gemini",
+        "mistral"
+      ],
+      "additionalProperties": {
+        "description": "Models offered by this provider.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
     },
     "selected": {
       "description": "Provider → model used, taken from its list.",
       "default": {
         "anthropic": "claude-sonnet-5-5"
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "provider",
+      "x-keys": [
+        "anthropic",
+        "openai",
+        "gemini",
+        "mistral"
+      ],
+      "additionalProperties": {
+        "description": "Model used for this provider, taken from its list.",
+        "type": "string"
+      }
     }
   }
 }

@@ -1,0 +1,280 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral-plugin.json",
+  "description": "The manifest of a Corral plugin: who it is, what it may use, its commands and where they appear.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "description": "Lowercase letters, digits and dashes (2 to 40): the name of its folder.",
+      "default": "",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,39}$"
+    },
+    "name": {
+      "description": "Name shown.",
+      "default": "",
+      "type": "string"
+    },
+    "version": {
+      "description": "SemVer version.",
+      "default": "1.0.0",
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[\\w.]+)?$"
+    },
+    "description": {
+      "description": "What it does, in a few sentences.",
+      "default": "",
+      "type": "string"
+    },
+    "author": {
+      "description": "Who maintains it.",
+      "default": "",
+      "type": "string"
+    },
+    "main": {
+      "description": "Its code: a .cjs or .js file of the plugin.",
+      "default": "index.cjs",
+      "type": "string",
+      "pattern": "^[\\w./-]+\\.c?js$"
+    },
+    "engines": {
+      "description": "Versions of Corral it runs on.",
+      "default": {
+        "corral": ">=3.0.0"
+      },
+      "type": "object",
+      "properties": {
+        "corral": {
+          "description": "Range: >=3.0.0, ^3.1.0, 3.x.",
+          "default": ">=3.0.0",
+          "type": "string"
+        }
+      }
+    },
+    "permissions": {
+      "description": "What it may use; Corral asks before granting.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "enum": [
+          "process",
+          "network",
+          "files",
+          "corral",
+          "connectors",
+          "vault",
+          "forge",
+          "secrets"
+        ]
+      }
+    },
+    "contributes": {
+      "description": "Its commands and where they appear.",
+      "default": {
+        "commands": []
+      },
+      "type": "object",
+      "properties": {
+        "commands": {
+          "description": "The commands of the plugin (at least one).",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Function exported by main.",
+                "default": "",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "description": "Name shown.",
+                "default": "",
+                "type": "string"
+              },
+              "description": {
+                "description": "What it does.",
+                "default": "",
+                "type": "string"
+              },
+              "hidden": {
+                "description": "Called by its views only, not listed.",
+                "default": false,
+                "type": "boolean"
+              },
+              "args": {
+                "description": "Fields asked before it runs (none: it runs at once).",
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "Name of the argument.",
+                      "default": "",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Label of the field.",
+                      "default": "",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "Kind of field.",
+                      "default": "text",
+                      "enum": [
+                        "text",
+                        "number",
+                        "select",
+                        "boolean",
+                        "password",
+                        "repo"
+                      ]
+                    },
+                    "value": {
+                      "description": "Value proposed.",
+                      "default": "",
+                      "type": "string"
+                    },
+                    "placeholder": {
+                      "description": "Hint shown in the empty field.",
+                      "default": "",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ]
+          }
+        },
+        "actions": {
+          "description": "Buttons in the screens of Corral, each running a command.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Name of the button.",
+                "default": "",
+                "type": "string"
+              },
+              "slot": {
+                "description": "Where it appears.",
+                "default": "home",
+                "enum": [
+                  "vault.publish",
+                  "fleet",
+                  "repo.tools",
+                  "repo.ci",
+                  "repo.runners",
+                  "branches.commit",
+                  "branches.ref",
+                  "branches.drop",
+                  "docs",
+                  "releases",
+                  "security",
+                  "home"
+                ]
+              },
+              "command": {
+                "description": "Command it runs (declared in commands).",
+                "default": "",
+                "type": "string"
+              },
+              "title": {
+                "description": "Label of the button.",
+                "default": "",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "slot",
+              "command"
+            ]
+          }
+        }
+      }
+    },
+    "l10n": {
+      "description": "Language → the translated texts.",
+      "default": {},
+      "type": "object",
+      "x-key": "language",
+      "x-keys": [
+        "fr"
+      ],
+      "additionalProperties": {
+        "description": "Texts in this language.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Name.",
+            "default": "",
+            "type": "string"
+          },
+          "description": {
+            "description": "Description.",
+            "default": "",
+            "type": "string"
+          },
+          "commands": {
+            "description": "Command id → its title and description.",
+            "default": {},
+            "type": "object",
+            "x-key": "command",
+            "additionalProperties": {
+              "description": "Texts of this command.",
+              "type": "object",
+              "properties": {
+                "title": {
+                  "description": "Title.",
+                  "default": "",
+                  "type": "string"
+                },
+                "description": {
+                  "description": "Description.",
+                  "default": "",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "actions": {
+            "description": "Action id → its label.",
+            "default": {},
+            "type": "object",
+            "x-key": "action",
+            "additionalProperties": {
+              "description": "Label.",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "version",
+    "main",
+    "contributes"
+  ]
+}

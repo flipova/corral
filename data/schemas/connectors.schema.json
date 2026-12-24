@@ -1,0 +1,192 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.connectors.json",
+  "description": "Where Corral sends documents, reports, messages and its history (Connectors screen). No secret here: passwords and tokens stay in VS Code.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "connectors": {
+      "description": "Connector → its settings (written by the Connectors screen).",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "s3": {
+          "description": "MinIO, Garage, SeaweedFS, Ceph, AWS S3, Cloudflare R2, Scaleway, OVHcloud, Backblaze B2: the outputs of Corral (documents, reports) in a bucket.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "preset": {
+              "description": "Service",
+              "default": "minio",
+              "enum": [
+                "minio",
+                "garage",
+                "seaweedfs",
+                "ceph",
+                "aws",
+                "r2",
+                "scaleway",
+                "ovh",
+                "backblaze",
+                "other"
+              ]
+            },
+            "endpoint": {
+              "description": "Endpoint (https://…)",
+              "default": "",
+              "type": "string"
+            },
+            "region": {
+              "description": "Region",
+              "default": "us-east-1",
+              "type": "string"
+            },
+            "bucket": {
+              "description": "Bucket",
+              "default": "",
+              "type": "string"
+            },
+            "prefix": {
+              "description": "Folder in the bucket",
+              "default": "corral/",
+              "type": "string"
+            },
+            "pathStyle": {
+              "description": "Path-style addresses",
+              "default": "yes",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "accessKey": {
+              "description": "Access key",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "webdav": {
+          "description": "A folder of Nextcloud, ownCloud or any WebDAV server for the outputs of Corral.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "Folder URL (…/remote.php/dav/files/<user>/Corral)",
+              "default": "",
+              "type": "string"
+            },
+            "user": {
+              "description": "User",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "chat": {
+          "description": "Mattermost, Rocket.Chat, Slack, Discord, Microsoft Teams (incoming webhook) or Matrix: messages from Corral.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "service": {
+              "description": "Service",
+              "default": "mattermost",
+              "enum": [
+                "mattermost",
+                "rocketchat",
+                "slack",
+                "discord",
+                "teams",
+                "matrix"
+              ]
+            },
+            "homeserver": {
+              "description": "Matrix: homeserver (https://…)",
+              "default": "",
+              "type": "string"
+            },
+            "room": {
+              "description": "Matrix: room id (!…:server)",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "webhook": {
+          "description": "An event of Corral as JSON to n8n, Node-RED, Activepieces, Huginn or any URL.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "Webhook URL",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "bookstack": {
+          "description": "The consolidated documentation of a repository as a page of a book.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "BookStack URL",
+              "default": "",
+              "type": "string"
+            },
+            "book": {
+              "description": "Book id",
+              "default": "",
+              "type": "string"
+            },
+            "tokenId": {
+              "description": "Token id",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "outline": {
+          "description": "The consolidated documentation of a repository as a document of a collection.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "Outline URL",
+              "default": "https://app.getoutline.com",
+              "type": "string"
+            },
+            "collection": {
+              "description": "Collection id",
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "loki": {
+          "description": "The history of Corral (who did what, when) as log lines.",
+          "default": {},
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "Loki URL",
+              "default": "",
+              "type": "string"
+            },
+            "user": {
+              "description": "User (basic auth, optional)",
+              "default": "",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

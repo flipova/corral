@@ -52,7 +52,22 @@
       "default": {
         "test": "make check"
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "task",
+      "x-keys": [
+        "install",
+        "lint",
+        "format",
+        "typecheck",
+        "test",
+        "build",
+        "audit",
+        "start"
+      ],
+      "additionalProperties": {
+        "description": "Command of this task.",
+        "type": "string"
+      }
     }
   }
 }

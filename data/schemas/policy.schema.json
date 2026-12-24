@@ -27,7 +27,33 @@
         "write": [],
         "read": []
       },
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "admin": {
+          "description": "Accounts that may do everything, including the settings of the fleet.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "write": {
+          "description": "Accounts that may change repositories (commit, branch, release).",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "read": {
+          "description": "Accounts that may only look.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "github": {
       "description": "true: the level comes from the permission GitHub gives the account on the repository (admin, maintain → write…).",
@@ -40,7 +66,22 @@
         "required": 0,
         "ttlMinutes": 60
       },
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "required": {
+          "description": "Approvals a sensitive action needs before it runs (0 to 3).",
+          "default": 0,
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "ttlMinutes": {
+          "description": "Minutes an approval stays valid.",
+          "default": 60,
+          "type": "number",
+          "minimum": 1
+        }
+      }
     },
     "deny": {
       "description": "Commands nobody may run, e.g. \"repos migrate\".",
@@ -53,7 +94,16 @@
     "require": {
       "description": "A command and the level it needs, e.g. { \"release run\": \"admin\" }.",
       "default": {},
-      "type": "object"
+      "type": "object",
+      "x-key": "command",
+      "additionalProperties": {
+        "description": "Level needed to run this command.",
+        "enum": [
+          "read",
+          "write",
+          "admin"
+        ]
+      }
     },
     "remote": {
       "description": "Level needed for any action that changes the forge.",
@@ -71,7 +121,27 @@
         "maxMB": 10,
         "keep": 5
       },
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "maxLines": {
+          "description": "Lines before the log rotates.",
+          "default": 10000,
+          "type": "number",
+          "minimum": 100
+        },
+        "maxMB": {
+          "description": "Megabytes before the log rotates.",
+          "default": 10,
+          "type": "number",
+          "minimum": 1
+        },
+        "keep": {
+          "description": "Old logs kept.",
+          "default": 5,
+          "type": "number",
+          "minimum": 0
+        }
+      }
     }
   }
 }

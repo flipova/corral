@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.vault-template.json",
+  "description": "The keys each repository needs, per environment, without any value (vault-template plugin); the values are typed in the Vault screen.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "shared": {
+      "description": "Keys with one value for the whole organization.",
+      "default": {},
+      "type": "object",
+      "x-key": "key",
+      "additionalProperties": {
+        "description": "A key of the vault.",
+        "type": "object",
+        "properties": {
+          "envs": {
+            "description": "Environments that need it.",
+            "default": [
+              "dev",
+              "staging",
+              "prod"
+            ],
+            "type": "array",
+            "items": {
+              "enum": [
+                "dev",
+                "staging",
+                "prod"
+              ]
+            }
+          },
+          "secret": {
+            "description": "A secret (masked, published as a secret of the forge) rather than a plain variable.",
+            "default": false,
+            "type": "boolean"
+          },
+          "note": {
+            "description": "What it is and where to get it.",
+            "default": "",
+            "type": "string"
+          },
+          "url": {
+            "description": "Page where the value is found.",
+            "default": "",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "repos": {
+      "description": "Repository → its own keys.",
+      "default": {},
+      "type": "object",
+      "x-key": "repository",
+      "additionalProperties": {
+        "description": "The keys of this repository.",
+        "type": "object",
+        "x-key": "key",
+        "additionalProperties": {
+          "description": "A key of the vault.",
+          "type": "object",
+          "properties": {
+            "envs": {
+              "description": "Environments that need it.",
+              "default": [
+                "dev",
+                "staging",
+                "prod"
+              ],
+              "type": "array",
+              "items": {
+                "enum": [
+                  "dev",
+                  "staging",
+                  "prod"
+                ]
+              }
+            },
+            "secret": {
+              "description": "A secret (masked, published as a secret of the forge) rather than a plain variable.",
+              "default": false,
+              "type": "boolean"
+            },
+            "note": {
+              "description": "What it is and where to get it.",
+              "default": "",
+              "type": "string"
+            },
+            "url": {
+              "description": "Page where the value is found.",
+              "default": "",
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

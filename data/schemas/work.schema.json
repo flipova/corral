@@ -33,7 +33,12 @@
         "feat": "A new capability for the users (minor version).",
         "fix": "A defect corrected, behaviour as intended (patch version)."
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "type",
+      "additionalProperties": {
+        "description": "When to use this type of branch.",
+        "type": "string"
+      }
     },
     "typeByLabel": {
       "description": "Ticket label → branch type, when work starts from a ticket.",
@@ -42,7 +47,12 @@
         "enhancement": "feat",
         "documentation": "docs"
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "label",
+      "additionalProperties": {
+        "description": "Type of branch for a ticket with this label.",
+        "type": "string"
+      }
     },
     "labels": {
       "description": "Labels Corral puts on tickets as work moves on.",
@@ -50,7 +60,19 @@
         "inProgress": "status: in progress",
         "inReview": "status: in review"
       },
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "inProgress": {
+          "description": "Label put on a ticket when a branch starts from it.",
+          "default": "status: in progress",
+          "type": "string"
+        },
+        "inReview": {
+          "description": "Label put on a ticket when its pull request opens.",
+          "default": "status: in review",
+          "type": "string"
+        }
+      }
     },
     "reviewers": {
       "description": "Accounts asked to review every pull request.",
@@ -91,7 +113,15 @@
           "ci/"
         ]
       },
-      "type": "object"
+      "type": "object",
+      "x-key": "label",
+      "additionalProperties": {
+        "description": "Paths or globs of this area.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
     },
     "sizes": {
       "description": "Thresholds in changed lines for the size labels (increasing numbers).",

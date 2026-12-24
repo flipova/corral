@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.plugins.json",
+  "description": "The plugins of the fleet: which are on, at which version, from where, with which permissions (written by Corral when a plugin is installed or allowed).",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "plugins": {
+      "description": "Plugin id → its state.",
+      "default": {},
+      "type": "object",
+      "x-key": "plugin",
+      "additionalProperties": {
+        "description": "State of this plugin.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "description": "The plugin runs (false: installed, kept off).",
+            "default": true,
+            "type": "boolean"
+          },
+          "version": {
+            "description": "Version allowed; another version asks again.",
+            "default": "",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Where it was installed from (the catalog, a folder, a repository).",
+            "default": "",
+            "type": "string"
+          },
+          "integrity": {
+            "description": "Fingerprint of its files when it was allowed: a change asks again.",
+            "default": "",
+            "type": "string"
+          },
+          "permissions": {
+            "description": "Permissions granted.",
+            "default": [],
+            "type": "array",
+            "items": {
+              "enum": [
+                "process",
+                "network",
+                "files",
+                "corral",
+                "connectors",
+                "vault",
+                "forge",
+                "secrets"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

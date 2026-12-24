@@ -31,7 +31,22 @@
       "commands": {
         "description": "Task → command: install, lint, format, test, build, audit…",
         "default": {},
-        "type": "object"
+        "type": "object",
+        "x-key": "task",
+        "x-keys": [
+          "install",
+          "lint",
+          "format",
+          "typecheck",
+          "test",
+          "build",
+          "audit",
+          "start"
+        ],
+        "additionalProperties": {
+          "description": "Command of this task.",
+          "type": "string"
+        }
       },
       "setup": {
         "description": "Commands of the pipeline that install the toolchain.",
@@ -57,10 +72,6 @@
           "none"
         ]
       }
-    },
-    "required": [
-      "markers",
-      "commands"
-    ]
+    }
   }
 }

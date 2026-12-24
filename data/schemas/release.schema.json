@@ -46,6 +46,51 @@
       "description": "For a declared registry: the package name there.",
       "default": "my-package",
       "type": "string"
+    },
+    "versionFiles": {
+      "description": "Other files the new version job writes the version into, beside the manifests it finds by itself.",
+      "default": [
+        {
+          "path": "docs/install.md",
+          "type": "generic"
+        }
+      ],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "description": "Path of the file, from the root of the repository.",
+            "default": "",
+            "type": "string"
+          },
+          "type": {
+            "description": "How the version is found: generic (lines marked x-release-please-version), json, yaml, toml (with jsonpath), xml (with xpath).",
+            "default": "generic",
+            "enum": [
+              "generic",
+              "json",
+              "yaml",
+              "toml",
+              "xml"
+            ]
+          },
+          "jsonpath": {
+            "description": "For json, yaml and toml: where the version is.",
+            "default": "$.version",
+            "type": "string"
+          },
+          "xpath": {
+            "description": "For xml: where the version is.",
+            "default": "//project/version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ]
+      }
     }
   }
 }

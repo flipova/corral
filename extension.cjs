@@ -1307,6 +1307,7 @@ function activate(context) {
     vscode.commands.executeCommand('setContext', 'corral.vaultOpen', !!state.vault.unlocked);
   });
   const run = line => host.execute(line, (text, tone) => (tone === 'bad' ? vscode.window.showErrorMessage(text) : undefined));
+  context.subscriptions.push(...require('./core/form-editor.cjs').register(context));
   context.subscriptions.push(
     launcher, sidebar, host,
     vscode.window.registerTerminalProfileProvider('corral.terminal', { provideTerminalProfile: () => new vscode.TerminalProfile({ name: 'Corral', pty: host.pseudoterminal(), iconPath: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral.svg') }) }),

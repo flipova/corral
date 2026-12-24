@@ -38,7 +38,7 @@ async function studio(dir,m,storage,send) {
       const content=JSON.stringify(config.templateFor(kind,require('./lang.cjs').isFr()?'fr':'en'),null,2)+'\n';
       await require('node:fs/promises').writeFile(file,content,{flag:'wx'}).catch(e=>{ if(e.code!=='EEXIST') throw e; });
     }
-    await win.showTextDocument(Uri.file(file),{preview:false,viewColumn:vscode.ViewColumn.Beside});
+    await require('./form-editor.cjs').openForm(Uri.file(file),vscode.ViewColumn.Beside);
     return true;
   }
   if(m.type==='vaultList'||m.type==='vaultChange') {

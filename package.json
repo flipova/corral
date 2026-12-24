@@ -196,6 +196,18 @@
         "title": "%cmd.pluginRun%",
         "category": "%category%",
         "icon": "$(play)"
+      },
+      {
+        "command": "corral.openAsForm",
+        "title": "%form.open%",
+        "category": "Corral",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "corral.openAsJson",
+        "title": "%form.json%",
+        "category": "Corral",
+        "icon": "$(json)"
       }
     ],
     "configuration": {
@@ -456,6 +468,14 @@
         {
           "command": "corral.pluginRun",
           "when": "false"
+        },
+        {
+          "command": "corral.openAsForm",
+          "when": "(resourceFilename =~ /^(corral\\..+\\.json|corral-plugin\\.json|product\\.organization\\.json)$/ || resourcePath =~ /[\\\\/]legal[\\\\/]profile\\.json$/) && !activeCustomEditorId"
+        },
+        {
+          "command": "corral.openAsJson",
+          "when": "activeCustomEditorId == corral.form"
         }
       ],
       "explorer/context": [
@@ -475,6 +495,16 @@
           "command": "corral.attach",
           "when": "activeWebviewPanelId == 'corral.workspace'",
           "group": "navigation@2"
+        },
+        {
+          "command": "corral.openAsForm",
+          "when": "(resourceFilename =~ /^(corral\\..+\\.json|corral-plugin\\.json|product\\.organization\\.json)$/ || resourcePath =~ /[\\\\/]legal[\\\\/]profile\\.json$/) && !activeCustomEditorId",
+          "group": "navigation"
+        },
+        {
+          "command": "corral.openAsJson",
+          "when": "activeCustomEditorId == corral.form",
+          "group": "navigation"
         }
       ]
     },
@@ -639,6 +669,51 @@
           "**/legal/profile.json"
         ],
         "url": "./data/schemas/legal.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.plugins.json"
+        ],
+        "url": "./data/schemas/plugins.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.vault-template.json"
+        ],
+        "url": "./data/schemas/vault-template.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral-plugin.json"
+        ],
+        "url": "./data/schemas/plugin.schema.json"
+      },
+      {
+        "fileMatch": [
+          "**/corral.connectors.json"
+        ],
+        "url": "./data/schemas/connectors.schema.json"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "corral.form",
+        "displayName": "%form.name%",
+        "selector": [
+          {
+            "filenamePattern": "**/corral.*.json"
+          },
+          {
+            "filenamePattern": "**/corral-plugin.json"
+          },
+          {
+            "filenamePattern": "**/product.organization.json"
+          },
+          {
+            "filenamePattern": "**/legal/profile.json"
+          }
+        ],
+        "priority": "default"
       }
     ]
   },
