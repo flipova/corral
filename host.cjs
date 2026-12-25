@@ -430,7 +430,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       if (!known.has(name.toLowerCase()) && /^[A-Za-z0-9._-]+$/.test(name)) names.push(name);
     }
     if (!names.length) return;
-    await withFileLock(where.repos, async () => starter.writeAtomic(where.repos, (((await starter.readText(where.repos)) || '').replace(/\n?$/, '\n')) + names.join('\n') + '\n'));
+    await writeRepos(text => {
+      let cur = text;
+      for (const name of names) {
+        if (!starter.repos(cur).some(r => r.name.toLowerCase() === name.toLowerCase())) cur = starter.edit.add(cur, name).text;
+      }
+      return { text: cur, changed: cur !== text };
+    });
     await scanFleet();
     post({ type: 'toast', tone: 'info', text: t('Added to repos.txt: ', 'Ajouté à repos.txt : ') + names.join(', ') });
   }
@@ -462,14 +468,37 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return forge.cloneUrl(fw, name);
   }
 
-  /** Changes repos.txt from its current text (read again under the lock shared with the CLI). */
+  /** Read an optional dependency map; a missing file is normal, other I/O errors are not. */
+  const readDependencyMap = file => fs.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+
+  /** Write both inventory files under the repos.txt lock. Restore the first if the second write fails. */
+  async function writeInventory(w, before, repos, depsBefore, depsAfter) {
+    const file = path.join(w.starter, ecosystem.FILE);
+    if (depsAfter !== depsBefore) await starter.writeAtomic(file, depsAfter);
+    try {
+      if (repos !== before) await starter.writeAtomic(w.repos, repos);
+    } catch (e) {
+      if (depsAfter !== depsBefore) {
+        try {
+          if (depsBefore === null) await fs.rm(file, { force: true });
+          else await starter.writeAtomic(file, depsBefore);
+        } catch (restore) { throw Error(e.message + '; cannot restore ' + ecosystem.FILE + ': ' + restore.message); }
+      }
+      throw e;
+    }
+  }
+
+  /** Changes repos.txt and keeps an existing dependency map aligned, under the same lock. */
   async function writeRepos(fn) {
     const w = needStarter();
     return withFileLock(w.repos, async () => {
       const text = (await starter.readText(w.repos)) || '';
       const r = fn(text);
-      if (r.changed) await starter.writeAtomic(w.repos, r.text);
-      return r.changed;
+      const next = r.changed ? r.text : text;
+      const deps = w.simple ? null : await readDependencyMap(path.join(w.starter, ecosystem.FILE));
+      const synced = deps === null ? null : ecosystem.syncMembership(deps, text, next);
+      await writeInventory(w, text, next, deps, synced?.text ?? deps);
+      return r.changed || !!synced?.added.length || !!synced?.removed.length;
     });
   }
 
@@ -1825,21 +1854,28 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async ecosystem(a, { out }) {
       const w = needStarter();
       const file = path.join(w.starter, ecosystem.FILE);
-      let deps = await starter.readText(file);
-      let repos = (await starter.readText(w.repos)) || '';
-      if (deps === null) {
-        // a first file from repos.txt: every repository, no dependency yet, to fill in
-        deps = '# The ecosystem: one repository per line, in release order. [deps=a, b] [kind=library|service|app|site|tool|content|other]\n' + starter.repos(repos).filter(r => r.kind === 'repo').map(r => r.name).join('\n') + '\n';
-        await starter.writeAtomic(file, deps);
-        out(t('Written: ', 'Écrit : ') + ecosystem.FILE + t(' (add the dependencies, then run it again)', ' (ajoutez les dépendances, puis relancez)'), 'ok');
-      }
-      if (a.flags.fix) {
-        const r = ecosystem.reorder(deps, repos);
-        await starter.writeAtomic(file, r.deps); await starter.writeAtomic(w.repos, r.repos);
-        deps = r.deps; repos = r.repos;
-        out(t('Both files are in release order.', 'Les deux fichiers sont dans l’ordre de release.'), 'ok');
-        await scanFleet();
-      }
+      const { deps, repos } = await withFileLock(w.repos, async () => {
+        const before = await readDependencyMap(file);
+        const listed = (await starter.readText(w.repos)) || '';
+        let deps = before ?? '# The ecosystem: one repository per line, in release order. [deps=a, b] [kind=library|service|app|site|tool|content|other]\n' + starter.repos(listed).map(r => r.name).join('\n') + '\n';
+        let repos = listed;
+        if (a.flags.fix) {
+          const repair = ecosystem.addMissing(deps, repos);
+          const checked = ecosystem.check(repair.text, repos);
+          if (checked.problems.length) throw Error(checked.problems.join('\n'));
+          deps = repair.text;
+          if (checked.warnings.length) {
+            const ordered = ecosystem.reorder(deps, repos);
+            deps = ordered.deps; repos = ordered.repos;
+          }
+          if (repair.added.length) out(t('Added without dependencies: ', 'Ajoutés sans dépendances : ') + repair.added.join(', '), 'ok');
+        }
+        await writeInventory(w, listed, repos, before, deps);
+        if (before === null) out(t('Written: ', 'Écrit : ') + ecosystem.FILE + t(' (review the dependencies)', ' (vérifiez les dépendances)'), 'ok');
+        if (a.flags.fix) out(t('Both files are in release order.', 'Les deux fichiers sont dans l’ordre de release.'), 'ok');
+        return { deps, repos };
+      });
+      if (a.flags.fix) await scanFleet();
       const env = envfile.parse(envText);
       const m = ecosystem.model(deps, repos, { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
       for (const p of m.problems) out(p, 'bad');
