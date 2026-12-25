@@ -177,7 +177,7 @@ export function allSteps(contract) {
  * the repository: they belong to the first track. The other top-level keys are those of version 2.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML
-function parseV3(doc, text) {
+function parseV3(doc, text, loose = false) {
     const problems = [];
     if (doc.steps !== undefined)
         problems.push('"steps" goes inside a track in version 3: tracks: { main: { steps: … } }');
@@ -239,11 +239,11 @@ function parseV3(doc, text) {
         });
     }
     const { environments, environment, runtimes, dependencies } = parseTop(doc, problems);
-    if (problems.length)
+    if (problems.length && !(loose && stages.length))
         throw new ContractError(problems);
     const first = stages[0];
     // steps / tracks: the first track, for the readers that look at one track (the pipeline of a single track, the security steps)
-    return { version: CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps: first.steps, ...(first.lanes ? { tracks: first.lanes } : {}), stages, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(dependencies ? { dependencies } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text) };
+    return { version: CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps: first.steps, ...(first.lanes ? { tracks: first.lanes } : {}), stages, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(dependencies ? { dependencies } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text), ...(problems.length ? { problems } : {}) };
 }
 /** The top-level keys every format shares: kind, environments, image / env / services, runtimes, dependencies. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML
@@ -304,7 +304,8 @@ export function upgradeContract(text) {
     if (c.version === CONTRACT_VERSION) return String(text);
     return writeContract(c.steps, { ...keepTop(c), tracks: c.tracks, stages: undefined, version: CONTRACT_VERSION });
 }
-export function parseContract(text, { legacy = false } = {}) {
+/** `loose`: a contract with problems is given back with them (`problems`) as long as its tracks can be read, to show it; never to generate from it. */
+export function parseContract(text, { legacy = false, loose = false } = {}) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML: every field is checked below
     let doc;
     try {
@@ -317,7 +318,7 @@ export function parseContract(text, { legacy = false } = {}) {
     if (!doc || typeof doc !== 'object' || Array.isArray(doc))
         throw new ContractError([`${CONTRACT_FILE} must be a mapping with "version" and "steps"`]);
     if (doc.version === CONTRACT_VERSION)
-        return parseV3(doc, text);
+        return parseV3(doc, text, loose);
     if (!legacy && LEGACY_VERSIONS.includes(doc.version))
         throw new LegacyContractError(doc.version);
     if (!LEGACY_VERSIONS.includes(doc.version))
@@ -654,11 +655,13 @@ export const hasSecurity = (contract) => STEPS.some((s) => s.stage === 'security
 export function renderSecuritySteps(contract) {
     return STEPS.filter((s) => s.stage === 'security').flatMap((s) => renderStep(s.id, contract.steps[s.id])).join('\n');
 }
-/** The steps of the verify job (all but install, which belongs to the setup), as workflow text. */
+/** The steps renderInstall writes (the setup of every job that builds): never written a second time among the checks. */
+const SETUP_STEPS = ['access', 'install', 'update'];
+/** The steps of the verify job (all but the setup), as workflow text. */
 export function renderVerifySteps(contract) {
     const lines = [];
     for (const { id, stage } of STEPS)
-        if (id !== 'install' && id !== 'access' && stage === 'verify')
+        if (!SETUP_STEPS.includes(id) && stage === 'verify')
             lines.push(...renderStep(id, contract.steps[id]));
     if (!lines.some((l) => l.startsWith('      - name:')))
         lines.push('      - name: nothing declared', '        run: \'echo "::warning::ci/ci.yml declares no check: nothing proves this code fit to ship"\'');
@@ -720,7 +723,7 @@ export const renderBuildGitlab = (contract) => renderStepGitlab('build', contrac
 export function renderVerifyStepsGitlab(contract) {
     const lines = [];
     for (const { id, stage } of STEPS)
-        if (id !== 'install' && id !== 'access' && stage === 'verify')
+        if (!SETUP_STEPS.includes(id) && stage === 'verify')
             lines.push(...renderStepGitlab(id, contract.steps[id]));
     if (!lines.some((l) => l.startsWith('    - ')))
         lines.push('    - \'echo "WARNING: ci/ci.yml declares no check: nothing proves this code fit to ship"\'');

@@ -948,6 +948,32 @@
       pos[n.id] = g.pos[n.id] || [r * (W + GX), (top[n.group] || 0) + (labelled ? PAD + 12 : 0) + slot[k] * (H + GY)];
       slot[k]++;
     }
+    // rows: one job per row, its steps from left to right, so a long pipeline stays readable; the small jobs of one level
+    // (two deliveries) stand side by side; the trigger is before the first row, the end after the last
+    if (g.layout === 'rows') {
+      const of = Object.fromEntries(g.nodes.map(n => [n.id, n.group]));
+      const jobs = g.groups.filter(x => x.label && g.nodes.some(n => n.group === x.id)).map(x => x.id);
+      const level = {}; const open = new Set();
+      const levelOf = id => { if (level[id] !== undefined) return level[id]; if (open.has(id)) return 0; open.add(id); level[id] = Math.max(-1, ...g.edges.filter(([a, b]) => of[b] === id && of[a] !== id && jobs.includes(of[a])).map(([a]) => levelOf(of[a]))) + 1; return level[id]; };
+      jobs.forEach(levelOf);
+      const count = id => g.nodes.filter(n => n.group === id).length;
+      const widest = Math.max(6, ...jobs.map(count));
+      const full = {}; let ry = 0;
+      for (const l of [...new Set(jobs.map(id => level[id]))].sort((a, b) => a - b)) {
+        const row = jobs.filter(id => level[id] === l);
+        const together = row.reduce((n, id) => n + count(id), 0) + row.length - 1 <= widest;
+        let x = 0;
+        for (const id of row) {
+          g.nodes.filter(n => n.group === id).sort((a, b) => rank[a.id] - rank[b.id]).forEach((n, i) => { full[n.id] = [x + i * (W + GX), ry]; });
+          if (together) x += count(id) * (W + GX) + PAD * 2; else ry += H + GY + PAD * 2 + 22;
+        }
+        if (together) ry += H + GY + PAD * 2 + 22;
+      }
+      const ends = Object.values(full);
+      if (ends.length) { full.trigger = [-(W + GX * 1.5), ends[0][1]]; const ly = Math.max(...ends.map(p => p[1])); full.end = [Math.max(...ends.filter(p => p[1] === ly).map(p => p[0])) + W + GX * 1.5, ly]; }
+      for (const n of g.nodes) pos[n.id] = g.pos[n.id] || full[n.id] || pos[n.id];
+      return { pos, W, H, PAD };
+    }
     // the trigger and the end sit in the middle of the height
     const mid = Math.max(0, (y - H) / 2 - 10);
     for (const id of ['trigger', 'end']) if (pos[id] && !g.pos[id]) pos[id] = [pos[id][0], mid];
@@ -1108,6 +1134,7 @@
         return el('g', { class: 'gv-group' + (g.pickGroup === x.id ? ' on' : '') + (g.dropGroup === x.id ? ' drop' : ''), 'data-group': x.id }, el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 8 }), el('text', { x: x0 + 10, y: y0 + 15 }, say(x.label) + (editable && x.at ? '  +' : '')));
       }));
     };
+    const boxOf = id => boxes.find(b => b.id === g.nodes.find(n => n.id === id)?.group);
     // wires: spread along the sides of the nodes, and routed around the nodes they would cross (CorralGraph.route)
     const drawWires = () => {
       const list = g.edges.filter(([a, b]) => P[a] && P[b]);
@@ -1121,6 +1148,12 @@
         const x1 = P[a][0] + W, y1 = P[a][1] + H / 2 + dy1, x2 = P[b][0], y2 = P[b][1] + H / 2 + dy2;
         const via = Object.keys(g.pos).every(id => !g.base?.[id] || g.pos[id] === g.base[id]) ? g.via?.[a + '>' + b] : null; // a node moved: the reserved slots no longer hold
         if (via?.length && G2.through) return el('path', { d: G2.through(x1, y1, via, x2, y2), class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
+        // rows: back to the start of a lower row, through the gap above its job
+        const into = g.layout === 'rows' && x2 < x1 + 24 && y2 > y1 + H ? boxOf(b) : null;
+        if (into) {
+          const r = 6, out = x1 + 16, back = into.x0 - 14, gap = into.y0 - 11;
+          return el('path', { d: `M${x1},${y1} H${out - r} Q${out},${y1} ${out},${y1 + r} V${gap - r} Q${out},${gap} ${out - r},${gap} H${back + r} Q${back},${gap} ${back},${gap + r} V${y2 - r} Q${back},${y2} ${back + r},${y2} H${x2}`, class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
+        }
         const boxes = all.filter(([id]) => id !== a && id !== b).map(([, bx]) => bx);
         const d = G2.route(x1, y1, x2, y2, boxes, lane);
         if (d.includes('Q')) lane = (lane + 1) % 5;
@@ -1198,7 +1231,7 @@
       if ((e.ctrlKey || e.metaKey) && e.key === 'z' && g.undo?.length) { e.preventDefault(); undo(); }
     });
     const undo = () => { const prev = g.undo.pop(); g.model = prev; graphCall(g, 'preview', { model: JSON.stringify(prev) }); };
-    const fit = () => { const box = svg.getBoundingClientRect(); const xs = Object.values(P).map(p => p[0]), ys = Object.values(P).map(p => p[1]); if (!xs.length || !box.width) return; const w = Math.max(...xs) + W - Math.min(...xs) + 60, hh = Math.max(...ys) + H - Math.min(...ys) + 80; g.zoom = Math.min(1.4, Math.max(0.3, Math.min(box.width / w, box.height / hh))); g.pan = [30 - Math.min(...xs) * g.zoom, 40 - Math.min(...ys) * g.zoom]; apply(); };
+    const fit = () => { const box = svg.getBoundingClientRect(); const xs = Object.values(P).map(p => p[0]), ys = Object.values(P).map(p => p[1]); if (!xs.length || !box.width) return; const w = Math.max(...xs) + W - Math.min(...xs) + 100, hh = Math.max(...ys) + H - Math.min(...ys) + 80; g.zoom = Math.min(1.4, Math.max(0.3, Math.min(box.width / w, box.height / hh))); g.pan = [30 - Math.min(...xs) * g.zoom, 40 - Math.min(...ys) * g.zoom]; apply(); };
     const picked = g.nodes.find(n => n.id === g.pick);
     const pickedGroup = g.groups.find(x => x.id === g.pickGroup);
     const d = picked?.detail || {};

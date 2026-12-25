@@ -1,8 +1,11 @@
 name: node-install
-description: Installs the dependencies of a Node.js project. A scope can come from GitHub Packages, with the git URLs of corral.gitFallback when the registry refuses; package-lock.json is brought in step with package.json first (npm install, then npm ci).
+description: Installs the dependencies of a Node.js project and keeps the installed environment from one pipeline to the next (put back as it is when nothing changed, updated with only what changed otherwise). A scope can come from GitHub Packages, with the git URLs of corral.gitFallback when the registry refuses.
 inputs:
+  keep-environment:
+    description: "true: the installed environment is kept and put back (on your own runner: in its folders; on a GitHub machine: in the cache of the repository). false, or [fresh install] in the last commit message: installed from nothing"
+    default: "true"
   sync-lock:
-    description: "true: npm install, then npm ci; false: npm ci only"
+    description: "true: a package-lock.json behind package.json is brought in step for this run, with a warning; false: it fails"
     default: "true"
   working-directory:
     description: Folder holding package.json
@@ -19,16 +22,54 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Where the environment is kept
+      id: store
+      if: inputs.keep-environment != 'false'
+      shell: bash
+      env:
+        HOSTED: ${{ runner.environment != 'self-hosted' }}
+        LOCK: ${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory), format('{0}/package.json', inputs.working-directory)) }}
+        WHERE: ${{ inputs.working-directory }}
+      run: |
+        cat > "$RUNNER_TEMP/corral-env-store.cjs" <<'CORRAL_STORE'
+        #@include ../_shared/env-store.cjs
+        CORRAL_STORE
+        if [ "$HOSTED" = "true" ]; then
+          # a new machine each time: the store travels through the cache of the repository, refreshed at most once a day per lock
+          store="$RUNNER_TEMP/corral-env"; keep=2
+          name="corral-env-$RUNNER_OS-$RUNNER_ARCH-node$(node -p 'process.versions.node.split(".")[0]')-$(printf '%s' "$WHERE" | cksum | cut -d' ' -f1)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "key=$name-${LOCK:0:20}-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "lock=$name-${LOCK:0:20}-" >> "$GITHUB_OUTPUT"
+        else
+          # your own runner: a folder shared by its runners (CORRAL_ENV_STORE), else beside the work folders of this one
+          store="${CORRAL_ENV_STORE:-}"; keep=4
+          if [ -z "$store" ] || ! mkdir -p "$store" 2>/dev/null || ! [ -w "$store" ]; then store="$(dirname "$RUNNER_WORKSPACE")/_corral-env"; fi
+        fi
+        mkdir -p "$store"
+        { echo "CORRAL_ENV_STORE=$store"; echo "CORRAL_ENV_KEEP=$keep"; echo "CORRAL_ENV_TOOL=$RUNNER_TEMP/corral-env-store.cjs"; } >> "$GITHUB_ENV"
+        echo "path=$store" >> "$GITHUB_OUTPUT"
+    - name: The environment kept in the cache of the repository
+      if: steps.store.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ steps.store.outputs.key }}
+        restore-keys: |
+          ${{ steps.store.outputs.lock }}
+          ${{ steps.store.outputs.name }}-
     - name: Install the dependencies
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        SYNC_LOCK: ${{ inputs.sync-lock }}
+        NI_SYNC_LOCK: ${{ inputs.sync-lock }}
         NI_SCOPE: ${{ inputs.registry-scope }}
         NI_TOKEN: ${{ inputs.packages-token }}
         NI_FALLBACK: ${{ inputs.git-fallback }}
       run: |
         set -euo pipefail
+        say_warning() { echo "::warning file=package-lock.json::$1"; }
         # an npm user config of this job only: a self-hosted runner keeps its HOME between jobs, so a scope written in
         # ~/.npmrc by a job of another repository would send @scope to GitHub Packages here too (npm then refuses the
         # registry.npmjs.org tarballs of package-lock.json: EALLOWREMOTE). Kept for the next steps of the job.
@@ -45,28 +86,4 @@ runs:
           export NODE_AUTH_TOKEN="$NI_TOKEN"
           [ -n "${GITHUB_ENV:-}" ] && echo "NODE_AUTH_TOKEN=$NI_TOKEN" >> "$GITHUB_ENV"
         fi
-        install() {
-          if [ "$SYNC_LOCK" = "true" ]; then
-            before=""
-            if [ -f package-lock.json ]; then before=$(sha256sum package-lock.json | cut -d' ' -f1); fi
-            npm install --no-audit --no-fund
-            after=$(sha256sum package-lock.json | cut -d' ' -f1)
-            if [ "$before" != "$after" ]; then
-              echo "::warning file=package-lock.json::package-lock.json was out of step with package.json: the runner synced it for this run only. Run npm install locally and commit package-lock.json."
-              git diff --stat -- package-lock.json 2>/dev/null || true
-            fi
-          fi
-          npm ci
-        }
-        log=$(mktemp)
-        if install 2>&1 | tee "$log"; then exit 0; fi
-        # the registry refused (no token, no right, package not published yet): the git URLs of corral.gitFallback
-        if [ -n "$NI_SCOPE" ] && [ "$NI_FALLBACK" = "true" ] && grep -qE 'npm\.pkg\.github\.com|E401|E403|E404|ETARGET|notarget' "$log"; then
-          n=$(node -e "const p=require('./package.json');const f=(p.corral&&p.corral.gitFallback)||{};let n=0;for(const k of ['dependencies','devDependencies','peerDependencies','optionalDependencies'])for(const d of Object.keys(p[k]||{}))if(f[d]){p[k][d]=f[d];n++}require('fs').writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log(n)")
-          if [ "$n" = "0" ]; then echo "::error::GitHub Packages refused and package.json has no corral.gitFallback: run corral deps registry to write it, or give packages-token read:packages"; exit 1; fi
-          echo "::warning::GitHub Packages refused $NI_SCOPE: $n dependencies installed from git (corral.gitFallback). Give packages-token read:packages, or let each package grant this repository read access."
-          rm -f package-lock.json
-          npm install --no-audit --no-fund
-          exit 0
-        fi
-        exit 1
+        #@include ../_shared/node-install.sh

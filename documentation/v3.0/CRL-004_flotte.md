@@ -66,6 +66,8 @@ Quand l'espace de travail est ouvert, Corral change ses dossiers un par un, en a
 ## Version publique de Corral
 
 Quand le dossier de départ contient l'extension (`corral/`, ou `CORRAL_PUBLIC_SOURCE`), l'écran Dépôts montre en tête la carte **Version publique de Corral** : la version et le commit de la source, le dépôt public (`CORRAL_PUBLIC_REPO`, `corral` par défaut) sur la forge (présent, absent ou privé), son clone, et s'il est à jour (le commit exporté contre celui de la source). Le bouton principal fait ce qui manque : créer le dépôt public sur la forge (après confirmation), l'ajouter à `repos.txt`, le cloner, puis y écrire la version publique depuis le dernier commit ; rien n'est commité. En commande : `corral public state`, `corral public`.
+
+**Sans rien presser.** À la fin de chaque version publique, la piste `source` du pipeline public (`scripts/align-source.mjs`) ramène les fichiers et la version publiés dans le dépôt où Corral est développé : un commit si rien n'est en conflit, une pull request sinon. Réglez la variable `CORRAL_SOURCE_REPO` (propriétaire/nom) et le secret `CORRAL_SOURCE_TOKEN` (contenus et pull requests : écriture) sur le dépôt public ; `CORRAL_SOURCE_MODE=pr` demande toujours une pull request.
 <!-- corral:section:end id="s05" -->
 
 <!-- corral:section:start id="s06" type="section" title="Actions sur plusieurs dépôts" order="6" after="s05" -->

@@ -1,4 +1,4 @@
-# corral-pipeline v4 kind:generic ci:ea0e97e86e5a3bd0 sha256:43b7ef60ab0c2713
+# corral-pipeline v4 kind:generic ci:9e4bcaf4da361cef sha256:0672f32c595dc1a1
 # Managed by Corral. Do not edit by hand: `corral release doctor --fix` rewrites this file.
 #
 # One pipeline per kind of project (generic here), identical in every repository of that kind, with no logic of its own.
@@ -275,9 +275,21 @@ jobs:
       # build: skipped: packaged again by the deliver step
       - name: nothing declared
         run: 'echo "::warning::ci/ci.yml declares no check: nothing proves this code fit to ship"'
+  verify-source:
+    name: source · verify
+    needs: verify-marketplace
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      # install: skipped: no runtime dependency: the extension is plain CommonJS
+      # test: skipped: tested by the github track
+      # build: skipped: nothing to build
+      - name: nothing declared
+        run: 'echo "::warning::ci/ci.yml declares no check: nothing proves this code fit to ship"'
   security:
     name: security
-    needs: [verify-github, verify-marketplace]
+    needs: [verify-github, verify-marketplace, verify-source]
     # not for Dependabot PRs: a dependency bump gets verify; the security steps of ci/ci.yml run on every other PR and on every tag
     if: (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]') || startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
@@ -290,7 +302,7 @@ jobs:
         uses: ./ci/lib/secrets
   deliver-github:
     name: github · deliver (production)
-    needs: [integrity, security, verify-github, verify-marketplace]
+    needs: [integrity, security, verify-github, verify-marketplace, verify-source]
     if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.integrity.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
@@ -387,6 +399,55 @@ jobs:
             echo "Attached: $(ls "$a" | tr '\n' ' ')"
           fi
 
+  deliver-source:
+    name: source · deliver (production)
+    needs: deliver-marketplace
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.deliver-marketplace.result == 'success' }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: the version is the tag
+        run: |
+          version="${GITHUB_REF_NAME##*@}"
+          version="${version#v}"
+          case "$version" in
+            *-alpha*) channel=alpha ;;
+            *-beta*)  channel=beta ;;
+            *-rc*)    channel=rc ;;
+            *)        channel=latest ;;
+          esac
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "RELEASE_CHANNEL=$channel" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+      - name: deliver
+        env:
+          CORRAL_SOURCE_REPO: "${{ vars.CORRAL_SOURCE_REPO }}"
+          CORRAL_SOURCE_MODE: "${{ vars.CORRAL_SOURCE_MODE }}"
+          CORRAL_SOURCE_TOKEN: "${{ secrets.CORRAL_SOURCE_TOKEN }}"
+        run: node scripts/align-source.mjs
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-alpha*|*-beta*|*-rc*) flag="--prerelease" ;;
+            *) flag="" ;;
+          esac
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes $flag
+          fi
+          # files a step of the delivery left in $RUNNER_TEMP/release-assets (a .vsix, an archive...): attached, with SHA256SUMS
+          a="$RUNNER_TEMP/release-assets"
+          if [ -d "$a" ] && [ -n "$(ls -A "$a")" ]; then
+            (cd "$a" && rm -f SHA256SUMS && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS)
+            gh release upload "$GITHUB_REF_NAME" "$a"/* --clobber
+            echo "Attached: $(ls "$a" | tr '\n' ' ')"
+          fi
+
   docs:
     name: documentation site
     needs: integrity
@@ -406,9 +467,9 @@ jobs:
           node-version: "22"
   pages:
     name: publish the documentation
-    needs: [docs, deliver-marketplace]
+    needs: [docs, deliver-source]
     # every tag publishes the site, prereleases included: the documentation follows the version that was just delivered
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.docs.result == 'success' && needs.deliver-marketplace.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.docs.result == 'success' && needs.deliver-source.result == 'success' }}
     runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10
     permissions:
@@ -436,7 +497,7 @@ jobs:
   summary:
     name: summary
     if: always()
-    needs: [integrity, verify-github, verify-marketplace, security, deliver-github, deliver-marketplace, docs, pages]
+    needs: [integrity, verify-github, verify-marketplace, verify-source, security, deliver-github, deliver-marketplace, deliver-source, docs, pages]
     runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork && '"ubuntu-latest"') || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:

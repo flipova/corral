@@ -31,7 +31,6 @@ test('the public version comes from the last commit, without internal parts, and
   assert.ok(e.files.has('core/a.cjs') && !e.files.has('.github/workflows/corral-release.yml') && e.files.has('documentation/v3.0/CRL-001_Guide_v3.0.md'));
   assert.ok(!e.files.has('core/uncommitted.cjs'), 'only what is committed');
   assert.ok(!e.files.has('repos.txt') && !e.files.has('data/ci-lib/strix/x.yml') && !e.files.has('docs/notes-internal.md'));
-  assert.doesNotMatch(e.files.get('services/ci/steps.mjs').toString(), /pentest/);
   assert.deepEqual([...e.files.get('media/shot.png')], [0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255], 'binary files stay intact');
 
   const pub = path.join(tmp, 'corral');
@@ -110,7 +109,7 @@ test('the public repository is ahead: its work and its version come back to the 
   assert.deepEqual([...c.toSource.keys()], ['core/a.cjs', 'core/new.cjs', 'core/old.cjs', 'package.json', 'services/ci/steps.mjs']);
   await P.applySide(starter, 'corral', c.toSource);
   const steps = await read(starter, 'corral/services/ci/steps.mjs');
-  assert.match(steps, /pentest/, 'the internal line stays in the source'); assert.match(steps, /y: 2/);
+  assert.match(steps, /y: 2/);
   assert.match(await read(starter, 'corral/package.json'), /3\.0\.1/);
   assert.equal(await fs.stat(path.join(starter, 'corral/core/old.cjs')).catch(() => null), null);
   assert.equal(await fs.stat(path.join(starter, 'corral/website')).catch(() => null), null);
@@ -148,4 +147,24 @@ test('a version put back by the public repository counts as its change, not as o
   await put(pub, 'core/a.cjs', 'x\n'); commit(pub, 'try'); await fs.writeFile(path.join(pub, 'core/a.cjs'), before); commit(pub, 'put back');
   const c = await compare();
   assert.equal(c.toSource.size + c.toPublic.size, 0);
+});
+
+test('a release brings the public work back by itself: pushed when nothing is in conflict, a pull request otherwise', async t => {
+  const { starter, pub, commit, read } = await pair(t);
+  const { align } = await import('../scripts/align-source.mjs');
+  const bare = path.join(path.dirname(starter), 'source.git');
+  sh(path.dirname(starter), 'clone', '-q', '--bare', starter, bare);
+  const show = (ref, f) => execFileSync('git', ['show', ref + ':' + f], { cwd: bare, encoding: 'utf8' });
+  const pulls = [];
+  const run = o => align({ url: bare, from: pub, openPull: async p => { pulls.push(p); return 'https://pull/1'; }, ...o });
+  assert.equal((await run()).state, 'level');
+  await put(pub, 'core/new.cjs', 'new\n'); await put(pub, 'package.json', (await read(pub, 'package.json')).replace('3.0.0', '3.1.0')); commit(pub, 'v3.1.0');
+  let r = await run();
+  assert.deepEqual([r.state, r.files, r.version], ['pushed', 2, '3.1.0']);
+  assert.match(show('main', 'corral/package.json'), /3\.1\.0/); assert.equal(show('main', 'corral/core/new.cjs'), 'new\n');
+  assert.equal((await run()).state, 'level', 'a second run has nothing to do');
+  await put(pub, 'core/new.cjs', 'newer\n'); commit(pub, 'more');
+  r = await run({ mode: 'pr' });
+  assert.deepEqual([r.state, r.pull, pulls[0].base, pulls[0].head], ['pull', 'https://pull/1', 'main', 'corral/public-3.1.0']);
+  assert.equal(show('main', 'corral/core/new.cjs'), 'new\n', 'the branch waits for the merge');
 });

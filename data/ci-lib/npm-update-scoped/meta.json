@@ -1,15 +1,17 @@
 {
   "id": "npm-update-scoped",
-  "title": "Update chosen dependencies to their latest version (pattern)",
-  "description": "Right after the install, brings every dependency whose name matches a regular expression (default ^@flipova/, the libraries of the ecosystem and foundation) to the version published under a dist-tag (default latest, across majors; per-package tags such as @flipova/backend=rc). No more hand edits of package.json to take a new release. Kept as they are with keep: true (repository variable CORRAL_KEEP_VERSIONS) or [keep versions] in the last commit message. Never blocks: on a refusal the lock's versions stay, with a warning. The changes are listed in the step summary.",
+  "title": "Update chosen dependencies, by release channel (pattern)",
+  "description": "Right after the install, brings every dependency whose name matches a regular expression (default ^@flipova/, the libraries of the ecosystem) to the version published for the release channel of the run: a tag -alpha takes the highest of alpha, beta, rc and latest, -beta of beta, rc and latest, -rc of rc and latest, a stable tag only latest; on a branch or a pull request, latest, or the channel said by `branches` (dev=beta). A package can keep a channel or a version of its own with `tags`: @flipova/backend=rc, only for one channel (@flipova/backend:latest=latest), a pattern (@flipova/*:alpha=beta+), a version, or keep. The registry is only asked for the dist-tags: nothing is installed for a package already at its version. No more hand edits of package.json to take a new release. Kept as they are with keep: true (repository variable CORRAL_KEEP_VERSIONS) or [keep versions] in the last commit message or the title of the pull request. Never blocks: on a refusal the lock's versions stay, with a warning. The changes are listed in the step summary.",
   "step": "update",
-  "version": 2,
+  "version": 3,
   "needs": "the registries of the packages reachable from the install step (for GitHub Packages: the token of node-install, read:packages)",
   "thirdParty": [],
   "inputs": {
     "pattern": "regular expression on the package names (default ^@flipova/)",
-    "tag": "dist-tag installed (default latest)",
-    "tags": "per-package tags: @flipova/backend=rc @flipova/frontend=latest (default none)",
+    "channel": "auto (default): the channel of the tag released; alpha, beta, rc, latest: always that one; off: ignored",
+    "branches": "channel of a branch, or of a pull request into it: dev=beta feat/*=alpha (default: latest)",
+    "tag": "what every package takes: channel (default), rc+, a dist-tag (exactly that one), a version, keep",
+    "tags": "rules <package>[:<channel>]=<what>, the last match wins: @flipova/backend=rc @flipova/backend:latest=latest :alpha=beta+",
     "keep": "true keeps the versions of the lock: pass ${{ vars.CORRAL_KEEP_VERSIONS }} (default false)",
     "working-directory": "folder holding package.json (default .)"
   },
@@ -22,6 +24,7 @@
   ],
   "example": {
     "pattern": "^@flipova/",
+    "tags": "${{ vars.CORRAL_UPDATE_TAGS }}",
     "keep": "${{ vars.CORRAL_KEEP_VERSIONS }}"
   }
 }

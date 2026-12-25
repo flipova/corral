@@ -18,9 +18,9 @@ const { createHash } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 
 const SOURCE_FILES = new Set([
-  '.vscodeignore', 'LICENSE', 'README.md', 'package.json', 'package.nls.json', 'package.nls.fr.json', 'extension.cjs', 'host.cjs', 'sidebar.cjs', 'scripts/export-public.mjs', 'scripts/icon-font.cjs', 'scripts/json-schemas.cjs', 'scripts/build-site.cjs', 'scripts/translate-badges.cjs',
+  '.vscodeignore', 'LICENSE', 'README.md', 'package.json', 'package.nls.json', 'package.nls.fr.json', 'extension.cjs', 'host.cjs', 'sidebar.cjs', 'scripts/export-public.mjs', 'scripts/align-source.mjs', 'scripts/icon-font.cjs', 'scripts/json-schemas.cjs', 'scripts/build-site.cjs', 'scripts/translate-badges.cjs',
 ]);
-const SOURCE_TREE = /^(ci|core|data|docs|documentation|media|plugins|services|test)\/(?:[\w.-]+\/)*[\w.-]+\.(?:cjs|mjs|js|json|ya?ml|css|svg|md|png|woff|xml|xsd)$/;
+const SOURCE_TREE = /^(ci|core|data|docs|documentation|media|plugins|services|test)\/(?:[\w.-]+\/)*[\w.-]+\.(?:cjs|mjs|js|sh|json|ya?ml|css|svg|md|png|woff|xml|xsd)$/;
 // the public repository has one workflow, release.yml, generated from its ci/ci.yml: no workflow of the starter goes there
 const WORKFLOW = null;
 const MANIFEST = '.corral-public.json';
@@ -29,11 +29,6 @@ const INTERNAL = [/^data\/ci-lib\/strix\//, /(^|\/)[^/]*-internal[^/]*$/i];
 const { compareVersions } = require('./repotools.cjs');
 const run = (cwd, args, encoding = 'utf8') => new Promise((resolve, reject) => execFile('git', args, { cwd, encoding, maxBuffer: 256 * 1024 * 1024, windowsHide: true }, (e, out, err) => (e ? reject(Object.assign(e, { stderr: err })) : resolve(out))));
 
-/** Removes what stays internal from a file's content. */
-function scrub(file, content) {
-  if (file === 'services/ci/steps.mjs') return Buffer.from(String(content).replace(/^\s*\{ id: 'pentest',.*\r?\n/m, '\n'));
-  return content;
-}
 
 /**
  * The public files from HEAD of the git repository at `root`, the extension living in `prefix` (e.g. "corral").
@@ -58,14 +53,14 @@ async function exportTree(root, prefix = 'corral', { working = false } = {}) {
     if (e.type !== 'blob' || !['100644', '100755'].includes(e.mode)) throw Error('Expected a regular source file: ' + local);
     objects.set(local, e.object);
   }
-  const missing = [...SOURCE_FILES].filter(f => f !== 'scripts/icon-font.cjs' && !objects.has(f));
+  const missing = [...SOURCE_FILES].filter(f => !['scripts/icon-font.cjs', 'scripts/align-source.mjs'].includes(f) && !objects.has(f));
   if (missing.length) {
     const present = [];
     for (const f of missing) if (await fs.stat(path.join(root, pre + f)).catch(() => null)) present.push(pre + f);
     throw Object.assign(Error((working ? 'Missing release file: ' : 'Not in the last commit: ') + missing.map(f => pre + f).join(', ') + (present.length && !working ? ' (they exist in the working tree: commit them, or export the working tree)' : '')), { code: 'UNCOMMITTED', missing: missing.map(f => pre + f), present });
   }
   const files = new Map();
-  for (const [file, object] of objects) files.set(file, scrub(file, working ? await fs.readFile(path.join(root, object)) : await run(root, ['cat-file', 'blob', object], 'buffer')));
+  for (const [file, object] of objects) files.set(file, working ? await fs.readFile(path.join(root, object)) : await run(root, ['cat-file', 'blob', object], 'buffer'));
   const version = JSON.parse(files.get('package.json').toString('utf8')).version;
   const commit = (await run(root, ['rev-parse', '--short', 'HEAD'])).trim() + (working ? '+working' : '');
   return { files, version, commit };
@@ -119,8 +114,8 @@ async function syncInto(target, exported) {
 
 // ---- the two repositories level ------------------------------------------------------------------------------------
 
-/** Files that differ on purpose between the two sides, or that carry the version: compared by content, not by object. */
-const TRANSFORMED = new Set(['services/ci/steps.mjs', 'package.json']);
+/** The file that carries the version: compared by content, not by object. */
+const TRANSFORMED = new Set(['package.json']);
 const exportable = file => (SOURCE_FILES.has(file) || SOURCE_TREE.test(file)) && !INTERNAL.some(r => r.test(file)) && !(file !== '.vscodeignore' && file.split('/').some(x => x.startsWith('.')));
 const versionIn = text => /"version"\s*:\s*"([^"]*)"/.exec(String(text))?.[1] || '';
 const withVersion = (text, v) => String(text).replace(/("version"\s*:\s*")[^"]*(")/, (_, a, b) => a + v + b);
@@ -205,15 +200,12 @@ async function compare(source, target, { prefer = '' } = {}) {
   out.sourceVersion = versionIn(sBlobs.get(sTree.get('package.json'))); out.publicVersion = versionIn(pBlobs.get(pTree.get('package.json')));
   out.version = compareVersions(out.publicVersion, out.sourceVersion) >= 0 ? out.publicVersion : out.sourceVersion;
   for (const file of files) {
-    // what is compared: the public content (internal lines out), every package.json at the same version
-    const seen = b => (b === undefined ? null : file === 'package.json' ? Buffer.from(withVersion(b, out.version)) : Buffer.from(scrub(file, b)));
+    // every package.json is compared at the same version
+    const seen = b => (b === undefined ? null : file === 'package.json' ? Buffer.from(withVersion(b, out.version)) : b);
     const key = b => (b === null ? '' : createHash('sha1').update(b).digest('hex'));
     const sRaw = sBlobs.get(sTree.get(file)), pRaw = pBlobs.get(pTree.get(file));
     const s = seen(sRaw), p = seen(pRaw), sKey = key(s), pKey = key(p);
     const give = (map, content, raw) => { if (content === null ? raw !== undefined : raw === undefined || Buffer.compare(content, raw)) map.set(file, content); };
-    // the internal lines stay in the source: the public content is merged into its full file
-    const intoSource = async content => (content === null || file !== 'services/ci/steps.mjs' || sRaw === undefined || !Buffer.compare(s, sRaw) ? content : mergeThree(sRaw, s, content));
-    const fromPublic = async () => { const c = await intoSource(p); if (p !== null && c === null) return false; give(out.toSource, c, sRaw); return true; };
     if (sKey === pKey) { if (file === 'package.json') { give(out.toSource, s, sRaw); give(out.toPublic, p, pRaw); } continue; }
     const past = (blobs, hist) => (hist.get(file) || []).map(x => ({ key: key(seen(x.object ? blobs.get(x.object) : undefined)), at: x.at, content: seen(x.object ? blobs.get(x.object) : undefined) }));
     const sPast = past(sBlobs, sHist), pPast = past(pBlobs, pHist);
@@ -225,14 +217,13 @@ async function compare(source, target, { prefer = '' } = {}) {
       const base = s && p ? pPast.find(x => x.content && sPast.some(y => y.key === x.key)) : null;
       const both = base ? await mergeThree(s, base.content, p) : null;
       if (both) {
-        const c = await intoSource(both);
-        if (c) { give(out.toSource, c, sRaw); give(out.toPublic, both, pRaw); out.merged.push(file); continue; }
+        give(out.toSource, both, sRaw); give(out.toPublic, both, pRaw); out.merged.push(file); continue;
       }
       side = prefer;
       if (!side) { out.conflicts.push({ file, why: !s ? 'removed from the source, changed in the public one' : !p ? 'removed from the public one, changed in the source' : 'changed on both sides' }); continue; }
     }
     if (side === 'source') give(out.toPublic, s, pRaw);
-    else if (!await fromPublic()) out.conflicts.push({ file, why: 'its internal lines cannot be merged by themselves' });
+    else give(out.toSource, p, sRaw);
   }
   return out;
 }
