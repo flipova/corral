@@ -70,6 +70,8 @@ A command returns:
 - A table or a graph opens in a tab of its own, named after the plugin and the command: it can be moved, pinned, split, sent to a separate window or dragged to the side bar, and several stay open side by side. Its actions answer in that tab only. The setting `corral.pluginWindows: false` shows them over the Corral panel instead. The side bar of Corral lists quick actions and the commands of the enabled plugins.
 - `{ view: { kind: 'table', title, columns, rows, actions, select } }` to open a table in full screen: each row has an `id`, `cells`, a `tone` (ok, bad, warn, run), a `url` and `actions`; an action of the header with `selection: true` receives the `ids` of the selected rows, `danger` and `confirm` (where `{n}` becomes the number) ask for a confirmation, `fields` for values. A cell is a text, or `{ text, tone }` shown as a coloured state (a matrix of states). `layout: 'vault'` with `tabs: '<facet>'` lays the table out as the Vault screen (a tab per value of the facet, with All and the counts, then one panel); its cells can also be `{ text, kind: 'code' | 'tag' | 'dots', sub, action }`, an action opening the form of that cell. A file a plugin keeps in the starter folder (`corral.<name>.json`) says so with `"$plugin": "<id>"`: the Files screen then shows it as kept by that plugin, not as a configuration without consumer. A field `type: 'picker'` is a choice with a search and levels: options `{ value, label, path: [level 1, level 2], hint }`, grouped by their path. `filters: [{ id, label, options: [{ value, label }] }]` adds a list per filter in the header, matched against `row.facets[id]` (a value or a list). The answer of the action replaces the view in place, keeping the search, the filters and the scroll.
 
+For a multi-section workspace, include a stable `viewKey` in each table and mark navigation actions `navigation: true` (optionally `active: true`). The host shows these as a separate section navigation, and when the key or repository changes it resets search, filters, scroll and selection instead of carrying picks into unrelated views. On refresh of the same view its context is kept. `layout: 'diff'` renders a read-only text patch; use columns with `mono: true, preserve: true` for indentation and row tones `ok`, `bad`, `info` for additions, removals and hunk headers. Patch text is always rendered as text, never HTML. A command returning `refresh: <fleet directory>` or `refreshFleet: true` asks the host to refresh its repository state after an action.
+
 ## Buttons in the screens
 
 Everything a plugin adds carries a badge with its name (button, menu entry, row, view, result), to know where it comes from.
@@ -79,7 +81,7 @@ A plugin can add buttons elsewhere than in the Plugins screen, through `contribu
 | Slot | Where | Arguments given |
 |---|---|---|
 | `vault.publish` | Vault, next to Publish | `repo`, `env` |
-| `fleet` | Repositories, toolbar menu | `names` (the ticked repositories) |
+| `fleet` | Repositories, toolbar menu (or direct toolbar button with `placement: 'toolbar'`) | `names` (the ticked repositories) |
 | `repo.tools` | Repository tools | `repo` |
 | `repo.ci` | Pipelines, Contract and pipeline tab | `repo` |
 | `repo.runners` | Pipelines, Runners tab | `repo` |
