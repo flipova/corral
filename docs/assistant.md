@@ -8,8 +8,8 @@ The **Assistant** screen (Tools group) answers questions and does tasks with the
 
 | Setting | Where |
 |---|---|
-| Provider | `CORRAL_AI_PROVIDER` in `corral.env`, else the first of `selected` in `corral.ai.json` |
-| Model | `CORRAL_AI_MODEL`, else `selected` in `corral.ai.json` |
+| Provider | the first of `selected` in `corral.ai.json` |
+| Model | `selected` in `corral.ai.json` |
 | Address of an OpenAI-compatible API | `CORRAL_AI_URL` |
 | Key | environment (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`… or `CORRAL_AI_KEY`), else **Set the key** (kept by VS Code, never in a file) |
 

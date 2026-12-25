@@ -93,11 +93,14 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const cfg = () => vscode.workspace.getConfiguration('corral');
   let where = null;
   let envText = '';
+  let derived = {}; // what the git remote of the starter folder says (core/envseed.cjs)
+  /** The settings in effect, the only way to read them: process, corral.env, git remote, default. */
+  const settings = () => envfile.resolve(envText, { processEnv: process.env, derived });
   let fleet = [];
   const workAccounts = createWorkAccounts({ state: context.workspaceState, secrets: context.secrets, workspace: () => where?.workspace || 'unbound', identify: async (fw, token) => (await forge.client(fw, { token, source: 'Candidate account' })).call('/user') });
   const forge = createFleetForge({
     workAccount: fw => workAccounts.credential(fw),
-    env: () => envfile.parse(envText),
+    env: settings,
     forgeTypes: () => vscode.workspace.getConfiguration('corral').get('forgeTypes') || {},
     secrets: context.secrets,
     starterOrigin: async () => (where ? (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: where.starter, timeout: 15000 })).trim() : ''),
@@ -118,6 +121,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
    * the organization comes from the origin of the first repository.
    */
   async function locateSimple(folders) {
+    derived = {};
     const home = path.join(context.globalStorageUri.fsPath, 'simple');
     await fs.mkdir(home, { recursive: true });
     const found = [];
@@ -151,6 +155,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     where.workspaceFile = path.join(home, 'simple.code-workspace');
     return where;
   }
+  let originCache = { dir: '', at: 0, value: '' };
+  async function originOf(dir) {
+    if (originCache.dir !== dir || Date.now() - originCache.at > 30000) originCache = { dir, at: Date.now(), value: (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() };
+    return originCache.value;
+  }
   async function locate() {
     const folders = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file').map(f => f.uri.fsPath);
     if (mode() === 'simple') return locateSimple(folders);
@@ -158,7 +167,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const found = await starter.findStarter(folders, hint ? path.resolve(folders[0] || os.homedir(), hint) : '');
     if (!found) { where = null; envText = ''; return null; }
     envText = (await starter.readText(path.join(found, starter.FILES.env))) || '';
-    where = starter.layout(found, envfile.parse(envText));
+    derived = envseed.derive(await originOf(found));
+    where = starter.layout(found, settings());
     // a starter folder found while no mode was ever chosen: that is the full mode, kept so the choice is not asked again
     if (!mode()) await cfg().update('mode', 'full', vscode.ConfigurationTarget.Global).then(undefined, () => undefined);
     return where;
@@ -275,7 +285,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     await locate();
     if (full) await scanFleet();
     if (Date.now() - forgeCache.at > 60000) forgeCache = { at: Date.now(), value: await forge.status() };
-    const env = where ? envfile.readiness(envText, process.env) : null;
+    const env = where ? envfile.readiness(envText, process.env, derived) : null;
     return {
       type: 'fleet',
       language: fr() ? 'fr' : 'en',
@@ -305,7 +315,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return [
       { id: 'starter', done: !!where, action: 'starter:create' },
       { id: 'forge', done: forgeCache.value.state === 'connected', action: 'forge:login', detail: forgeCache.value.label ? forgeCache.value.label + ' · ' + forgeCache.value.host + (forgeCache.value.login ? ' · ' + forgeCache.value.login : '') : '' },
-      { id: 'env', done: !!where && !!envfile.parse(envText).CORRAL_ORG, action: 'env:init' },
+      { id: 'env', done: !!where && !!settings().CORRAL_ORG, action: 'env:init' },
       { id: 'vault', done: !!where && session !== null, action: 'vault:open' },
       { id: 'clone', done: enabled > 0 && cloned === enabled, action: 'fleet:cloneAll', detail: cloned + '/' + enabled },
       { id: 'conformity', done: !!conform, action: 'conform:all' },
@@ -521,10 +531,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   async function envFacts() {
     const w = needStarter();
-    const origin = await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: w.starter, timeout: 15000 }).then(s => s.trim(), () => '');
-    const login = forgeCache.value?.state === 'connected' ? forgeCache.value.login || '' : '';
-    const pack = await assetsPack().then(p => p.dir, () => null);
-    return { starter: w.starter, origin, login, pack };
+    return { starter: w.starter, login: forgeCache.value?.state === 'connected' ? forgeCache.value.login || '' : '' };
   }
   /** Writes what can be detected: a new corral.env, or the keys the current one does not set. */
   async function seedEnv() {
@@ -566,7 +573,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const data = schemas.template(kind, fr() ? 'fr' : 'en');
     const login = forgeCache.value?.state === 'connected' ? forgeCache.value.login : '';
     if (kind === 'policy' && login && !data.roles.admin.length) data.roles.admin = [login];
-    if (kind === 'organization' && where) { const org = envfile.parse(envText).CORRAL_ORG; if (org && !data.name) data.name = org.split('/').pop(); }
+    if (kind === 'organization' && where) { const org = settings().CORRAL_ORG; if (org && !data.name) data.name = org.split('/').pop(); }
     return JSON.stringify(data, null, 2) + '\n';
   }
   /** Where a Corral file lives: `scope` "starter" or the folder of a repository of the fleet. */
@@ -617,7 +624,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     let library = await libraryDir();
     // nothing on this computer yet: the public library is fetched once, in the background of this call
     if (!library && !libraryTried) { libraryTried = true; library = await fetchLibrary({ quiet: true }).then(d => path.join(d, 'plugins')).catch(() => null); }
-    const autoUpdate = String(envfile.parse(envText).CORRAL_PLUGINS_AUTO_UPDATE || 'true').toLowerCase() !== 'false';
+    const autoUpdate = String(settings().CORRAL_PLUGINS_AUTO_UPDATE).toLowerCase() !== 'false';
     const list = await plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION, library, autoUpdate });
     // the new versions taken by themselves are written to corral.plugins.json, once, and said
     const updated = list.filter(p => p.updated);
@@ -753,7 +760,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return {
       out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
       fleet: pluginFleet,
-      env: ({ key }) => (envfile.isSecret(key) ? null : envfile.parse(envText)[key] ?? process.env[key] ?? null),
+      env: ({ key }) => (envfile.isSecret(key) ? null : settings()[key] ?? process.env[key] ?? null),
       pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many }); return r ? JSON.parse(JSON.stringify(r)) : null; },
       input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password })) ?? null,
       confirm: async ({ message, detail }) => (await vscode.window.showWarningMessage(name + ' · ' + String(message), { modal: true, detail: detail ? String(detail).slice(0, 4000) : undefined }, t('Continue', 'Continuer'))) === t('Continue', 'Continuer'),
@@ -1009,7 +1016,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const w = needStarter();
         const deps = await starter.readText(path.join(w.starter, ecosystem.FILE));
         if (deps === null) throw Error(t('No repos.deps.txt yet: corral ecosystem writes a first one.', 'Pas encore de repos.deps.txt : corral ecosystem en écrit un premier.'));
-        const env = envfile.parse(envText);
+        const env = settings();
         const m = ecosystem.model(deps, (await starter.readText(w.repos)) || '', { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
         const dirs = Object.fromEntries((await pluginFleet()).map(r => [r.name, { dir: r.dir, cloned: r.cloned }]));
         return { ...m, nodes: m.nodes.map(n => ({ ...n, dir: dirs[n.name]?.dir || null, cloned: !!dirs[n.name]?.cloned })) };
@@ -1045,7 +1052,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     } catch (e) { out.error = e.message; }
     return out;
   }
-  const pluginsRepoName = () => envfile.parse(envText).CORRAL_PLUGINS_REPO || 'corral.plugins';
+  const pluginsRepoName = () => settings().CORRAL_PLUGINS_REPO;
   /** The plugins to publish (built-in and of the starter, valid ones), the clone, the forge and what would change. */
   async function pluginsRepoState() {
     needStarter();
@@ -1083,7 +1090,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** After a fetch (corral.publicAlign: auto): both sides brought level when nothing has to be decided. Writes files, never commits. */
   async function publicAlignQuietly() {
     if (vscode.workspace.getConfiguration('corral').get('publicAlign', 'auto') !== 'auto' || !where || where.simple) return;
-    const env = envfile.parse(envText);
+    const env = settings();
     const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral', name = env.CORRAL_PUBLIC_REPO || 'corral';
     const dir = path.join(where.workspace, name);
     if (!await starter.exists(path.join(where.starter, prefix, 'package.json')) || !await starter.exists(path.join(dir, '.git'))) return;
@@ -1103,7 +1110,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** Where the public version stands: its source in the starter, its clone, the forge, and whether it is up to date. */
   async function publicState() {
     const w = needStarter();
-    const env = envfile.parse(envText);
+    const env = settings();
     const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
     const name = env.CORRAL_PUBLIC_REPO || 'corral';
     const pkg = await fs.readFile(path.join(w.starter, prefix, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
@@ -1138,10 +1145,12 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** The keys of corral.env with the place where to get each one (data/where-to-get.json). */
   function envRows() {
     const fw = forgeCache.value || {};
-    return envfile.state(envText, process.env).map(r => {
+    const clean = new Map(envfile.cleanup(envText, { derived }).map(x => [x.key, x]));
+    return envfile.state(envText, process.env, derived).map(r => {
       let get = whereToGet('env', r.key, { lang: lang() });
       if (get?.forge) get = whereToGet('forge', fw.kind || 'github', { host: fw.host, lang: lang() });
-      return { ...r, get };
+      const c = clean.get(r.key);
+      return { ...r, get, ...(r.retired ? { retired: L10(r.retired) } : {}), ...(c ? { clean: c.kind, cleanWhy: L10(c.why) } : {}) };
     });
   }
 
@@ -1176,7 +1185,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   let aiRunning = false;
   async function aiSettings() {
     const ai = where ? await fs.readFile(path.join(where.starter, 'corral.ai.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
-    return assistant.settings({ env: envfile.parse(envText), ai, secret: async provider => (await context.secrets.get('corral.ai.' + provider)) || '' });
+    return assistant.settings({ env: settings(), ai, secret: async provider => (await context.secrets.get('corral.ai.' + provider)) || '' });
   }
   async function skillRoots(repoDirSel) {
     const roots = [];
@@ -1546,7 +1555,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async docsNew(a, { out }) {
       const name = a.flags.repo; if (!name) throw Error('--repo <name>');
       const dir = repoDir(name); const p = await assetsPack();
-      const env = envfile.parse(envText);
+      const env = settings();
       const ref = String(a.flags.ref || (await documents.refFor(dir, { prefix: env.CORRAL_DOC_PREFIX || '', template: a.flags.template || 'blank', fallback: String(p.org || '').split('/').pop().slice(0, 3) })).ref).toUpperCase();
       const versionsNow = (await documents.listDocuments(dir)).versions;
       const made = await documents.createDocument({ repoDir: dir, pack: p.dir, key: String(a.flags.template || (p.status.templates.find(x => x.exists)?.key || 'blank')).padStart(a.flags.template === 'blank' ? 0 : 2, '0'), ref, title: a.flags.title || '', version: versionsNow.at(-1)?.version || 'v0.1', facts: await docFacts(dir) });
@@ -1588,7 +1597,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async initWorkspace() { await initWorkspace(); },
     async publicSync(a, { out }) {
       const w = needStarter();
-      const env = envfile.parse(envText);
+      const env = settings();
       const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
       if (!await starter.exists(path.join(w.starter, prefix, 'package.json'))) throw Error(t('No extension folder ', 'Pas de dossier d’extension ') + prefix + t('/ in the starter (CORRAL_PUBLIC_SOURCE).', '/ dans le dossier de départ (CORRAL_PUBLIC_SOURCE).'));
       const name = a.flags.repo || a._[0] || env.CORRAL_PUBLIC_REPO || 'corral';
@@ -1660,7 +1669,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async deps(a, { out }) {
       const mode = a._[0];
       if (!['registry', 'git', 'publish'].includes(mode)) throw Error('corral deps registry | git | publish [--repo <name>]');
-      const env = envfile.parse(envText);
+      const env = settings();
       const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
       if (!/^@[\w.-]+$/.test(scope)) throw Error(t('Scope unknown: --scope @org (or CORRAL_ORG in corral.env).', 'Scope inconnu : --scope @org (ou CORRAL_ORG dans corral.env).'));
       await scanFleet();
@@ -1696,7 +1705,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     depsPublish(a, ctx) { return api.deps({ ...a, _: ['publish'] }, ctx); },
     async depsBots(a, { out }) {
       await scanFleet();
-      const env = envfile.parse(envText);
+      const env = settings();
       const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
       const names = a.flags.repo ? [a.flags.repo] : fleet.filter(r => r.cloned).map(r => r.name);
       const plans = [];
@@ -1941,7 +1950,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       let vaultDoc;
       if (ids.includes('environment')) { try { vaultDoc = vaultfile.environmentDoc(await unlock(), repo); } catch { vaultDoc = undefined; } }
       const kind = await gitFor(dir).forge().catch(() => 'github');
-      const ctx = { repo, env: { ...envfile.parse(envText) }, vaultDoc, holder: await holder(), forge: kind };
+      const ctx = { repo, env: settings(), vaultDoc, holder: await holder(), forge: kind };
       const written = [], skipped = [];
       const write = async (rel, text, mode) => {
         const target = await migration.safeDestination(dir, rel);
@@ -1993,7 +2002,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     async envState(_a, { out }) {
       const w = needStarter();
       out(w.env + (await starter.exists(w.env) ? '' : t(' (not created yet)', ' (pas encore créé)')), 'dim');
-      for (const r of envfile.state(envText, process.env).filter(x => x.set)) out(r.key.padEnd(26) + ' ' + (r.shown || '""') + '  ' + r.source, r.source === 'process' ? 'info' : 'ok');
+      for (const r of envfile.state(envText, process.env, derived).filter(x => x.set)) out(r.key.padEnd(26) + ' ' + (r.shown || '""') + '  ' + r.source, r.source === 'process' ? 'info' : 'ok');
       out(t('Unset keys: Environment screen, or `corral help env`.', 'Clés non définies : écran Environnement, ou `corral help env`.'), 'dim');
     },
     async envSet(a, { out }) {
@@ -2014,7 +2023,53 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(t('Removed from corral.env: ', 'Retiré de corral.env : ') + a._[0], 'ok');
       await push(false);
     },
-    /** Fills corral.env with what can be detected (remote, forge account, legal profile, assets pack); never overwrites. */
+    /**
+     * corral env clean: takes out of corral.env what is there for nothing (core/envfile.cjs, cleanup). A value whose
+     * place is another file or setting goes there first; the former corral.env is kept in the backups.
+     */
+    async envClean(_a, { out }) {
+      const w = needStarter();
+      const plan = envfile.cleanup(envText, { derived });
+      if (!plan.length) return out(t('corral.env has nothing to clean: every key it sets is read, and says something of its own.', 'Rien à nettoyer dans corral.env : chaque clé définie est lue, et dit quelque chose qui lui est propre.'), 'ok');
+      const file = envfile.parse(envText);
+      const say = x => x.key + ' : ' + (x.kind === 'move' ? '→ ' + x.to : t(x.why.en, x.why.fr));
+      for (const x of plan) out(say(x), 'info');
+      if (!await confirm(t('Clean corral.env: ', 'Nettoyer corral.env : ') + plan.length + t(' key(s)?', ' clé(s) ?'), plan.slice(0, 25).map(say).join('\n') + (plan.length > 25 ? '\n…' : '') + t('\n\nThe values to move are written in their place first. The current file is kept in .corral/out/backups/env.', '\n\nLes valeurs à déplacer sont d’abord écrites à leur place. Le fichier actuel est gardé dans .corral/out/backups/env.'), t('Clean', 'Nettoyer'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const done = new Set(plan.filter(x => x.kind !== 'move').map(x => x.key));
+      const has = k => plan.some(x => x.key === k && x.kind === 'move');
+      const json = async (name, change) => {
+        const target = await migration.safeDestination(w.starter, name);
+        const text = await fs.readFile(target, 'utf8').catch(e => { if (e.code === 'ENOENT') return '{}'; throw e; });
+        const next = JSON.stringify(change(JSON.parse(text)), null, 2) + '\n';
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        if (next !== text) await starter.writeAtomic(target, next);
+      };
+      const tryMove = async (keys, work) => { try { await work(); keys.forEach(k => done.add(k)); } catch (e) { out(keys.join(', ') + t(': left as it is, ', ' : laissée telle quelle, ') + e.message, 'warn'); } };
+      const ai = ['CORRAL_AI_PROVIDER', 'CORRAL_AI_MODEL'].filter(has);
+      if (ai.length) await tryMove(ai, () => json('corral.ai.json', data => {
+        const provider = (file.CORRAL_AI_PROVIDER || Object.keys(data.selected || {})[0] || 'anthropic').toLowerCase();
+        if (!assistant.PROVIDERS[provider]) throw Error(t('unknown provider ', 'fournisseur inconnu ') + provider);
+        const model = file.CORRAL_AI_MODEL || data.selected?.[provider] || assistant.PROVIDERS[provider].model;
+        return { ...data, models: { ...(data.models || {}), ...(model ? { [provider]: [...new Set([...(data.models?.[provider] || []), model])] } : {}) }, selected: { [provider]: model, ...Object.fromEntries(Object.entries(data.selected || {}).filter(([k]) => k !== provider)) } };
+      }));
+      if (has('CORRAL_LICENSE_HOLDER')) await tryMove(['CORRAL_LICENSE_HOLDER'], () => json('legal/profile.json', data => ({ ...data, entity: file.CORRAL_LICENSE_HOLDER })));
+      // VS Code settings: these keys were not read any more, so a setting already chosen stays
+      const inSettings = { hostedRunnerLabel: 'CORRAL_RUNNER_HOSTED', runnerLabels: 'CORRAL_RUNNER_LABELS', auditEndpoint: 'CORRAL_AUDIT_URL', docsLanguage: 'CORRAL_DOC_LANG' };
+      const legacy = migration.readLegacySettings(envText, w.env);
+      for (const [setting, key] of Object.entries(inSettings)) if (has(key)) await tryMove([key], async () => {
+        const x = legacy.find(l => l.key === setting);
+        if (!x) throw Error(t('its value is not valid for ', 'sa valeur n’est pas valable pour ') + 'corral.' + setting);
+        if (cfg().inspect?.(setting)?.globalValue === undefined) await cfg().update(setting, x.value, vscode.ConfigurationTarget.Global);
+      });
+      const backup = path.join(w.out, 'backups', 'env', new Date().toISOString().replace(/[:.]/g, '-') + '.env');
+      await fs.mkdir(path.dirname(backup), { recursive: true });
+      await starter.writeAtomic(backup, envText, 0o600);
+      await writeEnv(text => [...done].reduce((x, k) => envfile.unset(x, k), text));
+      out(done.size + t(' key(s) taken out of corral.env; the former file: ', ' clé(s) retirée(s) de corral.env ; l’ancien fichier : ') + backup, 'ok');
+      await record?.('corral.env cleaned: ' + done.size + ' key(s)');
+      await push(false);
+    },
+    /** Fills corral.env with what nothing else holds (the owner, from the forge account); never overwrites. */
     async envDetect(_a, { out }) {
       const r = await seedEnv();
       if (!r.entries.length) return out(t('Nothing more to detect: corral.env already says what Corral can tell.', 'Rien de plus à détecter : corral.env dit déjà ce que Corral peut savoir.'), 'dim');
@@ -2088,7 +2143,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         return { deps, repos };
       });
       if (a.flags.fix) await scanFleet();
-      const env = envfile.parse(envText);
+      const env = settings();
       const m = ecosystem.model(deps, repos, { web: 'https://' + (env.CORRAL_HOST || 'github.com'), org: env.CORRAL_ORG || '' });
       for (const p of m.problems) out(p, 'bad');
       for (const x of m.warnings) out(x, 'warn');
@@ -2691,9 +2746,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   }
 
   async function assetsPack() {
-    const env = envfile.parse(envText);
+    const env = settings();
     const fw = await forge.describe().catch(() => ({ org: env.CORRAL_ORG || '' }));
-    const explicit = [process.env.CORRAL_ASSETS, env.CORRAL_ASSETS, vscode.workspace.getConfiguration('corral').get('docsAssets')].filter(Boolean);
+    const explicit = [process.env.CORRAL_ASSETS, env.CORRAL_ASSETS !== process.env.CORRAL_ASSETS && env.CORRAL_ASSETS, vscode.workspace.getConfiguration('corral').get('docsAssets')].filter(Boolean);
     const workspace = where ? where.workspace : (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir());
     const dir = await documents.findPack({ explicit: explicit.map(p => (where && !path.isAbsolute(p) ? path.resolve(where.starter, p) : p)), workspace, org: fw.org || env.CORRAL_ORG || '' });
     return { dir, org: fw.org || env.CORRAL_ORG || '', workspace, status: await documents.packStatus(dir) };
@@ -2993,7 +3048,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'doc:list': {
         const dir = await repoOf(m.dir);
         const p = await assetsPack();
-        const env = envfile.parse(envText);
+        const env = settings();
         const prefix = env.CORRAL_DOC_PREFIX || (String(p.org || '').split('/').pop().slice(0, 3).toUpperCase() || 'DOC');
         const refs = await documents.refsFor(dir, p.status.templates.filter(x => x.exists).map(x => x.key), { prefix: env.CORRAL_DOC_PREFIX || '', fallback: prefix });
         post({ type: 'docs', dir: m.dir, data: await documents.listDocuments(dir), nextRef: refs.blank, refs, prefixSet: !!env.CORRAL_DOC_PREFIX, pack: { dir: p.dir, ok: p.status.ok, templates: p.status.templates, schemas: p.status.schemas.map(x => ({ id: x.id, title: x.title })), problems: p.status.problems, images: p.status.images } });
@@ -3174,7 +3229,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         data.models = { ...(data.models || {}) }; data.models[provider] = [...new Set([...(data.models[provider] || []), model])];
         data.selected = { [provider]: model, ...Object.fromEntries(Object.entries(data.selected || {}).filter(([k]) => k !== provider)) };
         await fs.writeFile(file, JSON.stringify(data, null, 2) + '\n');
-        if (envfile.parse(envText).CORRAL_AI_PROVIDER && envfile.parse(envText).CORRAL_AI_PROVIDER !== provider) await writeEnv(x => envfile.set(x, 'CORRAL_AI_PROVIDER', provider));
+        // corral.ai.json is the one place: a former key of corral.env would win over the choice just made
+        if (envfile.parse(envText).CORRAL_AI_PROVIDER || envfile.parse(envText).CORRAL_AI_MODEL) await writeEnv(x => envfile.unset(envfile.unset(x, 'CORRAL_AI_PROVIDER'), 'CORRAL_AI_MODEL'));
         post(await aiState());
       }); break;
       case 'ai:attach': { const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: t('Attach', 'Joindre'), defaultUri: where ? vscode.Uri.file(where.workspace) : undefined }); if (files?.length) post({ type: 'ai:attached', files: files.filter(f => f.scheme === 'file').map(f => ({ path: f.fsPath, name: path.basename(f.fsPath) })) }); break; }
@@ -3266,6 +3322,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         await push(false);
         post({ type: 'look:catalog', data: { ...await require('./core/appearance.cjs').catalog(pk), saved: new Date().toISOString() } });
       }); break;
+      case 'env:clean': await act(api.envClean); post({ type: 'env', rows: envRows(), exists: true }); break;
       case 'env:detect': await act(api.envDetect); post({ type: 'env', rows: envRows(), exists: true }); break;
       case 'env:init': await openPanel('env'); break;
       case 'vault:open': case 'vault:unlock': await act(async () => { await unlock(); }); await push(false); break;

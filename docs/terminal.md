@@ -159,7 +159,8 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 |---|---|---|
 | `corral env` | corral.env: every key, its value (masked when secret) and where it comes from. | env |
 | `corral env state` | Same as `corral env`. | env |
-| `corral env detect` | Write in corral.env what can be detected (git remote of the starter, forge account, legal profile, assets pack); never overwrites a value. | env |
+| `corral env detect` | Write in corral.env what nothing else holds (the owner, from the forge account); never overwrites a value. | env |
+| `corral env clean` | Take out of corral.env what is there for nothing, shown first; a value whose place is another file goes there. | env |
 | `corral env set <KEY> [value]` | Set a key in corral.env (a secret key is always asked, hidden). | env |
 | `corral env unset <KEY>` | Remove a key from corral.env. | env |
 | `corral env edit` | Open corral.env in the editor. | env |

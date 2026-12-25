@@ -11,7 +11,7 @@ Conformity compares each repository with the Corral baseline. **Check the whole 
 | Cloned | the folder is a git clone | Clone (Repositories screen) |
 | Origin | an `origin` remote exists | to do by hand |
 | README | `README.md` exists | a minimal README with the name of the repository |
-| LICENSE | a license file exists | proprietary license by default, MIT if `CORRAL_LICENSE=MIT`, in the name of `CORRAL_LICENSE_HOLDER` (or of the organization) |
+| LICENSE | a license file exists | proprietary license by default, MIT if `CORRAL_LICENSE=MIT`, in the name of `entity` of `legal/profile.json` (or of the organization) |
 | .env ignored | `.gitignore` covers `.env` and `.env.*` | the lines added to `.gitignore` |
 | No tracked .env | no `.env` file is tracked by git | to do by hand (`git rm --cached`) |
 | ENVIRONMENT.md | the document of the variables exists | generated from the vault (unlocked) |

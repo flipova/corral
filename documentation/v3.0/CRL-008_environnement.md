@@ -1,15 +1,31 @@
 <!-- corral:section:start id="s01" type="intro" title="corral.env" order="1" after="" -->
 # corral.env
 
-`corral.env` porte la configuration de l'espace de travail, au format dotenv (`CLÉ=valeur`). Il vit dans le dossier de départ, est ignoré par git et se partage avec la CLI.
+`corral.env` porte ce que cet espace de travail règle **différemment**, au format dotenv (`CLÉ=valeur`). Il vit dans le dossier de départ et est ignoré par git. La plupart des espaces de travail ont besoin de deux ou trois lignes, ou d'aucune.
+
+Chaque réglage a une seule place :
+
+| Quoi | Sa place |
+|---|---|
+| organisation, hôte, type de forge, protocole, nom du dépôt de départ | le remote git du dossier de départ (une clé de `corral.env` le remplace) |
+| fournisseur et modèle de l'assistant | `corral.ai.json` |
+| titulaire des droits | `legal/profile.json` |
+| rôles, types de travail, licences permises, plugins | `corral.policy.json`, `corral.work.json`, `corral.licenses.json`, `corral.plugins.json` |
+| étiquettes des runners, adresse d'audit, langue des documents, fetch périodique | les réglages de VS Code (`corral.*`) |
+| jetons et clés | le stockage secret de VS Code, ou le coffre |
+| tout le reste de l'espace de travail | `corral.env` |
+
+Une valeur est cherchée dans cet ordre : l'environnement du système, `corral.env`, le remote git, la valeur par défaut.
+
+**Nettoyer** (écran Environnement, ou `corral env clean`) retire de `corral.env` ce qui y est pour rien : les clés de l'ancienne CLI que rien ne lit, les valeurs que donnent déjà le remote git ou le défaut, et celles dont la place est ailleurs, écrites d'abord à cette place. Tout est montré avant, l'ancien fichier est gardé dans `.corral/out/backups/env`, et les réglages en vigueur restent les mêmes.
 <!-- corral:section:end id="s01" -->
 
 <!-- corral:section:start id="s02" type="section" title="L'écran Environnement" order="2" after="s01" -->
 ## L'écran Environnement
 
-Les 61 clés connues sont groupées : **Forge**, **Espace de travail**, **Gouvernance**, **Runners**, **Suivi des tickets**, **Documentation**, **Audit**, **Assistant**, puis les clés inconnues sous **Autres clés**. Pour chacune :
+Les clés utilisées sont groupées : **Forge**, **Espace de travail**, **Gouvernance**, **Documentation**, **Assistant**, puis celles que Corral ne connaît pas sous **Autres clés** (un plugin peut les lire). Les clés retirées encore présentes dans le fichier viennent en premier, sous **À nettoyer**. Pour chacune :
 
-- sa **source** : `corral.env`, une variable d'environnement du processus (qui l'emporte), la valeur par défaut, ou non définie ;
+- sa **source** : `corral.env`, une variable d'environnement du processus (qui l'emporte), le remote git, la valeur par défaut, ou non définie ;
 - sa description et un lien d'aide quand il existe ;
 - un champ de saisie (enregistré à la sortie du champ) ou, pour une clé sensible (jeton, mot de passe, clé), un bouton qui ouvre une saisie masquée. La valeur d'une clé sensible n'est jamais réaffichée.
 
@@ -25,18 +41,7 @@ Le premier enregistrement crée le fichier. Les valeurs sont écrites entre guil
 <!-- corral:section:start id="s04" type="section" title="Créé dès que des valeurs sont connues" order="4" after="s03" -->
 ## Créé dès que des valeurs sont connues
 
-Un dossier de départ sans `corral.env` en reçoit un dès que Corral peut dire quelque chose, avec un avis à l'écran :
-
-| Clé | D'où elle vient |
-|---|---|
-| `CORRAL_ORG`, `CORRAL_HOST`, `CORRAL_STARTER_REPO` | le remote git du dossier de départ |
-| `CORRAL_FORGE` | l'hôte, s'il est connu (github.com, gitlab.com, codeberg.org, gitea.com) |
-| `CORRAL_GIT_PROTOCOL` | `ssh` ou `https`, selon ce même remote |
-| `CORRAL_OWNER` | `@` et le compte connecté à la forge |
-| `CORRAL_LICENSE_HOLDER` | le nom de `legal/profile.json` |
-| `CORRAL_ASSETS` | le pack d'assets trouvé |
-
-Jamais un secret, jamais une supposition : une clé que rien ne permet de connaître reste absente. Ensuite, **Détecter les valeurs** (ou `corral env detect`) complète le fichier avec les clés qu'il ne définit pas encore, sans jamais remplacer une valeur.
+Un dossier de départ sans `corral.env` en reçoit un dès que le compte de la forge est connu, avec `CORRAL_OWNER` (`@` et ce compte). **Détecter les valeurs** (ou `corral env detect`) l'ajoute à un fichier existant. Jamais un secret, jamais une supposition, et aucune copie de ce que dit le remote git : il est lu à chaque fois, il ne peut donc pas être périmé.
 <!-- corral:section:end id="s04" -->
 
 <!-- corral:section:start id="s05" type="section" title="Les clés essentielles" order="5" after="s04" -->
@@ -44,14 +49,12 @@ Jamais un secret, jamais une supposition : une clé que rien ne permet de conna�
 
 | Clé | Rôle |
 |---|---|
-| `CORRAL_HOST` | l'hôte de la forge (par défaut celui de l'origine du dossier de départ, sinon github.com) |
-| `CORRAL_ORG` | organisation, groupe ou utilisateur des dépôts de `repos.txt` |
-| `CORRAL_GIT_PROTOCOL` | `https` (par défaut) ou `ssh` pour cloner |
+| `CORRAL_HOST`, `CORRAL_ORG`, `CORRAL_GIT_PROTOCOL` | l'hôte, l'organisation et la façon de cloner, seulement s'ils diffèrent du remote git du dossier de départ |
 | `CORRAL_OWNER` | propriétaire du code (CODEOWNERS, licence) |
 | `CORRAL_WORKSPACE` | dossier des clones, relatif au dossier de départ (par défaut : son parent) |
-| `CORRAL_VAULT_KEY` | phrase de passe du coffre, à mettre plutôt dans l'environnement du système |
+| `CORRAL_VAULT_KEY` | phrase de passe du coffre, lue seulement dans l'environnement du système |
 
-Les descriptions des clés sont reprises de l'ancienne CLI et restent en anglais.
+Les descriptions des clés sont en anglais.
 <!-- corral:section:end id="s05" -->
 
 <!-- corral:section:start id="s06" type="section" title="En commandes" order="6" after="s05" -->
@@ -63,6 +66,7 @@ corral env state        # toutes les clés et leur source
 corral env set CORRAL_ORG flipova
 corral env set GITHUB_TOKEN        # clé sensible : la valeur est demandée
 corral env unset CORRAL_LICENSE
+corral env clean             # ce qui y est pour rien, montré d'abord
 corral env edit
 ```
 <!-- corral:section:end id="s06" -->

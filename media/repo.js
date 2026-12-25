@@ -952,7 +952,7 @@ window.corralRepo = kit => {
           panel({ title: T('Credentials in tracked files', 'Identifiants dans les fichiers suivis'), actions: [action(T('Scan', 'Analyser'), 'scanSecrets', {}, { small: true, icon: 'search' })] }, scan ? resultRows(scan) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('A local scan; findings never show the values.', 'Une analyse locale ; les résultats ne montrent jamais les valeurs.'))),
           panel({ title: T('Protection', 'Protection') }, actionRows([['shield', T('Default branch protection', 'Protection de la branche par défaut'), T('Review, then apply the rules of the forge.', 'Relire, puis appliquer les règles de la forge.'), 'branchProtection'], ['tag', T('Release branches and tags', 'Branches et tags de version'), T('Reviews on release branches, protected tags.', 'Relecture des branches de version, tags protégés.'), 'releaseProtection']]),
             // plugins of the slot security: more checks and settings of the forge, in the same card
-            ...kit.slotActions('security', { repo: repoName() }).map(a => row({ icon: 'shield', title: a.label, sub: [kit.pluginBadge(a.title)], actions: [btn(T('Run', 'Lancer'), a.run, { small: true })] }))))),
+            ...kit.slotActions('security', { repo: repoName() }).map(a => row({ icon: 'shield', title: a.label, sub: [kit.pluginBadge(a.title)], actions: [btn(T('Run', 'Lancer'), a.run, { small: true, kind: 'plugin' })] }))))),
       ['diagnostics', 'scanSecrets'].includes(lastResults('security')?.type) ? null : outputPanel('security'));
   }
 

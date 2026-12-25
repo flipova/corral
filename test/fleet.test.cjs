@@ -70,9 +70,9 @@ test('corral.env: parsed, edited in place, sources and masks', () => {
   assert.equal(rows.GITHUB_TOKEN.shown, 'ghp••••kl');
   assert.equal(rows.GITHUB_TOKEN.source, 'file');
   assert.equal(rows.CORRAL_HOST.source, 'process');
-  assert.equal(rows.CORRAL_REVIEWS.source, 'default');
-  assert.equal(rows.CORRAL_TEAM.source, 'unset');
-  assert.ok(envfile.KNOWN.length > 50);
+  assert.equal(rows.CORRAL_PUBLIC_REPO.source, 'default');
+  assert.equal(rows.CORRAL_WORKSPACE.source, 'unset');
+  assert.ok(envfile.KNOWN.length > 25);
   assert.deepEqual(envfile.readiness(text), { token: true, org: true, host: 'github.com' });
 });
 

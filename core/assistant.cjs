@@ -31,7 +31,7 @@ const TOOLS = [
   { name: 'use_skill', description: 'Load the instructions of a skill listed in the context, before doing what it covers.', params: { name: { type: 'string' } }, required: ['name'] },
 ];
 
-/** Which provider, model, key and URL: corral.env, then corral.ai.json, then the defaults. `secret(key)` reads stored keys. */
+/** Which provider, model, key and URL: corral.ai.json (a former CORRAL_AI_PROVIDER or CORRAL_AI_MODEL still wins until `corral env clean` moves it), then the defaults. `secret(key)` reads stored keys. */
 async function settings({ env = {}, ai = null, processEnv = process.env, secret = async () => '' }) {
   const get = k => processEnv[k] || env[k] || '';
   const selected = ai && typeof ai.selected === 'object' ? ai.selected : {};
