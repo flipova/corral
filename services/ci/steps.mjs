@@ -37,7 +37,8 @@ export const STEPS = [
     { id: 'codeql', stage: 'security', label: 'deep static analysis (data flow)', blocking: true, optional: true },
     { id: 'deps', stage: 'security', label: 'what a pull request changes in the dependencies (known vulnerabilities, licences)', blocking: true, optional: true },
     { id: 'vulns', stage: 'security', label: 'vulnerabilities, secrets and misconfigurations found in the files', blocking: true, optional: true },
-
+    // no sub-workflow of the registry: a tool of your choice, in a sub-workflow or a command of your own
+    { id: 'pentest', stage: 'security', label: 'penetration test (opt-in: a sub-workflow or a command of your own)', blocking: false, optional: true },
     // the delivery: replaces the model's default publication (npm publish --provenance --access public) when declared
     { id: 'deliver', stage: 'deliver', label: 'publish the package (replaces the model’s default publication)', blocking: true, optional: true },
     // the documentation site: built on every pull request and tag (its own job), published to GitHub Pages after the delivery of any tag, prereleases included

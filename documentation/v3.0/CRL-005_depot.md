@@ -56,6 +56,9 @@ Listes de la forge (GitHub, GitLab, Gitea, Forgejo), ouverture d'une pull reques
 - **Exécutions** : les dernières exécutions avec leur état, le journal de l'étape en échec, lancer un workflow.
 - **Runners** : runners auto-hébergés, gestion, surveillance de disponibilité, service local.
 - **Contrat et pipeline** : vérification de `ci/ci.yml`, modification, génération des fichiers de pipeline (aperçu avant écriture). `.github/workflows/release.yml` est géré par Corral : ne le modifiez pas à la main.
+- **`ci/CI.md`** est écrit avec le pipeline : comment marchent les contrats de Corral, puis ce que fait ce dépôt étape par étape (commandes, entrées, secrets et variables lus, où livre chaque canal), puis le graphe de ses jobs. Il vient du contrat lui-même ; un `CI.md` écrit à la main n'est jamais remplacé.
+- **Environnements installés** (`ci/lib/node-install`) : les `node_modules` du pipeline précédent sont remis en quelques secondes si rien n'a changé, sinon npm n'installe que la différence. Sur vos runners ils restent sur le disque ; sur les machines de GitHub ils passent par le cache du dépôt. `[fresh install]` dans le message de commit réinstalle tout.
+- **Versions par canal** (`ci/lib/npm-update-scoped`) : un tag `-alpha`, `-beta`, `-rc` ou stable prend les paquets publiés pour son canal ou un canal plus stable. `tags` vise autre chose pour un paquet : `@org/lib=rc` toujours, `@org/lib:latest=latest` pour les versions stables seulement, `@org/*:alpha=beta+` pour toute une portée.
 - **Outils** : tâches VS Code du dossier.
 <!-- corral:section:end id="s05" -->
 

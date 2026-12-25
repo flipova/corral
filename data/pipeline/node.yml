@@ -13,7 +13,9 @@ npm script `ci:deliver -- --tag <channel>` (default: npm publish --provenance --
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
+          # your own runner keeps its npm cache on its disk: sending it to the cache of the repository would only cost time
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
+          package-manager-cache: false
 ##@ install
       - run: npm ci
 ##@ verify
@@ -31,7 +33,9 @@ npm script `ci:deliver -- --tag <channel>` (default: npm publish --provenance --
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
+          # your own runner keeps its npm cache on its disk: sending it to the cache of the repository would only cost time
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
+          package-manager-cache: false
 ##@ deliver_install
       - run: npm ci
 ##@ deliver_after_install

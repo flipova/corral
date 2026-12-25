@@ -1,14 +1,20 @@
 name: npm-update-scoped
-description: 'Brings the dependencies whose name matches a pattern (default ^@flipova/) to the version published under a tag (default latest), right after the install. Kept as they are with keep: true or [keep versions] in the last commit message. Never blocks.'
+description: 'Brings the dependencies whose name matches a pattern (default ^@flipova/) to the version published for the release channel of the run (alpha, beta, rc or stable), right after the install; a package can follow a channel or a version of its own. Kept as they are with keep: true or [keep versions] in the last commit message. Never blocks.'
 inputs:
   pattern:
     description: 'Regular expression on the package names (default ^@flipova/)'
     default: '^@flipova/'
+  channel:
+    description: 'auto: the channel of the version tag released, latest elsewhere (see branches); alpha, beta, rc or latest: always that one; off: channels ignored'
+    default: 'auto'
+  branches:
+    description: 'The channel of a run on a branch, or on a pull request into it: dev=beta feat/*=alpha (default: latest)'
+    default: ''
   tag:
-    description: 'dist-tag installed (default latest)'
-    default: 'latest'
+    description: 'What every package takes. channel (default): the highest version published for the channel of the run or a more stable one; rc+: the same from rc; a dist-tag (latest, rc, next): exactly that one; a version or a range; keep'
+    default: 'channel'
   tags:
-    description: 'Per-package tags, separated by spaces: @flipova/backend=rc @flipova/frontend=latest'
+    description: 'Rules per package and per channel, separated by spaces or lines, the last one that matches wins: @flipova/backend=rc (always), @flipova/backend:latest=latest (stable runs only), @flipova/*:alpha=beta+, :rc=rc+ (every package)'
     default: ''
   keep:
     description: 'true: keep the versions of package-lock.json (pass the repository variable CORRAL_KEEP_VERSIONS)'
@@ -24,129 +30,12 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         UPD_PATTERN: ${{ inputs.pattern }}
+        UPD_CHANNEL: ${{ inputs.channel }}
+        UPD_BRANCHES: ${{ inputs.branches }}
         UPD_TAG: ${{ inputs.tag }}
         UPD_TAGS: ${{ inputs.tags }}
         UPD_KEEP: ${{ inputs.keep }}
       run: |
         node - <<'NODE'
-        /**
-         * Brings the dependencies whose name matches a pattern (default ^@flipova/) to the version published under a tag
-         * (default latest, any major), right after the install: no more hand edits of package.json to take a new release of
-         * a library of the ecosystem. Per-package tags: UPD_TAGS="@flipova/backend=rc @flipova/frontend=latest".
-         * Skipped when UPD_KEEP is true (repository variable CORRAL_KEEP_VERSIONS) or when the last commit message holds
-         * [keep versions]. Never blocks: on a refusal (registry, token, conflict) package.json and the lock are put back as
-         * they were and the installed versions stay.
-         * Output: one line per changed package, also written to the step summary.
-         */
-        const { execFileSync, spawnSync } = require('node:child_process');
-        const fs = require('node:fs');
-
-        const env = process.env;
-        const log = (s) => process.stdout.write(`${s}\n`);
-        const summary = (s) => env.GITHUB_STEP_SUMMARY && fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${s}\n`);
-        const warn = (s) => log(env.GITHUB_ACTIONS ? `::warning::${s}` : `WARNING: ${s}`);
-
-        function lastMessage() {
-          try {
-            return execFileSync('git', ['log', '-1', '--format=%B'], { encoding: 'utf8' });
-          } catch {
-            return '';
-          }
-        }
-
-        function main() {
-          if (String(env.UPD_KEEP).toLowerCase() === 'true') return log('versions kept (keep: true / CORRAL_KEEP_VERSIONS)');
-          if (/\[keep[ -]versions\]/i.test(lastMessage())) return log('versions kept ([keep versions] in the last commit message)');
-          let re;
-          try {
-            re = new RegExp(env.UPD_PATTERN || '^@flipova/');
-          } catch {
-            return warn(`pattern is not a regular expression: ${env.UPD_PATTERN}`);
-          }
-          const tags = Object.fromEntries(
-            String(env.UPD_TAGS || '')
-              .split(/[\s,]+/)
-              .filter((x) => x.includes('='))
-              .map((x) => [x.slice(0, x.lastIndexOf('=')), x.slice(x.lastIndexOf('=') + 1)]),
-          );
-          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          const own = pkg.name;
-          const groups = { dependencies: [], devDependencies: [], optionalDependencies: [] };
-          const gitDeps = [];
-          for (const field of Object.keys(groups))
-            for (const [name, range] of Object.entries(pkg[field] || {})) {
-              if (!re.test(name) || name === own || /^(file:|link:)/.test(String(range))) continue;
-              // a git URL (git+https://…#main): npm update takes the last commit of its branch; a registry range: the tag
-              if (/^(git\+|git:|github:|https?:)/.test(String(range))) gitDeps.push(name);
-              else groups[field].push(name);
-            }
-          const all = [...Object.values(groups).flat(), ...gitDeps];
-          if (!all.length) return log(`no dependency matches ${re}`);
-          const before = versions(all);
-          const saved = { pkg: fs.readFileSync('package.json'), lock: fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null };
-          const flags = { dependencies: [], devDependencies: ['--save-dev'], optionalDependencies: ['--save-optional'] };
-          // one package at a time: a package missing from its registry (not published there yet) does not hold back the others
-        const refused = [];
-        let forbidden = false; // the registry refused the token (403): the next packages would be refused the same way
-        for (const [field, names] of Object.entries(groups))
-          for (const n of names) {
-            const spec = `${n}@${tags[n] || env.UPD_TAG || 'latest'}`;
-            if (forbidden) { refused.push(n); continue; }
-            log(`npm install ${spec}`);
-            const pkgBefore = fs.readFileSync('package.json');
-            const lockBefore = fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null;
-            const r = spawnSync('npm', ['install', '--no-audit', '--no-fund', ...flags[field], spec], { encoding: 'utf8' });
-            process.stdout.write(r.stdout || ''); process.stderr.write(r.stderr || '');
-            if (/E403|403 Forbidden/.test(String(r.stderr) + String(r.stdout))) forbidden = true;
-            if (r.status !== 0) {
-              fs.writeFileSync('package.json', pkgBefore);
-              if (lockBefore) fs.writeFileSync('package-lock.json', lockBefore);
-              refused.push(n);
-            }
-          }
-        if (gitDeps.length) {
-          log(`npm update ${gitDeps.join(' ')}`);
-          const pkgBefore = fs.readFileSync('package.json');
-          const lockBefore = fs.existsSync('package-lock.json') ? fs.readFileSync('package-lock.json') : null;
-          if (spawnSync('npm', ['update', '--no-audit', '--no-fund', ...gitDeps], { stdio: 'inherit' }).status !== 0) {
-            fs.writeFileSync('package.json', pkgBefore);
-            if (lockBefore) fs.writeFileSync('package-lock.json', lockBefore);
-            refused.push(...gitDeps);
-          }
-        }
-        if (refused.length) {
-          // node_modules back in step with the lock after a refusal
-          spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { stdio: 'inherit' });
-          warn(`not updated (registry, token or conflict), installed version kept: ${refused.join(', ')}`);
-          if (forbidden) warn('the registry refused the token (403): give the workflow a token that reads the packages of the organization (secret CORRAL_PACKAGES_TOKEN with read:packages, shared in the vault), or let each package grant this repository read access (package settings, Manage Actions access)');
-        }
-        void saved;
-        const after = versions(all);
-          const changed = all.filter((n) => before[n] !== after[n]);
-          if (!changed.length) return log(refused.length ? `${all.length - refused.length} of ${all.length} package(s) matching ${re} checked: no change` : `${all.length} package(s) matching ${re}: already at their latest version`);
-          summary(`### Dependencies updated (${re})\n`);
-          for (const n of changed) {
-            log(`${n}: ${before[n] || '·'} -> ${after[n]}`);
-            summary(`- \`${n}\` ${before[n] || '·'} → ${after[n]}`);
-          }
-        }
-
-        /** The installed version of each package (node_modules/<name>/package.json). */
-        function versions(names) {
-          const out = {};
-          for (const n of names) {
-            try {
-              out[n] = JSON.parse(fs.readFileSync(`node_modules/${n}/package.json`, 'utf8')).version;
-            } catch {
-              out[n] = '';
-            }
-          }
-          return out;
-        }
-
-        try {
-          main();
-        } catch (e) {
-          warn(`dependency update skipped: ${e.message}`);
-        }
+        #@include update.cjs
         NODE

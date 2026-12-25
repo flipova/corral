@@ -3,7 +3,7 @@
   "title": "Code protection (JavaScript obfuscation)",
   "description": "Makes the built JavaScript hard to read for people and AI tools (javascript-obfuscator: renamed identifiers, encoded strings, flattened control flow), removes the source maps, can ask AI crawlers not to read a site, then runs your own check on the protected build. A deterrent, not a security boundary: code that runs on a user's machine can always be studied; secrets belong on the server.",
   "step": "protect",
-  "version": 1,
+  "version": 2,
   "needs": "a build step that writes the JavaScript (the directory input), and ideally a verify command that runs the protected result",
   "thirdParty": [],
   "inputs": {

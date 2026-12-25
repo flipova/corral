@@ -83,6 +83,8 @@ The public repository also moves on its own: its pull requests, its hotfixes, th
 
 What stays internal never leaves the source. With `corral.publicAlign` at `auto` (the default), this happens after each quiet fetch (`corral.fetchMinutes`) when nothing has to be decided, and the files wait in Changes. Files that have local changes, a starter folder behind its origin, or a public clone that is not on its default branch are left alone. `manual` leaves only the button.
 
+**Without pressing anything.** At the end of each public release, the track `source` of the public pipeline (`scripts/align-source.mjs`) brings the released files and version back into the repository Corral is developed in: a commit when nothing is in conflict, a pull request otherwise. Set the variable `CORRAL_SOURCE_REPO` (owner/name) and the secret `CORRAL_SOURCE_TOKEN` (contents and pull requests: write) on the public repository; `CORRAL_SOURCE_MODE=pr` always asks for a pull request.
+
 ## Actions on several repositories
 
 The boxes appear only after **Select** (a second click hides them and clears the selection). Two filters combine with the search: the scope (**Fleet**, **Enabled**, **Cloned**) and the state (**All**, **To clone**, **Changed**, **Behind**, **Disabled**). **Select what is shown** ticks exactly what passes these filters, for example every cloned and changed repository.

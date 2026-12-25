@@ -14,14 +14,18 @@
       # the source maps would give the original code back
       maps=$(find "$DIR" -type f -name '*.map' | wc -l | tr -d ' ')
       find "$DIR" -type f -name '*.map' -delete
-      n=0
+      n=0; work=$(mktemp -d)
       while IFS= read -r -d '' f; do
         if [ -n "$EXCLUDE" ] && printf '%s' "$f" | grep -qE "$EXCLUDE"; then continue; fi
         sed -i -E '/^\/\/# sourceMappingURL=/d' "$f"
-        npx --yes "javascript-obfuscator@$VERSION" "$f" --output "$f.protected" --target "$TARGET" "${opts[@]}" >/dev/null
-        mv "$f.protected" "$f"
+        # the obfuscator only knows .js names (it takes any other output for a folder and refuses .mjs and .cjs): worked on aside, under one
+        out="$work/out.js"; rm -rf "$out"; cp "$f" "$work/in.js"
+        npx --yes "javascript-obfuscator@$VERSION" "$work/in.js" --output "$out" --target "$TARGET" "${opts[@]}" >/dev/null
+        [ -s "$out" ] || { echo "ERROR: $f: the obfuscator wrote nothing"; exit 1; }
+        cat "$out" > "$f"
         n=$((n + 1))
       done < <(find "$DIR" -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -not -path '*/node_modules/*' -print0)
+      rm -rf "$work"
       echo "protected $n file(s) at level $LEVEL, removed $maps source map(s)"
       if [ "$AI" = "block" ] && [ ! -f "$DIR/robots.txt" ]; then
         {

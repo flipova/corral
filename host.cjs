@@ -803,7 +803,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const libs = lib.catalog().map(m => ({ id: m.id, title: m.title, description: m.description, step: m.step, inputs: m.inputs || {}, needs: m.needs || '', example: m.example || {}, forges: m.forges || [] }));
         if (text === null) return { repo, file: null, contract: null, steps, libs, problems: [] };
         const ci = await import('./services/ci-contract.mjs');
-        try { const c = ci.parseContract(text); delete c.text; return { repo, file: path.relative(where.workspace, file), contract: JSON.parse(JSON.stringify(c)), steps, libs, problems: [] }; }
+        // a contract with problems is still given when its tracks can be read: a view draws it and says what is wrong
+        try { const c = ci.parseContract(text, { loose: true }); const { problems = [], text: _text, ...contract } = c; return { repo, file: path.relative(where.workspace, file), contract: JSON.parse(JSON.stringify(contract)), steps, libs, problems }; }
         catch (e) { return { repo, file: path.relative(where.workspace, file), contract: null, steps, libs, problems: e.problems || [e.message], legacy: e.legacy || null }; }
       },
       ciUpgrade: async ({ repo }) => ciUpgradeRepo(String(repo)),

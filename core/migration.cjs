@@ -16,6 +16,12 @@ async function readFile(root, name) {
   }
 }
 
+/** The name of the repository: the one of its origin (a clone can live in a folder of any name), else its folder. */
+async function nameOf(root) {
+  const config = await fs.readFile(path.join(root, '.git', 'config'), 'utf8').catch(() => '');
+  const url = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(config)?.[1] || '';
+  return /([^/:]+?)(?:\.git)?\/?$/.exec(url)?.[1] || path.basename(root);
+}
 async function workflowPlan(root, forge, { routeRunners = false } = {}) {
   const [contracts, workflows, libs, ecosystem] = await Promise.all([
     import('../services/ci-contract.mjs'),
@@ -46,6 +52,12 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
   for (const id of libs.libsUsed(contract)) {
     const name = libs.libPath(id, forge);
     const current = await readFile(root, name);
+    // a sub-workflow of the project itself: used as it is, never written
+    if (!libs.hasLib(id)) {
+      if (current === null) throw Error('ci/ci.yml uses ci/lib/' + id + ': neither in the registry of Corral nor in the repository (' + name + ').');
+      files.push({ path: name, current, content: current, state: 'unmanaged' });
+      continue;
+    }
     files.push({
       path: name,
       current,
@@ -58,6 +70,19 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
     const current = await readFile(root, workflows.VERSION_SYNC_FILE);
     const content = workflows.versionSyncScript();
     files.push({ path: workflows.VERSION_SYNC_FILE, current, content, state: current === null ? 'missing' : current.replace(/\r\n/g, '\n') === content ? 'current' : 'outdated' });
+  }
+  // what the pipeline does, in words and as a graph: written with it, so it never says something else
+  {
+    const docs = await import('../services/ci-docs.mjs');
+    const current = await readFile(root, docs.DOCS_FILE);
+    // the inputs of the sub-workflows that are not in the registry: read in the project's own files
+    const { parse } = await import('../services/yaml-lite.mjs');
+    const own = {};
+    for (const id of libs.libsUsed(contract).filter(id => !libs.hasLib(id))) {
+      try { own[id] = Object.fromEntries(Object.entries(parse(await readFile(root, libs.libPath(id, forge)) || '').inputs || {}).map(([k, v]) => [k, v?.description || ''])); } catch { /* a file only the runner understands */ }
+    }
+    const content = docs.renderCiDocs(contract, { repo: await nameOf(root), kind, own });
+    files.push({ path: docs.DOCS_FILE, current, content, state: docs.inspectCiDocs(current, content) });
   }
   return files;
 }

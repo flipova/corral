@@ -52,6 +52,9 @@ Lists of the forge (GitHub, GitLab, Gitea, Forgejo), opening a pull request from
 - **Runs**: the last runs with their state, the log of the failing step, running a workflow.
 - **Runners**: self-hosted runners, management, availability monitoring, local service.
 - **Contract and pipeline**: checking `ci/ci.yml`, editing, generating the pipeline files (preview before writing). `.github/workflows/release.yml` is managed by Corral: do not edit it by hand.
+- **`ci/CI.md`** is written with the pipeline: how the contracts of Corral work, then what this repository does step by step (commands, inputs, secrets and variables it reads, where each channel delivers), then the graph of its jobs. It comes from the contract itself; a `CI.md` written by hand is never replaced.
+- **Installed environments** (`ci/lib/node-install`): the `node_modules` of the last pipeline are put back in seconds when nothing changed, and npm installs only the difference otherwise. On your own runners they stay on disk; on GitHub's machines they go through the cache of the repository. `[fresh install]` in the commit message installs from nothing.
+- **Versions by channel** (`ci/lib/npm-update-scoped`): a tag `-alpha`, `-beta`, `-rc` or stable takes the packages published for its channel or a more stable one. `tags` aims one package elsewhere: `@org/lib=rc` always, `@org/lib:latest=latest` in stable runs only, `@org/*:alpha=beta+` for a whole scope.
 - **Tools**: VS Code tasks of the folder.
 
 ## Versions

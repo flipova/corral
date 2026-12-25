@@ -23,7 +23,9 @@ export const libIds = () => readdirSync(DATA, { withFileTypes: true }).filter((d
 export const catalog = () => libIds().map(metaOf);
 export const hasLib = (id) => libIds().includes(id);
 export const libMeta = (id) => (hasLib(id) ? metaOf(id) : null);
-const body = (id, forgeId) => readFileSync(join(DATA, id, libFile(forgeId)), 'utf8').replace(/\r\n/g, '\n');
+const file = (id, name) => readFileSync(join(DATA, id, name), 'utf8').replace(/\r\n/g, '\n');
+/** `#@include <file>` in a sub-workflow: a script kept in its own file (shared by two forges, or two sub-workflows), written at the same indent. */
+const body = (id, forgeId) => file(id, libFile(forgeId)).replace(/^( *)#@include (\S+)$/gm, (_, pad, name) => file(id, name).replace(/\n+$/, '').split('\n').map((l) => (l ? pad + l : '')).join('\n'));
 /** The vendored text of a registry entry, header included. */
 export function renderLib(id, forgeId = 'github') {
     const m = libMeta(id);

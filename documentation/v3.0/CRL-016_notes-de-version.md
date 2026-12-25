@@ -47,4 +47,7 @@
 - Alignement des manifestes et fichiers générés écrits directement, écrasement confirmé en cas de conflit.
 - Actions sur plusieurs dépôts ; référence des documents proposée selon le modèle et CORRAL_DOC_PREFIX ; une seule source de vérité pour la version.
 - Fichiers `corral.*.json` créés avec toutes leurs clés et un bloc `$doc` explicatif ; clés manquantes détectées et complétées depuis l'écran Fichiers, explication à côté ; aide au survol dans l'éditeur.
+- Pipelines : environnement installé conservé d'un pipeline à l'autre (node-install v5) ; l'étape `update` n'est plus exécutée deux fois et suit le canal de la version (npm-update-scoped v3) ; protect-js v2 répare les fichiers `.js`, `.mjs` et `.cjs` ; ci/CI.md écrit avec le pipeline, graphe compris.
+- Contrat ci/ci.yml : étape `pentest` reconnue ; un contrat qui a un problème est quand même dessiné, le problème à côté ; les sous-workflows propres à un dépôt n'empêchent plus de générer son pipeline.
+- Version publique de Corral : la publication ramène d'elle-même les fichiers et la version dans le dépôt source (piste `source`).
 <!-- corral:section:end id="s02" -->
