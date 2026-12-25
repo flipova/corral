@@ -51,6 +51,7 @@ test('levels: what the checks read goes to the repository, what deliveries read 
 function mock({ picks = [], confirm = true, plan: pl, keys = {} } = {}) {
   const calls = [];
   const queue = [...picks];
+  const storage = new Map();
   return {
     calls,
     fleet: async () => [{ name: 'flipova.app', dir: '/w/flipova.app', cloned: true }],
@@ -66,7 +67,8 @@ function mock({ picks = [], confirm = true, plan: pl, keys = {} } = {}) {
       if (args[0] === 'api' && /organization-/.test(args[1])) return { code: 0, stdout: '[]' };
       return { code: 0, stdout: '' };
     },
-    vault: { plan: async () => pl, keys: async () => keys, resolve: async () => [] },
+    vault: { plan: async () => pl, keys: async () => keys, resolve: async () => [], targets: async () => ({ entries: pl?.entries || [], missing: pl?.missing || [] }) },
+    storage: { get: async key => storage.get(key), set: async (key, value) => storage.set(key, value) },
     pick: async (items) => { const want = queue.shift(); if (Array.isArray(want)) return items.filter(i => want.includes(i.id ?? i)); return items.find(i => (i.id ?? i) === want) || null; },
     confirm: async () => confirm,
     input: async () => null,
@@ -94,12 +96,21 @@ test('publish: secrets on the standard input, each at its level, Dependabot too;
   assert.ok(r.rows.every(x => x.state === 'ok'));
 });
 
-test('remote and clean: compared with the vault and the pipeline, stale ones deleted after the choice', async () => {
+test('remote and clean: inventory is filtered, clean previews and deletes only the selected stale entry', async () => {
   const c = mock({ keys: { ORG_READ_TOKEN: { secret: true, envs: ['prod'] }, NEW_KEY: { secret: false, envs: ['dev'] } }, plan: { entries: [], missing: [] } });
-  const r = await plugin.remote({ repo: 'flipova.app' }, c);
-  assert.deepStrictEqual(r.rows.map(x => [x.name, x.status]), [['ORG_READ_TOKEN', 'in the vault'], ['OLD_DEPLOY_KEY', 'not in the vault'], ['OLD_DEPLOY_KEY', 'not in the vault'], ['NEW_KEY', 'not on GitHub']]);
-  const d = mock({ keys: { ORG_READ_TOKEN: { secret: true, envs: ['prod'] } }, plan: { entries: [], missing: [] }, picks: [['0']] });
-  const cr = await plugin.clean({ repo: 'flipova.app' }, d);
-  assert.deepStrictEqual(d.calls.filter(x => x[2] === 'delete').map(x => x.slice(1).join(' ')), ['secret delete OLD_DEPLOY_KEY --repo flipova/flipova.app --env production']);
-  assert.strictEqual(cr.rows[0].status, 'deleted');
+  const result = await plugin.remote({ repo: 'flipova.app' }, c);
+  const rows = result.view.rows;
+  assert.strictEqual(result.view.selectionScope, 'visible');
+  assert.ok(rows.some(x => x.cells.name === 'ORG_READ_TOKEN' && x.facets.state.includes('published')));
+  assert.ok(rows.some(x => x.cells.name === 'NEW_KEY' && x.facets.state.includes('missing')));
+  const stale = rows.filter(x => x.cells.name === 'OLD_DEPLOY_KEY');
+  assert.strictEqual(stale.length, 2);
+  assert.ok(stale.every(x => x.facets.state.includes('extra')));
+  const preview = await plugin.clean({ repo: 'flipova.app' }, c);
+  assert.deepStrictEqual(preview.view.filter, { state: 'extra' });
+  assert.strictEqual(c.calls.filter(x => x[2] === 'delete').length, 0);
+  const chosen = preview.view.rows.find(x => x.cells.name === 'OLD_DEPLOY_KEY' && x.cells.kind === 'secret');
+  assert.ok(chosen);
+  await plugin['delete-selected']({ repo: 'flipova.app', ids: chosen.id }, c);
+  assert.deepStrictEqual(c.calls.filter(x => x[2] === 'delete').map(x => x.slice(1).join(' ')), ['secret delete OLD_DEPLOY_KEY --repo flipova/flipova.app --env production']);
 });

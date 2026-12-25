@@ -2994,7 +2994,18 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
         // the answer goes to the view that asked (its own window, or the panel), not to every view of the same plugin
         const reply = x => webview.postMessage(x).then(undefined, () => undefined);
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true }); }
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true });
+          if (value?.refreshFleet === true || typeof value?.refresh === 'string') {
+            // The action's view is already answered. Refresh the host independently and only notify real fleet paths.
+            try {
+              if (typeof value.refresh === 'string') {
+                const known = (await pluginFleet()).find(r => r.cloned && keyOf(r.dir) === keyOf(value.refresh));
+                if (known) post({ type: 'repo:changed', dir: known.dir });
+              }
+              await push();
+            } catch (e) { reply({ type: 'toast', tone: 'warn', text: t('Git operation finished, refresh failed: ', 'Opération terminée, actualisation impossible : ') + e.message }); }
+          }
+        }
         catch (e) { reply({ type: 'toast', tone: 'bad', text: p.manifest.name + ' · ' + e.message }); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: null, error: e.message, quiet: true }); }
         break;
       }

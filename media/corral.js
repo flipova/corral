@@ -551,7 +551,8 @@
         btn(t('fleet.fetchAll'), () => post('fleet:fetch'), { icon: 'download' }),
         btn(t('fleet.pullAll'), () => post('fleet:pull'), { icon: 'sync' }),
         btn(T('All on main', 'Tout sur main') + (awayCount ? ' (' + awayCount + ')' : ''), () => post('fleet:main'), { icon: 'branch', title: T('Every enabled clone back on its default branch, forward to origin; a clone with local changes is left as it is', 'Chaque clone activé revient sur sa branche par défaut, avancé jusqu’à origin ; un clone avec des modifications locales reste tel quel') }),
-        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Write the public version of Corral', 'Écrire la version publique de Corral'), 'globe', () => post('fleet:public')], [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
+        ...slotButtons('fleet', { names: [...(S.fleetPick || [])] }, { placement: 'toolbar', small: false }),
+        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Write the public version of Corral', 'Écrire la version publique de Corral'), 'globe', () => post('fleet:public')], [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
       isSimple() ? note(T('Simple mode: the repositories are the git folders open in VS Code', 'Mode simple : les dépôts sont les dossiers git ouverts dans VS Code') + ' (' + s.where.workspace + ')' + T('; nothing of Corral is written in them.', ' ; rien de Corral n’y est écrit.') + (s.where.outside?.length ? T(' Left out (other parent folder): ', ' Laissés de côté (autre dossier parent) : ') + s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') : '')) : null,
       isSimple() ? null : publicCard(),
       waitingPanel(s),
@@ -899,11 +900,11 @@
    */
   function slotActions(name, context = {}) {
     const out = [];
-    for (const p of S.plugins?.items || []) for (const a of p.actions || []) if (a.slot === name) out.push({ label: a.title, icon: 'layers', title: p.name, pid: p.id, aid: a.id, run: () => runPluginCommand(p, a.command, context) });
+    for (const p of S.plugins?.items || []) for (const a of p.actions || []) if (a.slot === name) out.push({ label: a.title, icon: a.icon || 'layers', placement: a.placement, title: p.name, pid: p.id, aid: a.id, run: () => runPluginCommand(p, a.command, context) });
     return out;
   }
-  const slotButtons = (name, context, opts = {}) => slotActions(name, context).map(a => { const b = btn(a.label, a.run, { icon: a.icon, small: true, title: T('From the plugin ', 'Du plugin ') + a.title, badge: a.title, ...opts }); b.dataset.plugin = a.pid; b.dataset.pluginAction = a.aid; return b; });
-  const slotMenu = (name, context) => slotActions(name, context).map(a => [a.label, a.icon, a.run, '', false, a.title]);
+  const slotButtons = (name, context, opts = {}) => slotActions(name, context).filter(a => !opts.placement || a.placement === opts.placement).map(a => { const b = btn(a.label, a.run, { icon: a.icon, small: true, title: T('From the plugin ', 'Du plugin ') + a.title, badge: a.title, ...opts }); b.dataset.plugin = a.pid; b.dataset.pluginAction = a.aid; return b; });
+  const slotMenu = (name, context, opts = {}) => slotActions(name, context).filter(a => !(opts.excludePlacement && a.placement === opts.excludePlacement)).map(a => [a.label, a.icon, a.run, '', false, a.title]);
   /** Runs what plugins put in a slot: the action when there is one, a menu at `anchor` when there are several. */
   function slotRun(name, context, anchor) {
     const list = slotActions(name, context);
@@ -1260,6 +1261,15 @@
     if (tv.selectionScope === 'visible') for (const id of tv.sel) if (!allowed.has(id)) tv.sel.delete(id);
     return [...tv.sel].filter(id => allowed.has(id));
   }
+  function tableKeepsState(old, next) {
+    return (old.viewKey == null && next.viewKey == null) || (old.viewKey === next.viewKey && old.repo === next.repo);
+  }
+  function nextTable(old, next, source) {
+    const keep = tableKeepsState(old, next);
+    const selection = new Set((next.rows || []).map(r => r.id));
+    return { ...next, source, q: keep ? old.q : '', filter: keep ? old.filter : next.filter, tab: keep ? old.tab : next.tab,
+      calls: old.calls, busy: old.busy, sel: new Set(keep ? [...(old.sel || [])].filter(id => selection.has(id)) : []) };
+  }
   function tableView(tv) {
     tv.sel ||= new Set();
     const cols = tv.columns || [];
@@ -1273,8 +1283,12 @@
     const ids = tableSelection(tv, shown);
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
-    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
-      ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+    const navigation = (tv.actions || []).filter(a => a.navigation === true);
+    const commands = (tv.actions || []).filter(a => a.navigation !== true);
+    const nav = navigation.length ? h('nav', { class: 'tv-navigation', 'aria-label': T('Sections', 'Sections') },
+      ...navigation.map(a => h('button', { type: 'button', class: a.active ? 'on' : '', 'aria-current': a.active ? 'page' : undefined,
+        disabled: !!tv.busy, onclick: () => tableAction(tv, a) }, a.icon ? ic(a.icon) : null, a.label))) : null;
+    const controls = [
       ...(tv.filters || []).map(f => h('select', { class: 'input tv-filter', 'aria-label': f.label, title: f.label, onchange: e => { tv.filter[f.id] = e.target.value; render(); } },
         h('option', { value: '', selected: !tv.filter[f.id] }, f.label + T(': all', ' : tous')),
         ...(f.options || []).map(o => { const n = (tv.rows || []).filter(r => facet(r, f).includes(String(o.value))).length; return h('option', { value: String(o.value), selected: tv.filter[f.id] === String(o.value) }, (o.label || o.value) + ' (' + n + ')'); }))),
@@ -1284,20 +1298,26 @@
         btn(all ? T('Deselect filtered', 'Désélectionner les résultats') : T('Select filtered', 'Sélectionner les résultats'), () => { for (const r of shown) all ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); }, { icon: 'check', small: true, disabled: !shown.length || tv.busy }),
         btn(T('Clear', 'Effacer'), () => { tv.sel.clear(); render(); }, { icon: 'x', small: true, kind: 'quiet', disabled: !ids.length || tv.busy }),
       ] : []),
-      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: (a.selection && !ids.length) || (tv.selectionScope === 'visible' && !!tv.busy), title: a.title })),
-      btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+      ...commands.map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: (a.selection && !ids.length) || (tv.selectionScope === 'visible' && !!tv.busy), title: a.title })),
+    ];
+    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
+      ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
+      ...(nav ? [] : controls), btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+    const toolbar = nav ? h('div', { class: 'tv-workspace-tools' }, ...controls) : null;
     const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
-    const table = h('table', { class: 'v-table tv-table' },
-      h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), h('th', null, ''))),
-      h('tbody', null, ...shown.map(r => h('tr', { class: tv.sel.has(r.id) ? 'on' : '', onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
+    const patch = tv.layout === 'diff';
+    const patchTone = r => ['ok','bad','info'].includes(r.tone) ? ' tv-diff-' + r.tone : '';
+    const table = h('table', { class: 'v-table tv-table' + (patch ? ' tv-diff' : '') },
+      h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), patch ? null : h('th', null, ''))),
+      h('tbody', null, ...shown.map(r => h('tr', { class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
-        ...cols.map((c, i) => { const v = r.cells?.[c.id]; return h('td', { 'data-label': c.label, class: c.mono ? 'mono small' : '' }, v && typeof v === 'object' ? (v.text ? state(String(v.text), v.tone || '') : h('span', { class: 'faint' }, '·')) : i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c)) : c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c)); }),
-        h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
+        ...cols.map((c, i) => { const v = r.cells?.[c.id]; return h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, patch ? cellText(r,c) : v && typeof v === 'object' ? (v.text ? state(String(v.text), v.tone || '') : h('span', { class: 'faint' }, '·')) : i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c)) : c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c)); }),
+        patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
     if (tv.layout === 'vault') return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
-      head, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
+      head, nav, toolbar, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, vaultLayout(tv, shown, cols, check, all)), tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
-      head,
+      head, nav, toolbar,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
       tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
@@ -1673,7 +1693,11 @@
           if (!fromTable && !fromGraph) break;
           if (fromTable) {
             settle(S.table, m);
-            if (!m.error && v?.kind === 'table') { const old = S.table; S.table = { ...v, source: m.id, q: old.q, filter: old.filter, tab: old.tab, calls: old.calls, busy: old.busy, sel: new Set([...old.sel].filter(id => v.rows.some(r => r.id === id))) }; }
+            if (!m.error && v?.kind === 'table') {
+              const old = S.table;
+              if (!tableKeepsState(old, v)) { const body = document.querySelector('.tv-body'); if (body) body.scrollTop = 0; }
+              S.table = nextTable(old, v, m.id);
+            }
             if (m.error || v?.kind !== 'graph' || g?.source !== m.id || v.repo !== g.repo) { render(); break; }
             S.table = null;
           } else {
