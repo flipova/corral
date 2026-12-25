@@ -763,6 +763,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (!['dev', 'staging', 'prod'].includes(env)) throw Error('vault.plan: env dev, staging or prod');
         starter.assertName(repo);
         const p = await vaultPlanOf(repo, env);
+        // GitHub publication plugins receive CI-referenced values only, not the entire resolved vault.
+        if (plugin.id === 'github-forge') p.entries = p.entries.filter(e => e.referenced);
         if (p.entries.length && !await confirm(name + t(' wants to read ', ' veut lire ') + p.entries.length + t(' value(s) of the vault ', ' valeur(s) du coffre ') + '(' + repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + p.entries.map(r => r.key + (r.secret ? ' (secret)' : '')).join(', '), t('Allow', 'Autoriser'))) throw Error(t('The user refused to give the values of the vault.', 'L’utilisateur a refusé de donner les valeurs du coffre.'));
         if (p.entries.length) await record?.('Vault: ' + p.entries.length + ' entries of ' + repo + ' (' + env + ') given to the plugin ' + plugin.id);
         return JSON.parse(JSON.stringify(p));
@@ -806,7 +808,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (!only.length) return { sent: [], empty: [], failed: [] };
         const { remote, fw } = await forgeOf(String(repo));
         const planned = await vaultPlanOf(String(repo), env);
-        let entries = planned.entries.filter(e => only.includes(e.key));
+        let entries = planned.entries.filter(e => only.includes(e.key) && (fw.kind !== 'github' || e.referenced));
         const empty = only.filter(k => !entries.some(e => e.key === k));
         if (!entries.length) return { sent: [], empty, failed: [] };
         if (fw.kind === 'github' && entries.some(e => e.level === 'organization')) {
@@ -2129,15 +2131,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const remote = forge.parseRemote(origin);
       if (!remote) throw Error(t('No usable origin in ', 'Pas d’origine utilisable dans ') + repo + t(' (clone it first).', ' (clonez-le d’abord).'));
       const fw = await forge.adapter(remote.host, remote.org);
-      // GitHub: the github-forge plugin publishes (through gh) when it is enabled; the forge API below is the fallback
-      if (fw.kind === 'github' && !a.flags.api) {
-        const gp = (await pluginList()).find(p => p.id === 'github-forge' && p.state === 'enabled');
-        if (gp) return api.pluginRun({ _: ['github-forge', 'publish'], flags: { repo, env, ...(a.flags.only ? { only: String(a.flags.only) } : {}) }, rest: [] }, ctx);
-      }
+      // Use the common rate-limited forge client instead of spawning gh for each key.
       // --only KEY[,KEY]: these keys alone
       const only = String(a.flags.only || '').split(',').map(x => x.trim()).filter(Boolean);
       const planned = await vaultPlanOf(repo, env);
-      const entries = only.length ? planned.entries.filter(e => only.includes(e.key)) : planned.entries;
+      const entries = planned.entries.filter(e => (fw.kind !== 'github' || e.referenced) && (!only.length || only.includes(e.key)));
       const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
       for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
       if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');

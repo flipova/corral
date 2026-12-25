@@ -35,6 +35,7 @@ test('levels: what the checks read goes to the repository, what deliveries read 
   const others = { staging: [{ key: 'SENTRY_DSN', value: 'same' }, { key: 'FEATURE', value: 'staging' }] };
   const p = plan({ rows, others, refs, env: 'prod' });
   const by = Object.fromEntries(p.entries.map(e => [e.key, [e.level, e.environment, e.dependabot]]));
+  assert.deepEqual(p.entries.filter(e => e.referenced).map(e => e.key).sort(), ['CLOUDFLARE_API_TOKEN', 'CORRAL_PACKAGES_TOKEN', 'EXPO_PUBLIC_SUPABASE_URL', 'ORG_READ_TOKEN']);
   assert.deepStrictEqual(by, {
     ORG_READ_TOKEN: ['repository', '', false], CORRAL_PACKAGES_TOKEN: ['repository', '', true],
     CLOUDFLARE_API_TOKEN: ['environment', 'production', false], EXPO_PUBLIC_SUPABASE_URL: ['environment', 'production', false],
