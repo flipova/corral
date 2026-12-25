@@ -73,3 +73,79 @@ test('a release file not committed yet is named, and the working tree can be exp
   assert.match(w.commit, /\+working$/);
   await fs.rm(tmp, { recursive: true, force: true });
 });
+
+/** A starter and a public clone (with its origin) level at 3.0.0. */
+async function pair(t) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-align-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const starter = path.join(tmp, 'starter'), pub = path.join(tmp, 'corral'), origin = path.join(tmp, 'origin.git');
+  sh(tmp, 'init', '-q', '--bare', '-b', 'main', origin);
+  await fs.mkdir(starter); sh(starter, 'init', '-q', '-b', 'main');
+  for (const f of P.SOURCE_FILES) await put(starter, 'corral/' + f, f === 'package.json' ? '{\n  "name": "corral",\n  "version": "3.0.0",\n  "main": "a"\n}\n' : f + '\n');
+  await put(starter, 'corral/core/a.cjs', '1\n2\n3\n4\n5\n6\n7\n');
+  await put(starter, 'corral/core/old.cjs', 'old\n');
+  await put(starter, 'corral/data/ci-lib/strix/x.yml', 'internal');
+  await put(starter, 'corral/services/ci/steps.mjs', "export const STEPS = [\n  { id: 'pentest', x: 1 },\n  { id: 'build' },\n  { id: 'test' },\n  { id: 'lint' },\n  { id: 'docs' },\n];\n");
+  sh(starter, 'add', '.'); sh(starter, 'commit', '-qm', 'one');
+  sh(tmp, 'clone', '-q', origin, pub); sh(pub, 'switch', '-qc', 'main');
+  await P.syncInto(pub, await P.exportTree(starter, 'corral'));
+  await put(pub, 'website/site.ts', 'its own');
+  sh(pub, 'add', '.'); sh(pub, 'commit', '-qm', 'one'); sh(pub, 'push', '-qu', 'origin', 'main');
+  const commit = (dir, m) => { sh(dir, 'add', '-A'); sh(dir, 'commit', '-qm', m); };
+  const read = (dir, f) => fs.readFile(path.join(dir, f), 'utf8');
+  const compare = o => P.compare({ dir: starter, prefix: 'corral' }, { dir: pub, ref: 'refs/heads/main' }, o);
+  return { starter, pub, commit, read, compare };
+}
+
+test('the public repository is ahead: its work and its version come back to the starter, nothing is overwritten', async t => {
+  const { starter, pub, commit, read, compare } = await pair(t);
+  let c = await compare();
+  assert.equal(c.toSource.size + c.toPublic.size + c.conflicts.length, 0, 'level');
+  await put(pub, 'core/a.cjs', '1\n2\n3\n4\n5\n6\nseven\n'); await put(pub, 'core/new.cjs', 'new\n'); await fs.rm(path.join(pub, 'core/old.cjs'));
+  await put(pub, 'services/ci/steps.mjs', (await read(pub, 'services/ci/steps.mjs')).replace("{ id: 'docs' }", "{ id: 'docs', y: 2 }"));
+  commit(pub, 'pull request');
+  await put(pub, 'package.json', (await read(pub, 'package.json')).replace('3.0.0', '3.0.1')); commit(pub, 'chore(release): v3.0.1');
+  c = await compare();
+  assert.deepEqual([c.toPublic.size, c.conflicts.length, c.version], [0, 0, '3.0.1']);
+  assert.deepEqual([...c.toSource.keys()], ['core/a.cjs', 'core/new.cjs', 'core/old.cjs', 'package.json', 'services/ci/steps.mjs']);
+  await P.applySide(starter, 'corral', c.toSource);
+  const steps = await read(starter, 'corral/services/ci/steps.mjs');
+  assert.match(steps, /pentest/, 'the internal line stays in the source'); assert.match(steps, /y: 2/);
+  assert.match(await read(starter, 'corral/package.json'), /3\.0\.1/);
+  assert.equal(await fs.stat(path.join(starter, 'corral/core/old.cjs')).catch(() => null), null);
+  assert.equal(await fs.stat(path.join(starter, 'corral/website')).catch(() => null), null);
+  await assert.rejects(P.applySide(starter, 'corral', c.toSource), e => e.code === 'DIRTY');
+  commit(starter, 'aligned'); c = await compare();
+  assert.equal(c.toSource.size + c.toPublic.size + c.conflicts.length, 0);
+});
+
+test('both sides moved: each gets the other, different lines are merged, the same lines are a conflict to settle', async t => {
+  const { starter, pub, commit, read, compare } = await pair(t);
+  await put(starter, 'corral/core/a.cjs', 'one\n2\n3\n4\n5\n6\n7\n'); await put(starter, 'corral/core/mine.cjs', 'mine\n'); await put(starter, 'corral/README.md', 'source\n');
+  commit(starter, 'source work');
+  await put(pub, 'core/a.cjs', '1\n2\n3\n4\n5\n6\nseven\n'); await put(pub, 'README.md', 'public\n'); await put(pub, 'package.json', (await read(pub, 'package.json')).replace('3.0.0', '3.1.0'));
+  commit(pub, 'public work');
+  let c = await compare();
+  assert.deepEqual(c.merged, ['core/a.cjs']); assert.deepEqual(c.conflicts.map(x => x.file), ['README.md']);
+  assert.deepEqual([...c.toPublic.keys()], ['core/a.cjs', 'core/mine.cjs']); assert.deepEqual([...c.toSource.keys()], ['core/a.cjs', 'package.json']);
+  c = await compare({ prefer: 'public' });
+  assert.equal(String(c.toSource.get('README.md')), 'public\n');
+  await P.applySide(starter, 'corral', c.toSource);
+  sh(pub, 'switch', '-qc', 'feat/x'); await put(pub, 'z', 'z'); commit(pub, 'elsewhere');
+  await assert.rejects(P.applySide(pub, '', c.toPublic, { ref: 'refs/heads/main' }), e => e.code === 'BRANCH');
+  sh(pub, 'switch', '-q', 'main');
+  await P.applySide(pub, '', c.toPublic, { ref: 'refs/heads/main', manifest: c });
+  assert.equal(await read(pub, 'core/a.cjs'), 'one\n2\n3\n4\n5\n6\nseven\n');
+  const m = JSON.parse(await read(pub, P.MANIFEST));
+  assert.equal(m.version, '3.1.0'); assert.ok(m.files.includes('core/mine.cjs') && !m.files.includes('website/site.ts'));
+  commit(pub, 'aligned'); commit(starter, 'aligned'); c = await compare();
+  assert.equal(c.toSource.size + c.toPublic.size + c.conflicts.length, 0);
+});
+
+test('a version put back by the public repository counts as its change, not as one of the source', async t => {
+  const { pub, commit, compare } = await pair(t);
+  const before = await fs.readFile(path.join(pub, 'core/a.cjs'));
+  await put(pub, 'core/a.cjs', 'x\n'); commit(pub, 'try'); await fs.writeFile(path.join(pub, 'core/a.cjs'), before); commit(pub, 'put back');
+  const c = await compare();
+  assert.equal(c.toSource.size + c.toPublic.size, 0);
+});

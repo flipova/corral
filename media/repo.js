@@ -15,6 +15,7 @@ window.corralRepo = kit => {
   const TYPE_HELP = {
     feat: ['A new capability for the users. Releases as a minor version.', 'Une nouvelle possibilité pour les utilisateurs. Donne une version mineure.'],
     fix: ['A defect corrected: the behaviour becomes the intended one. Releases as a patch version.', 'Un défaut corrigé : le comportement redevient celui prévu. Donne une version corrective.'],
+    hotfix: ['An urgent fix, pushed straight to the default branch: no work branch, no pull request. Releases as a patch version.', 'Un correctif urgent, poussé directement sur la branche par défaut : ni branche de travail, ni pull request. Donne une version corrective.'],
     docs: ['Documentation only (README, docs/, comments): no code that runs changes.', 'Documentation seulement (README, docs/, commentaires) : aucun code exécuté ne change.'],
     refactor: ['The code is reorganized, the behaviour stays the same (no feature, no fix).', 'Le code est réorganisé, le comportement reste le même (ni fonctionnalité, ni correction).'],
     test: ['Tests added or corrected, nothing else.', 'Des tests ajoutés ou corrigés, rien d’autre.'],
@@ -236,8 +237,10 @@ window.corralRepo = kit => {
       btn('', () => request('diff', { file: f.path }), { icon: 'eye', kind: 'quiet', small: true, title: T('Diff', 'Différences') })))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('No local change.', 'Aucune modification locale.'));
     // the commit: a type from corral.work.json (feat, fix…), an optional scope, the message; on the default branch, the work branch to create
     const work = V.starterFiles?.rows?.find(c => c.kind === 'work')?.data || model.configs?.find(c => c.kind === 'work')?.data;
-    const types = work?.types?.length ? work.types : ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'ci'];
+    const declared = work?.types?.length ? work.types : ['feat', 'fix', 'chore', 'docs', 'refactor', 'test', 'ci'];
+    const types = declared.includes('hotfix') ? declared : [...declared, 'hotfix'];
     V.commitType ||= types[0]; V.commitScope ??= '';
+    const hot = V.commitType === 'hotfix'; // straight to the default branch
     const subject = () => (V.commitType ? V.commitType + (V.commitScope.trim() ? '(' + V.commitScope.trim() + ')' : '') + ': ' : '') + V.draft.trim();
     const slug = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const autoBranch = () => (V.commitType || 'feat') + '/' + (slug(V.draft.split('\n')[0]) || 'work');
@@ -254,13 +257,15 @@ window.corralRepo = kit => {
       h('div', { class: 'panel-b stack sm' },
         h('div', { class: 'commit-line' }, typeSel, scope, h('span', { class: 'faint mono small' }, ':'), typeHelp(work, V.commitType) ? h('span', { class: 'small muted grow type-help' }, typeHelp(work, V.commitType)) : null),
         msg,
-        onDefault ? field(T('Work branch to create (you are on ', 'Branche de travail à créer (vous êtes sur ') + s.branch + ')', branchIn, T('Commits never go to the default branch: this branch is created first.', 'Les commits ne vont jamais sur la branche par défaut : cette branche est créée d’abord.')) : null,
+        hot ? note(T('Straight to ', 'Directement sur ') + def + T(': one commit on the tip of origin, no pull request.', ' : un commit sur la pointe d’origin, sans pull request.') + (onDefault ? '' : T(' Then back on ', ' Puis retour sur ') + s.branch + '.'), 'warn')
+        : onDefault ? field(T('Work branch to create (you are on ', 'Branche de travail à créer (vous êtes sur ') + s.branch + ')', branchIn, T('Commits never go to the default branch: this branch is created first.', 'Les commits ne vont jamais sur la branche par défaut : cette branche est créée d’abord.')) : null,
         h('div', { class: 'row' },
           btn(T('Save', 'Sauvegarder'), () => request('stage', { paths: picked ? paths() : [] }), { icon: 'download', disabled: !files.length, busy: isBusy('stage'), title: T('git add: keeps the work in the index (the picked files, or all), nothing is committed', 'git add : garde le travail dans l’index (les fichiers cochés, ou tous), rien n’est commité') }),
-          btn(T('Commit', 'Commiter'), () => request('save', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'check', disabled: !canCommit, busy: isBusy('save') }),
+          hot ? null : btn(T('Commit', 'Commiter'), () => request('save', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'check', disabled: !canCommit, busy: isBusy('save') }),
           h('span', { class: 'grow' }),
-          btn(T('Commit and publish', 'Commiter et publier'), () => request('quickPush', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'upload', kind: 'primary', disabled: !(canCommit || (s.ahead && !onDefault)), busy: isBusy('quickPush'), title: T('Quick push: save, commit and publish the branch in one go', 'Envoi rapide : sauvegarde, commit et publication de la branche en une fois') })),
-        V.draft.trim() ? h('div', { class: 'small faint mono ellipsis' }, subject() + (onDefault ? '  →  ' + branchArg() : '')) : null));
+          hot ? btn(T('Push to ', 'Pousser sur ') + def, () => request('hotfix', { message: subject(), paths: paths() }), { icon: 'upload', kind: 'danger', disabled: !canCommit, busy: isBusy('hotfix'), title: T('Commit the picked files on ', 'Commiter les fichiers cochés sur ') + def + T(' and push, without a pull request', ' et pousser, sans pull request') })
+          : btn(T('Commit and publish', 'Commiter et publier'), () => request('quickPush', { message: subject(), paths: paths(), branch: branchArg() }), { icon: 'upload', kind: 'primary', disabled: !(canCommit || (s.ahead && !onDefault)), busy: isBusy('quickPush'), title: T('Quick push: save, commit and publish the branch in one go', 'Envoi rapide : sauvegarde, commit et publication de la branche en une fois') })),
+        V.draft.trim() ? h('div', { class: 'small faint mono ellipsis' }, subject() + (hot ? '  →  ' + def : onDefault ? '  →  ' + branchArg() : '')) : null));
     return h('div', { class: 'stack' }, errorNote('source'), head,
       files.length || s.ahead ? commitBox : null,
       panel({ title: T('Changes', 'Modifications'), sub: files.length ? picked + ' / ' + files.length + ' ' + T('picked', 'cochées') : '', actions: files.length ? [h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: all, onchange: toggleAll }), h('span', null, T('All', 'Tout'))), staged.length ? btn(T('Take all out of the save', 'Tout retirer de la sauvegarde'), () => request('unstage', { paths: [] }), { small: true, kind: 'quiet' }) : null] : [] },

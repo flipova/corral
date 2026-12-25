@@ -8,6 +8,7 @@ const operations = {
   start: ['work start', 'write'],
   save: ['git commit', 'write'],
   publish: ['git push', 'write', true],
+  hotfix: ['git push', 'admin', true], // straight to the default branch, past its review
   review: ['work pr open', 'write', true],
   mergeDelivery: ['work pr merge', 'write', true],
   deleteDelivery: ['branch delete', 'write', true],

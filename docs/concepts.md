@@ -56,7 +56,9 @@ The `corral/` folder also carries its `ci/ci.yml` contract and the `ci/lib/vscod
 
 When files of the extension are not committed yet (for example `package.nls.json`), Corral names them and offers to commit first, or to export the working files: what git ignores (`corral.env`, the vault, the outputs) stays out.
 
-`.corral-public.json` lists the exported files: on the next pass, a file that left the export is removed, and the files of the public repository itself (its `website/` site, its documents) are never touched.
+After the first export, the same action brings the two repositories level, whichever is ahead: nothing newer is overwritten (see `docs/flotte.md`).
+
+`.corral-public.json` lists the exported files: a file that left the export is removed, and the files of the public repository itself (its `website/` site, its documents) are never touched.
 
 ## Concurrent runs
 

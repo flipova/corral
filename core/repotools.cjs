@@ -19,6 +19,7 @@ function commitType(subject, body = '') {
   const m = /^(\w+)(?:\([^)]*\))?(!)?:\s/.exec(subject);
   const breaking = !!m?.[2] || /BREAKING[ -]CHANGE/.test(body);
   const type = m ? m[1].toLowerCase() : 'other';
+  if (type === 'hotfix') return { type: 'fix', breaking };
   return { type: ['feat', 'fix', 'perf', 'refactor', 'docs', 'test', 'build', 'ci', 'chore', 'style', 'revert'].includes(type) ? type : 'other', breaking };
 }
 

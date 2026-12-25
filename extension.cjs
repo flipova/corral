@@ -1231,11 +1231,17 @@ function activate(context) {
           const data = forge ? await forge[m.type]() : JSON.parse(await engine[m.type](dir));
           await reply(view, { type: 'results', section: m.type, data }); return;
         }
-        if (!['sync','start','save','publish','review','stage','unstage','quickPush','afterMerge','deleteMarked','overwriteLocal','overwriteRemote'].includes(m.type)) return;
+        if (!['sync','start','save','publish','review','stage','unstage','quickPush','hotfix','afterMerge','deleteMarked','overwriteLocal','overwriteRemote'].includes(m.type)) return;
         const L = require('./core/lang.cjs').isFr();
         // saving to the index and back changes nothing published: no question; the others are confirmed once
         // forced: what goes away is shown first (commits, files), and origin is overwritten only once the branch is typed again
         if (['overwriteLocal','overwriteRemote'].includes(m.type)) { if (!await host.confirmForce(dir, repositories.get(dir).name, m.type)) return; }
+        else if (m.type === 'hotfix') {
+          const paths = Array.isArray(m.paths) ? m.paths.map(String) : [];
+          const text = (L ? 'Pousser directement sur la branche par défaut de ' : 'Push straight to the default branch of ') + repositories.get(dir).name + ' ?';
+          const yes = await vscode.window.showWarningMessage(text, { modal: true, detail: '« ' + String(m.message || '').split('\n')[0] + ' »\n\n' + (paths.length ? paths.slice(0, 12).join('\n') + (paths.length > 12 ? '\n… +' + (paths.length - 12) : '') : (L ? 'Les fichiers sauvegardés' : 'The saved files')) + '\n\n' + (L ? 'Sans branche ni pull request : aucune relecture, et les contrôles de pull request ne passent pas. Une protection est franchie seulement si votre compte y est autorisé. Jamais forcé.' : 'No branch, no pull request: nobody reviews it, and the checks of a pull request do not run. A protection is passed only when your account may bypass it. Never forced.') }, L ? 'Pousser le hotfix' : 'Push the hotfix');
+          if (!yes) return;
+        }
         else if (!['stage','unstage','afterMerge'].includes(m.type)) {
           const what = { sync: L ? 'Synchroniser' : 'Synchronize', start: L ? 'Créer la branche' : 'Create the branch', save: L ? 'Commiter' : 'Commit', publish: L ? 'Publier' : 'Publish', review: L ? 'Ouvrir la pull request' : 'Open the pull request', quickPush: L ? 'Commiter et publier' : 'Commit and publish', deleteMarked: L ? 'Supprimer la branche locale' : 'Delete the local branch' }[m.type];
           const detail = m.type === 'review' ? (m.head || '?') + ' → ' + (m.base || '?') : m.type === 'deleteMarked' ? String(m.name || '') : (m.message ? '« ' + String(m.message).split('\n')[0] + ' »' + (m.branch ? '\n' + (L ? 'Branche : ' : 'Branch: ') + m.branch : '') : '');
@@ -1251,6 +1257,7 @@ function activate(context) {
         if (m.type === 'start') await engine.start(dir, String(m.name || ''));
         else if (m.type === 'save') await engine.save(dir, String(m.message || ''), m.paths || [], { branch: m.branch ? String(m.branch) : '' });
         else if (m.type === 'quickPush') await engine.quickPush(dir, String(m.message || ''), m.paths || [], { branch: m.branch ? String(m.branch) : '' });
+        else if (m.type === 'hotfix') forced = await engine.hotfix(dir, String(m.message || ''), m.paths || []);
         else if (m.type === 'stage') await engine.stage(dir, m.paths || []);
         else if (m.type === 'unstage') await engine.unstage(dir, m.paths || []);
         else if (m.type === 'deleteMarked') await engine.deleteMarked(dir, String(m.name || ''));
@@ -1258,7 +1265,7 @@ function activate(context) {
         else if (m.type === 'review') { const url = await engine.review(dir, await forgeFor(dir), { head: m.head ? String(m.head) : '', base: m.base ? String(m.base) : '' }); if (/^https:\/\//.test(url)) await vscode.env.openExternal(vscode.Uri.parse(url)); }
         else if (m.type === 'overwriteLocal' || m.type === 'overwriteRemote') forced = await engine[m.type](dir);
         else await engine[m.type](dir);
-        const description = { overwriteLocal: 'Overwrote the local branch with origin', overwriteRemote: 'Overwrote origin with the local branch (force-with-lease)', sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
+        const description = { overwriteLocal: 'Overwrote the local branch with origin', overwriteRemote: 'Overwrote origin with the local branch (force-with-lease)', sync: 'Synchronized branch', start: 'Created work branch', save: 'Committed selected files', publish: 'Published branch', review: 'Opened pull request', stage: 'Saved files to the index', unstage: 'Removed files from the index', quickPush: 'Committed and published', hotfix: 'Pushed a hotfix to the default branch', afterMerge: 'Cleaned after a merge on the forge', deleteMarked: 'Deleted a merged local branch' };
         await writeActivity(dir, description[m.type]);
         await refresh(view);
         // what changed, said in one line: the user sees the operation landed (and how), not only a quieter screen
@@ -1271,6 +1278,7 @@ function activate(context) {
             publish: (L ? 'Publié : ' : 'Published: ') + b + (L ? ' sur origin' : ' on origin') + (before.ahead ? ' · ' + n(before.ahead, 'commit(s)', 'commit(s)') : ''),
             save: (L ? 'Commit créé sur ' : 'Committed on ') + b + (after.ahead ? ' · ' + n(after.ahead, 'commit(s) to publish', 'commit(s) à publier') : ''),
             quickPush: (L ? 'Commité et publié sur ' : 'Committed and published on ') + b,
+            hotfix: (L ? 'Hotfix poussé sur ' : 'Hotfix pushed to ') + (forced?.base || b) + (forced?.sha ? ' · ' + forced.sha : ''),
             stage: (L ? 'Sauvegardé dans l’index' : 'Saved to the index') + ' · ' + n((m.paths || []).length || before.files, 'file(s)', 'fichier(s)'),
             unstage: (L ? 'Retiré de la sauvegarde' : 'Removed from the index') + ' · ' + n((m.paths || []).length || 1, 'file(s)', 'fichier(s)'),
             start: (L ? 'Branche créée : ' : 'Branch created: ') + b,
