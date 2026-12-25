@@ -1242,15 +1242,23 @@
   const safeRegex = p => { try { return new RegExp(p); } catch { return undefined; } };
   async function tableAction(tv, a, ids) {
     const key = callKey(a, ids);
-    if (calling(tv, key)) return;
+    if (calling(tv, key) || (tv.selectionScope === 'visible' && tv.busy)) return;
     let more = {};
     if (a.fields?.length) {
       const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, pattern: typeof f.pattern === 'string' ? safeRegex(f.pattern) : undefined, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
       if (!r) return;
       more = r;
     } else if (a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
+    if (tv.selectionScope === 'visible' && (S.table !== tv || tv.busy || (a.selection && ids?.some(id => !tv.sel.has(id))))) return;
     const callId = begin(tv, key); render();
     post('plugin:call', { id: tv.source, command: a.command, callId, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
+  }
+  // A filtered-selection view only keeps rows that the user can currently see.
+  // Existing table plugins keep their cross-filter selection behaviour.
+  function tableSelection(tv, shown) {
+    const allowed = new Set((tv.selectionScope === 'visible' ? shown : tv.rows || []).map(r => r.id));
+    if (tv.selectionScope === 'visible') for (const id of tv.sel) if (!allowed.has(id)) tv.sel.delete(id);
+    return [...tv.sel].filter(id => allowed.has(id));
   }
   function tableView(tv) {
     tv.sel ||= new Set();
@@ -1262,7 +1270,7 @@
     // a cell is a text, or { text, tone } shown as a coloured state (a matrix of states)
     const cellText = (r, c) => { const v = r.cells?.[c.id]; return v && typeof v === 'object' ? String(v.text ?? '') : String(v ?? ''); };
     const shown = (tv.rows || []).filter(r => (!q || cols.some(c => cellText(r, c).toLowerCase().includes(q))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
-    const ids = [...tv.sel].filter(id => (tv.rows || []).some(r => r.id === id));
+    const ids = tableSelection(tv, shown);
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
     const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
@@ -1271,7 +1279,12 @@
         h('option', { value: '', selected: !tv.filter[f.id] }, f.label + T(': all', ' : tous')),
         ...(f.options || []).map(o => { const n = (tv.rows || []).filter(r => facet(r, f).includes(String(o.value))).length; return h('option', { value: String(o.value), selected: tv.filter[f.id] === String(o.value) }, (o.label || o.value) + ' (' + n + ')'); }))),
       h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
-      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: a.selection && !ids.length, title: a.title })),
+      ...(tv.select && tv.selectionScope === 'visible' ? [
+        h('span', { class: 'faint small', role: 'status' }, ids.length + '/' + shown.length + T(' selected', ' sélectionné(s)')),
+        btn(all ? T('Deselect filtered', 'Désélectionner les résultats') : T('Select filtered', 'Sélectionner les résultats'), () => { for (const r of shown) all ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); }, { icon: 'check', small: true, disabled: !shown.length || tv.busy }),
+        btn(T('Clear', 'Effacer'), () => { tv.sel.clear(); render(); }, { icon: 'x', small: true, kind: 'quiet', disabled: !ids.length || tv.busy }),
+      ] : []),
+      ...(tv.actions || []).map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: (a.selection && !ids.length) || (tv.selectionScope === 'visible' && !!tv.busy), title: a.title })),
       btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
     const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
     const table = h('table', { class: 'v-table tv-table' },
