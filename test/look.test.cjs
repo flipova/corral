@@ -32,18 +32,14 @@ test('Corral wears the style of the organization from its pack, refined by corra
   assert.equal(onColor('#ffffff'), '#111418'); assert.equal(onColor('#000091'), '#ffffff');
 });
 
-test('corral.env starts with what can be detected, never a guess, never over a value', async t => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-seed-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  await fs.mkdir(path.join(dir, 'legal'));
-  await fs.writeFile(path.join(dir, 'legal', 'profile.json'), JSON.stringify({ legalName: 'Acme SAS' }));
-  const entries = await envseed.detect({ starter: dir, origin: 'git@gitlab.com:acme/platform/starter.git', login: 'ana' });
-  const env = envfile.parse(envseed.render(entries));
-  assert.deepEqual(env, { CORRAL_ORG: 'acme/platform', CORRAL_HOST: 'gitlab.com', CORRAL_FORGE: 'gitlab', CORRAL_GIT_PROTOCOL: 'ssh', CORRAL_STARTER_REPO: 'starter', CORRAL_OWNER: '@ana', CORRAL_LICENSE_HOLDER: 'Acme SAS' });
-  assert.deepEqual(envseed.missing('CORRAL_ORG=other\n', entries).map(e => e.key).includes('CORRAL_ORG'), false);
-  const self = await envseed.detect({ starter: dir, origin: 'https://git.example.com/acme/starter' });
-  assert.equal(self.find(e => e.key === 'CORRAL_FORGE'), undefined, 'an unknown host is not guessed');
-  assert.deepEqual(await envseed.detect({ starter: path.join(dir, 'none') }), []);
+test('the git remote says the organization and the forge; corral.env gets only what nothing else holds', () => {
+  assert.deepEqual(envseed.derive('git@gitlab.com:acme/platform/starter.git'), { CORRAL_ORG: 'acme/platform', CORRAL_HOST: 'gitlab.com', CORRAL_FORGE: 'gitlab', CORRAL_GIT_PROTOCOL: 'ssh', CORRAL_STARTER_REPO: 'starter' });
+  assert.equal(envseed.derive('https://git.example.com/acme/starter').CORRAL_FORGE, undefined, 'an unknown host is not guessed');
+  assert.deepEqual(envseed.derive(''), {});
+  const entries = envseed.detect({ login: 'ana' });
+  assert.deepEqual(envfile.parse(envseed.render(entries)), { CORRAL_OWNER: '@ana' });
+  assert.deepEqual(envseed.missing('CORRAL_OWNER=@bob\n', entries), []);
+  assert.deepEqual(envseed.detect(), []);
 });
 
 test('the style refers to what the pack has: themes, color tokens, fonts and logos', async t => {

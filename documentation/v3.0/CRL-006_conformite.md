@@ -10,7 +10,7 @@ La conformité compare chaque dépôt à la base Corral. **Vérifier toute la fl
 | Cloné | le dossier est un clone git | Cloner (écran Dépôts) |
 | Origin | un remote `origin` existe | à faire à la main |
 | README | `README.md` existe | un README minimal avec le nom du dépôt |
-| LICENSE | un fichier de licence existe | licence propriétaire par défaut, MIT si `CORRAL_LICENSE=MIT`, au nom de `CORRAL_LICENSE_HOLDER` (ou de l'organisation) |
+| LICENSE | un fichier de licence existe | licence propriétaire par défaut, MIT si `CORRAL_LICENSE=MIT`, au nom de `entity` dans `legal/profile.json` (ou de l'organisation) |
 | .env ignorés | `.gitignore` couvre `.env` et `.env.*` | les lignes ajoutées au `.gitignore` |
 | Pas de .env suivi | aucun fichier `.env` n'est suivi par git | à faire à la main (`git rm --cached`) |
 | ENVIRONMENT.md | le document des variables existe | généré depuis le coffre (déverrouillé) |

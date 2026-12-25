@@ -161,7 +161,8 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 |---|---|---|
 | `corral env` | corral.env : chaque clé, sa valeur (masquée si secrète) et sa provenance. | env |
 | `corral env state` | Comme `corral env`. | env |
-| `corral env detect` | Écrire dans corral.env ce qui peut être détecté (remote git du dossier de départ, compte de la forge, profil juridique, pack d’assets) ; ne remplace jamais une valeur. | env |
+| `corral env detect` | Écrire dans corral.env ce que rien d’autre ne contient (le propriétaire, d’après le compte de la forge) ; ne remplace jamais une valeur. | env |
+| `corral env clean` | Retirer de corral.env ce qui y est pour rien, montré d’abord ; une valeur dont la place est un autre fichier y est écrite. | env |
 | `corral env set <KEY> [value]` | Définir une clé de corral.env (une clé secrète est toujours demandée, masquée). | env |
 | `corral env unset <KEY>` | Retirer une clé de corral.env. | env |
 | `corral env edit` | Ouvrir corral.env dans l’éditeur. | env |
