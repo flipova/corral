@@ -30,9 +30,9 @@ function commandEnvironment(environment = process.env) {
   return env;
 }
 
-async function command(bin, cwd, args, stdin) {
+async function command(bin, cwd, args, stdin, extraEnv) {
   try {
-    const operation = exec(bin, args, { cwd, windowsHide: true, timeout: 60000, maxBuffer: 8 * 1024 * 1024, env: commandEnvironment() });
+    const operation = exec(bin, args, { cwd, windowsHide: true, timeout: 60000, maxBuffer: 8 * 1024 * 1024, env: { ...commandEnvironment(), ...extraEnv } });
     if (stdin !== undefined && operation.child.stdin) {
       operation.child.stdin.on('error', () => {});
       operation.child.stdin.end(stdin);
@@ -364,6 +364,49 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       await protect(dir, s.branch);
       await g(dir, 'push', '--set-upstream', 'origin', 'HEAD:refs/heads/' + s.branch);
       return status(dir);
+    }),
+    /**
+     * An urgent fix: one commit on the default branch, pushed straight to it (no work branch, no pull request). It starts
+     * from the tip of origin, so nothing else leaves with it: from another branch, the picked files are carried over and
+     * the branch is taken back afterwards. The rights are those of the account: a protected branch takes the push of an
+     * account allowed to bypass it, else the forge refuses and the changes come back as they were. Never forced.
+     */
+    hotfix: (dir, message, paths) => exclusive(dir, async () => {
+      const s = await status(dir); guard(s);
+      if (!message.trim()) throw new Error('Enter a commit message.');
+      const allowed = new Set(s.files.flatMap(f => [f.path, f.original].filter(Boolean)));
+      const list = Array.isArray(paths) ? paths : [];
+      if (list.some(p => typeof p !== 'string' || !allowed.has(p))) throw new Error('File selection changed. Refresh first.');
+      const staged = s.files.filter(f => f.code[0] !== '.' && f.code !== '??').flatMap(f => [f.path, f.original].filter(Boolean));
+      if (!list.length && !staged.length) throw new Error('Nothing to commit: pick files or save them first.');
+      const base = await defaultBranch(dir);
+      const ref = 'refs/remotes/origin/' + base;
+      await g(dir, 'fetch', '--prune', '--force', 'origin');
+      const ahead = await g(dir, 'log', '--format=%h %s', '-n', '10', ref + '..refs/heads/' + base).catch(() => '');
+      if (ahead) throw new Error(base + ' has local commits that would leave with the hotfix. Publish them through a pull request, or take origin again, first:\n' + ahead);
+      // no review follows: the credentials are looked for now
+      const { findings } = await require('./security.cjs').scanTrackedFiles(dir, [...new Set([...list, ...staged])]);
+      if (findings.length) throw new Error('Possible credentials in ' + findings.map(f => f.name).join(', ') + '. Nothing was committed.');
+      const moved = s.branch !== base;
+      const back = async () => { if (moved) await g(dir, 'switch', s.branch); };
+      if (moved) await g(dir, 'switch', base).catch(e => { throw new Error('These files differ between ' + s.branch + ' and ' + base + ': the hotfix cannot be carried over. ' + e.message); });
+      try { await g(dir, 'merge', '--ff-only', ref); }
+      catch (e) { await back(); throw new Error('The changes touch files that moved on origin/' + base + ': synchronize first. ' + e.message); }
+      const tip = await g(dir, 'rev-parse', 'HEAD');
+      try {
+        if (list.length) await g(dir, '--literal-pathspecs', 'add', '-A', '--', ...list);
+        // the guard hook of Corral lets this commit through on the default branch; its other checks (.env, keys) still run
+        await run(git, dir, ['commit', '-m', message], undefined, { CORRAL_ALLOW_DEFAULT: '1' });
+        await g(dir, 'push', 'origin', 'HEAD:refs/heads/' + base);
+      } catch (e) {
+        await g(dir, 'reset', '--soft', tip);
+        await back().catch(() => {});
+        const refused = /GH006|GH013|protected branch|rule violations|not allowed to push|pre-receive hook declined/i.test(e.message);
+        throw new Error((refused ? 'origin refuses a direct push to ' + base + ': this account may not bypass its protection (bypass list of the ruleset, on the forge). ' : '') + 'Nothing was published; the changes are still here. ' + e.message);
+      }
+      const sha = await g(dir, 'rev-parse', '--short', 'HEAD');
+      await back().catch(() => {});
+      return { ...(await status(dir)), base, sha };
     }),
     publish: dir => exclusive(dir, async () => {
       const s = await status(dir); guard(s);

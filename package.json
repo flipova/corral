@@ -331,6 +331,12 @@
           "maximum": 1440,
           "markdownDescription": "%cfg.fetchMinutes%"
         },
+        "corral.publicAlign": {
+          "type": "string",
+          "enum": ["auto", "manual"],
+          "default": "auto",
+          "markdownDescription": "%cfg.publicAlign%"
+        },
         "corral.vault.lockMinutes": {
           "type": "number",
           "default": 15,

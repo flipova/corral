@@ -61,6 +61,7 @@
   "cmd.pluginsRefresh": "Refresh plugins",
   "cmd.pluginRun": "Run a plugin command",
   "cfg.pluginWindows": "Open the tables and graphs of plugins in tabs of their own (they can be moved, pinned, put in a separate window or in the side bar). Off: over the Corral panel.",
+  "cfg.publicAlign": "Public version of Corral, when the starter folder holds the extension. auto: after each quiet fetch, the starter folder and the public repository are brought level (files and version, whichever is ahead); files are written, never committed, and nothing is done when both sides changed the same lines. manual: only with the button of the Repositories screen.",
   "cfg.fetchMinutes": "Minutes between two quiet `git fetch --prune` of every enabled clone of the fleet (the Repositories screen follows). 0: never.",
   "form.name": "Corral form",
   "form.open": "Open as a form",

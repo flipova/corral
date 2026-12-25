@@ -14,7 +14,10 @@ At the top, before the list of files, the **Save and commit** box:
 - **Save**: `git add` of the ticked files (or of all); they are marked "saved" and go into the next commit, nothing is committed yet;
 - **Commit**: the ticked files and what is saved;
 - **Commit and publish** (quick send): commit then publish the branch, at once;
-- on the default branch, the **work branch to create** (proposed from the message: `feat/filters`): commits never go on main.
+- on the default branch, the **work branch to create** (proposed from the message: `feat/filters`): commits never go on main, except a hotfix;
+- the type **hotfix** is for an urgent fix: **Push to main** makes one commit (`hotfix: …`) on the tip of origin and pushes it straight to the default branch, without a work branch nor a pull request. From another branch, only the picked files are carried over, and the branch is taken back afterwards.
+
+A hotfix is confirmed first, never forced, and never takes along other local commits of the default branch. Credentials are looked for in its files before the commit. The checks of a pull request do not run. When the default branch is protected on the forge, the push passes only if the account is in the bypass list of the ruleset; otherwise the forge refuses, nothing is published and the changes come back. In `corral.policy.json` it asks for the `admin` role, and `deny: ["git push"]` forbids it. It releases as a patch version.
 
 **Pull request** asks for the source branch and the target branch. When the published branch was deleted on the forge after a merge, Corral offers to **go back to the default branch** (fast-forward) and marks the local branch "to delete"; it is deleted when you decide.
 
