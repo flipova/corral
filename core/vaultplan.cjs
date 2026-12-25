@@ -61,7 +61,7 @@ function plan({ rows = [], others = {}, refs = {}, env = 'prod' } = {}) {
     else if (ref?.inEnvJob) { level = 'environment'; why = 'read by the deliveries'; }
     else if (same) { level = 'repository'; why = 'same value in every environment'; }
     else { level = 'environment'; why = 'differs between environments'; }
-    return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
+    return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, referenced: !!ref, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
   });
   const have = new Set(rows.map(r => r.key));
   const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !/^(CORRAL_RUNS_ON)$/.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));

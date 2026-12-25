@@ -14,6 +14,7 @@
  * Everything goes through the forge's HTTP API: no forge CLI is required.
  */
 const { seal } = require('./sealedbox.cjs');
+const { createGitHubRateGuard } = require('./github-rate.cjs');
 
 const PROTOCOLS = ['https', 'ssh'];
 const STAGE = { dev: '', staging: 'staging', prod: 'production' };
@@ -35,6 +36,7 @@ const parseRemote = origin => {
  */
 function createFleetForge(deps) {
   const request = deps.request || fetch;
+  const githubRate = createGitHubRateGuard(deps.githubRateOptions);
   const processEnv = deps.processEnv || process.env;
   let mod;
   const load = async () => (mod ||= await import('../services/forge.mjs'));
@@ -85,20 +87,24 @@ function createFleetForge(deps) {
       if (!route.startsWith('/') || route.startsWith('//')) throw Error('Invalid API path for ' + where.host);
       const url = new URL(root + route);
       if (url.origin !== api.origin || !url.pathname.startsWith(prefix)) throw Error('Invalid API path for ' + where.host);
-      const response = await request(url, {
+      const sendRequest = extra => request(url, {
         method: options.method || 'GET',
         body: options.body,
-        headers: { Accept: where.forge.accept, ...where.forge.extraHeaders, ...where.forge.auth(auth.token), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Accept: where.forge.accept, ...where.forge.extraHeaders, ...where.forge.auth(auth.token), ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...extra },
         redirect: 'error',
         signal: AbortSignal.timeout(20000),
       });
-      const text = await response.text();
-      if (!response.ok) {
+      const decode = (response, text) => {
+        if (!response.ok) {
         let detail = '';
         try { const j = JSON.parse(text); detail = j.message || j.error || (j.errors && JSON.stringify(j.errors)) || ''; if (typeof detail !== 'string') detail = JSON.stringify(detail); } catch { detail = ''; }
         throw Object.assign(Error(where.label + ' : HTTP ' + response.status + (detail ? ' · ' + String(detail).slice(0, 200) : '')), { status: response.status, detail: String(detail) });
       }
-      return text ? JSON.parse(text) : null;
+        return text ? JSON.parse(text) : null;
+      };
+      if (where.kind === 'github') return githubRate.run(api.origin, auth.token, url.href, options.method || 'GET', sendRequest, decode);
+      const response = await sendRequest({});
+      return decode(response, await response.text());
     };
     return { send, call: (path, init) => where.forge.call(send, path, init), source: auth.source };
   }
@@ -119,7 +125,7 @@ function createFleetForge(deps) {
       const me = await c.call('/user');
       return { ...base, state: 'connected', login: me?.login || '', source: c.source };
     } catch (e) {
-      return { ...base, state: e.status === 401 || e.status === 403 ? 'login' : 'unreachable', source: c.source, error: e.message };
+      return { ...base, state: e.code === 'GITHUB_RATE_LIMIT' ? 'unreachable' : e.status === 401 || e.status === 403 ? 'login' : 'unreachable', source: c.source, error: e.message };
     }
   }
 
@@ -293,8 +299,11 @@ function createFleetForge(deps) {
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
     const keys = [], problems = [];
+    let rateLimited = false;
+    const problem = (route, e) => { if (e.code === 'GITHUB_RATE_LIMIT') { if (!rateLimited) problems.push(e.message); rateLimited = true; } else if (e.status !== 404) problems.push(route.split('?')[0] + ': ' + e.message); };
     const add = (level, environment, list, kind) => { for (const x of list || []) keys.push({ level, environment, key: x.name || x.key, kind, updated: x.updated_at || x.created_at || '', ...(kind === 'variable' ? { value: x.value ?? x.data ?? '' } : {}) }); };
     const read = async (route, field, level, environment, kind, pages = 1) => {
+      if (rateLimited) return;
       try {
         for (let page = 1; page <= pages; page++) {
           const v = await c.send(route + (route.includes('?') ? '&' : '?') + 'page=' + page);
@@ -302,7 +311,7 @@ function createFleetForge(deps) {
           add(level, environment, list, kind);
           if (!Array.isArray(list) || list.length < (pages > 1 ? 30 : 100)) break;
         }
-      } catch (e) { if (e.status !== 404) problems.push(route.split('?')[0] + ': ' + e.message); }
+      } catch (e) { problem(route, e); }
     };
     if (where.kind === 'gitlab') {
       const P = '/projects/' + enc(remote.org + '/' + remote.repo);
@@ -324,18 +333,19 @@ function createFleetForge(deps) {
     }
     const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
     if (where.kind === 'github') {
-      const envs = await c.send(base + '/environments?per_page=100').then(x => (x?.environments || []).map(e => e.name), e => { if (e.status !== 404) problems.push('environments: ' + e.message); return []; });
-      await Promise.all([
-        read(base + '/actions/secrets?per_page=100', 'secrets', 'repository', '', 'secret'),
-        read(base + '/actions/variables?per_page=30', 'variables', 'repository', '', 'variable', 10),
-        read(base + '/dependabot/secrets?per_page=100', 'secrets', 'dependabot', '', 'secret'),
-        read(base + '/actions/organization-secrets?per_page=100', 'secrets', 'organization', '', 'secret'),
-        read(base + '/actions/organization-variables?per_page=30', 'variables', 'organization', '', 'variable', 10),
+      const envs = await c.send(base + '/environments?per_page=100').then(x => (x?.environments || []).map(e => e.name), e => { problem('environments', e); return []; });
+      const routes = [
+        [base + '/actions/secrets?per_page=100', 'secrets', 'repository', '', 'secret'],
+        [base + '/actions/variables?per_page=30', 'variables', 'repository', '', 'variable', 10],
+        [base + '/dependabot/secrets?per_page=100', 'secrets', 'dependabot', '', 'secret'],
+        [base + '/actions/organization-secrets?per_page=100', 'secrets', 'organization', '', 'secret'],
+        [base + '/actions/organization-variables?per_page=30', 'variables', 'organization', '', 'variable', 10],
         ...envs.flatMap(e => [
-          read(base + '/environments/' + enc(e) + '/secrets?per_page=100', 'secrets', 'environment', e, 'secret'),
-          read(base + '/environments/' + enc(e) + '/variables?per_page=30', 'variables', 'environment', e, 'variable', 10),
+          [base + '/environments/' + enc(e) + '/secrets?per_page=100', 'secrets', 'environment', e, 'secret'],
+          [base + '/environments/' + enc(e) + '/variables?per_page=30', 'variables', 'environment', e, 'variable', 10],
         ]),
-      ]);
+      ];
+      for (const route of routes) { if (rateLimited) break; await read(...route); }
       return { keys, problems };
     }
     // Gitea / Forgejo: plain arrays, the value of a variable in `data`
@@ -405,7 +415,7 @@ function createFleetForge(deps) {
   async function repoInfo(where, remote) {
     const c = await client(where);
     const r = await c.send('/repos/' + enc(remote.org) + '/' + enc(remote.repo));
-    const o = await c.send('/orgs/' + enc(remote.org)).catch(() => null);
+    const o = await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
   return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
