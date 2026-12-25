@@ -73,3 +73,29 @@ test('ecosystem: the links of the map never run under a card, and implied ones a
     }
   }
 });
+
+test('ecosystem: add missing repositories without guessing dependencies or rewriting existing rows', () => {
+  const before = '# map\r\nforge: https://github.com/acme\r\na [kind=library] [note=keep]\r\n# keep this too\r\nb [deps=a]\r\n';
+  const repos = 'a\nb\nnew-app\n# disabled-app\n';
+  const r = eco.addMissing(before, repos);
+  assert.deepEqual(r.added, ['new-app', 'disabled-app']);
+  assert.equal(r.text, before + 'new-app\r\ndisabled-app\r\n');
+  assert.deepEqual(eco.check(r.text, repos).problems, []);
+  assert.deepEqual(eco.addMissing(r.text, repos), { text: r.text, added: [] });
+  assert.equal(eco.addMissing('a', 'a\nb\n').text, 'a\nb\n');
+  assert.throws(() => eco.addMissing('a [typo=bad]\n', repos), /unknown attribute/);
+});
+
+test('ecosystem: membership edits keep disabled entries, remove only explicit rows, and protect dependencies', () => {
+  const map = 'a [kind=library]\nb [deps=a]\n# keep\nc [note=keep]\nstale\n';
+  const before = 'a\nb\nc\n';
+  const next = 'a\n# b\nnew\n';
+  const r = eco.syncMembership(map, before, next);
+  assert.deepEqual(r.added, ['new']);
+  assert.deepEqual(r.removed, ['c']);
+  assert.equal(r.text, 'a [kind=library]\nb [deps=a]\n# keep\nstale\nnew\n');
+  assert.throws(() => eco.syncMembership(map, before, 'b\nc\n'), /b depends on a/);
+  const batch = eco.syncMembership(map, before, 'c\n');
+  assert.equal(batch.text, '# keep\nc [note=keep]\nstale\n');
+  assert.match(eco.check(r.text, next).problems.join(), /stale is in/);
+});

@@ -101,7 +101,7 @@ function check(depsText, reposText) {
   const problems = [...deps.problems];
   const names = new Set(deps.rows.map((r) => r.name));
   const fleet = new Set(repos.map((r) => r.name));
-  for (const r of repos) if (!names.has(r.name)) problems.push(`${r.name} is in repos.txt but not in ${FILE}`);
+  for (const r of repos) if (!names.has(r.name)) problems.push(`${r.name} is in repos.txt but not in ${FILE} (corral ecosystem --fix)`);
   for (const r of deps.rows) if (!fleet.has(r.name)) problems.push(`${r.name} is in ${FILE} but not in repos.txt`);
   for (const r of deps.rows) for (const d of r.deps) {
     if (d === r.name) problems.push(`${r.name} depends on itself`);
@@ -116,6 +116,35 @@ function check(depsText, reposText) {
     if (repos.map((r) => r.name).filter((n) => names.has(n)).join('\n') !== order.filter((n) => fleet.has(n)).join('\n')) warnings.push('repos.txt is not in the order of the dependencies (corral ecosystem --fix)');
   }
   return { deps, repos, problems, warnings, order: cycle.length ? [] : order };
+}
+
+/** Add missing fleet members without guessing dependencies or rewriting any existing row/comment. */
+function addMissing(depsText, reposText) {
+  const parsed = parse(depsText);
+  if (parsed.problems.length) throw Error(parsed.problems.join('\n'));
+  const listed = new Set(parsed.rows.map(r => r.name));
+  const added = starter.repos(reposText).map(r => r.name).filter(n => !listed.has(n));
+  if (!added.length) return { text: depsText, added };
+  const eol = /\r\n/.test(depsText) ? '\r\n' : '\n';
+  const sep = depsText && !depsText.endsWith('\n') ? eol : '';
+  return { text: depsText + sep + added.join(eol) + eol, added };
+}
+
+/** Keep the dependency inventory aligned on fleet edits. Only remove explicitly removed repositories,
+ * and never erase a dependency edge from a remaining repository. Unknown stale rows stay for review. */
+function syncMembership(depsText, beforeRepos, afterRepos) {
+  const parsed = parse(depsText);
+  if (parsed.problems.length) throw Error(parsed.problems.join('\n'));
+  const remaining = new Set(starter.repos(afterRepos).map(r => r.name));
+  const removed = new Set(starter.repos(beforeRepos).map(r => r.name).filter(n => !remaining.has(n)));
+  const rows = parsed.rows.filter(r => removed.has(r.name));
+  const blockers = parsed.rows.filter(r => !removed.has(r.name))
+    .flatMap(r => r.deps.filter(d => removed.has(d)).map(d => r.name + ' depends on ' + d));
+  if (blockers.length) throw Error('Update ' + FILE + ' before removing repositories: ' + blockers.join('; '));
+  const indexes = new Set(rows.map(r => r.line - 1));
+  const eol = /\r\n/.test(depsText) ? '\r\n' : '\n';
+  const text = indexes.size ? depsText.split(/\r?\n/).filter((_, i) => !indexes.has(i)).join(eol) : depsText;
+  return { ...addMissing(text, afterRepos), removed: rows.map(r => r.name) };
 }
 
 /** Both files rewritten in release order: comments of the head kept, the state of repos.txt (# disabled) kept. */
@@ -431,4 +460,4 @@ stage.addEventListener('mouseleave',()=>{stage.classList.remove('lit-mode');stag
 `;
 }
 
-module.exports = { FILE, KINDS, parse, releaseOrder, check, reorder, model, layout, markdown, html, urlOf };
+module.exports = { FILE, KINDS, parse, releaseOrder, check, addMissing, syncMembership, reorder, model, layout, markdown, html, urlOf };
