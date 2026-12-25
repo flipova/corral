@@ -34,6 +34,7 @@ const { execFile } = require('node:child_process');
 const CORRAL_VERSION = require('./package.json').version;
 const { appearance } = require('./core/appearance.cjs');
 const { createRepoTools } = require('./core/repotools.cjs');
+const { adoptFolder, assertPlainFolder } = require('./core/adopt.cjs');
 const documents = require('./core/documents.cjs');
 const config = require('./core/config.cjs');
 const migration = require('./core/migration.cjs');
@@ -1187,7 +1188,49 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const name = a._[0];
       const dir = repoDir(name);
       if (await starter.exists(path.join(dir, '.git'))) return out(name + t(' is already cloned.', ' est déjà cloné.'), 'dim');
-      if (await starter.exists(dir)) throw Error(t('A folder named ', 'Un dossier nommé ') + name + t(' exists but is not a clone. Move it away first.', ' existe sans être un clone. Déplacez-le d’abord.'));
+      if (await starter.exists(dir)) {
+        await assertPlainFolder(dir);
+        const fw = await forge.describe();
+        if (!fw.org) throw NO_ORG();
+        const url = forge.cloneUrl(fw, name);
+        const git = (cwd, args, extra = {}) => runProcess(gitPath(), args, { cwd, timeout: 15 * 60000, token, ...extra });
+        try {
+          // Git access may work without a forge API token (SSH/credential helper).
+          await git(w.workspace, ['ls-remote', '--', url]);
+        } catch (e) {
+          if (e.code === 'CANCELLED' || token?.isCancellationRequested) throw e;
+          const remote = await forge.lookupRepo(fw, name);
+          if (remote) throw e; // an existing repository could not be reached; never recreate it
+          if (!await confirm(t('Create a private repository for this local folder?', 'Créer un dépôt privé pour ce dossier local ?'), url + '\n' + t('The existing files stay in place. The upload is reviewed separately.', 'Les fichiers existants restent en place. La publication sera confirmée séparément.'), t('Create', 'Créer'))) return false;
+          await forge.createRepo(fw, name, { isPrivate: true, initialize: false });
+          out(t('Created empty repository: ', 'Dépôt vide créé : ') + url, 'ok');
+        }
+        try {
+          const result = await adoptFolder({
+            dir, url, git, cancelled: () => !!token?.isCancellationRequested,
+            review: async plan => {
+              const summary = plan.changes.map(p => '  ' + p);
+              // Write the complete list to the command output before showing the compact dialog.
+              out(t('Files to publish: ', 'Fichiers à publier : ') + summary.length, 'head');
+              for (const p of summary) out(p, 'dim');
+              const detail = [
+                url, t('Branch: ', 'Branche : ') + plan.branch,
+                plan.hasHistory && plan.changes.length ? t('The existing default branch stays untouched; merge through a pull request.', 'La branche par défaut existante reste intacte ; fusionnez via une pull request.') : t('The local folder becomes a Git repository tracking origin.', 'Le dossier local devient un dépôt Git suivant origin.'),
+                t('Remote-only files restored without overwriting local files: ', 'Fichiers distants seuls restaurés sans écraser les fichiers locaux : ') + plan.missing.length,
+                t('Review the list and .gitignore. Do not publish secrets or private files. File names alone do not detect every secret.', 'Vérifiez la liste et .gitignore. Ne publiez pas de secrets ni de fichiers privés. Les noms seuls ne détectent pas tous les secrets.'),
+                ...summary.slice(0, 25), ...(summary.length > 25 ? [t('Full list in output.', 'Liste complète dans la sortie.')] : [])
+              ].join('\n');
+              return confirm(t('Import and publish existing folder: ', 'Importer et publier le dossier existant : ') + name, detail, t('Import', 'Importer'));
+            },
+            log: branch => out(t('Publishing ', 'Publication de ') + branch, 'dim'),
+          });
+          if (result.cancelled) { out(t('Cancelled. Local folder unchanged.', 'Annulé. Dossier local inchangé.'), 'dim'); return false; }
+          out(t('Local project attached: ', 'Projet local rattaché : ') + name + ' · ' + result.branch, 'ok');
+          if (result.hasHistory && result.published) out(t('Open a pull request from ', 'Ouvrez une pull request depuis ') + result.branch + ' → ' + result.defaultBranch, 'info');
+          await record?.('Adopted local folder ' + name);
+          return true;
+        } finally { await push(); }
+      }
       const url = await forgeUrl(name);
       out(t('Cloning ', 'Clonage de ') + url + ' …', 'dim');
       await fs.mkdir(w.workspace, { recursive: true });
@@ -1195,11 +1238,12 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(t('Cloned: ', 'Cloné : ') + name, 'ok');
       await record?.('Cloned ' + name);
       await push();
+      return true;
     },
     async bootstrap(_a, ctx) {
       needStarter();
       await scanFleet();
-      const missing = fleet.filter(r => r.enabled && !r.cloned && !r.folder);
+      const missing = fleet.filter(r => r.enabled && !r.cloned);
       if (!missing.length) ctx.out(t('Every enabled repository is cloned.', 'Chaque dépôt activé est cloné.'), 'ok');
       for (const r of missing) {
         if (ctx.token?.isCancellationRequested) break;
@@ -1590,6 +1634,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const fw = await forge.describe();
       if (!fw.org) throw Error(t('Set CORRAL_ORG in corral.env first.', 'Définissez d’abord CORRAL_ORG dans corral.env.'));
       const org = fw.org;
+      if (await starter.exists(repoDir(name))) {
+        // Existing local source: use exactly the same adoption path as Add/Clone,
+        // rather than auto-initialising a remote with an unrelated README.
+        if (a.flags.public) throw Error(t('Import creates missing repositories privately. Change visibility on the forge after review.', 'L’import crée les dépôts manquants en privé. Modifiez la visibilité sur la forge après vérification.'));
+        await assertPlainFolder(repoDir(name));
+        await writeRepos(text => starter.edit.add(text, name));
+        const adopted = await api.clone({ _: [name], flags: {} }, ctx);
+        if (adopted) await api.conform({ _: [], flags: { repo: name } }, ctx);
+        return;
+      }
       if (!await confirm(t('Create ', 'Créer ') + org + '/' + name + t(' on ', ' sur ') + fw.label + (a.flags.public ? t(' (public)', ' (public)') : t(' (private)', ' (privé)')) + ' ?', fw.host + ' · ' + t('The repository is created on the forge, added to repos.txt, cloned, then its starter files are proposed.', 'Le dépôt est créé sur la forge, ajouté à repos.txt, cloné, puis ses fichiers de base sont proposés.'), t('Create', 'Créer'))) return ctx.out(t('Nothing created.', 'Rien n’a été créé.'), 'dim');
       const url = await forge.createRepo(fw, name, { isPrivate: !a.flags.public });
       ctx.out(t('Created on ', 'Créé sur ') + fw.label + ' : ' + url, 'ok');

@@ -87,7 +87,7 @@ Corral finds `repos.txt` in the open folders, their subfolders and their parents
 - **Home**: progress of the setup, state of the forge (which one, signed in as whom), of `corral.env`, the vault, the clones and the conformity, quick actions.
 
 **Fleet**
-- **Repositories**: each line of `repos.txt` with its state (not cloned, branch, changes, ahead, behind, conflict), filters and search. Clone, fetch, pull (fast-forward only), enable, disable, reorder, remove, open in the VS Code workspace or a new window, create a repository on the forge, list the repositories of the forge missing from `repos.txt`, spot the clones missing from `repos.txt`, write the `.code-workspace` file. Details: `docs/flotte.md`.
+- **Repositories**: each line of `repos.txt` with its state (not cloned, branch, changes, ahead, behind, conflict), filters and search. Clone or import existing local folders (review before publication), fetch, pull (fast-forward only), enable, disable, reorder, remove, open in the VS Code workspace or a new window, create a repository on the forge, list the repositories of the forge missing from `repos.txt`, spot the clones missing from `repos.txt`, write the `.code-workspace` file. Details: `docs/flotte.md`.
 - **Conformity**: a repositories × checks matrix (README, LICENSE, `.env` ignored and untracked, ENVIRONMENT.md, Dependabot, CODEOWNERS, CI contract, pipeline, pre-commit guard, up to date). Fixes go through a preview of each file. Details: `docs/conformite.md`.
 
 **Configuration**

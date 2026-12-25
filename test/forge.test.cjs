@@ -220,3 +220,22 @@ test('CI keys and deletion, whatever the forge: GitHub levels, GitLab scopes, Gi
   assert.deepEqual(t.keys.map(x => [x.level, x.key, x.kind, x.value]), [['repository', 'TOKEN', 'secret', undefined], ['repository', 'MODE', 'variable', 'c']]);
   await assert.rejects(gt.ciCall({ host: 'git.example.org', org: 'o', repo: 'r' }, '/collaborators'), /Not a CI route/);
 });
+
+test('adoption creates empty remotes on GitHub, GitLab and Forgejo, and inspects a repo safely', async () => {
+  for (const [host, token, endpoint, orgGet] of [
+    ['github.com', 'GITHUB_TOKEN', '/orgs/flipova/repos', null],
+    ['gitlab.com', 'GITLAB_TOKEN', '/api/v4/projects', '/api/v4/groups/flipova'],
+    ['codeberg.org', 'FORGEJO_TOKEN', '/api/v1/orgs/flipova/repos', null],
+  ]) {
+    const fake = fakeFetch({ ['POST ' + endpoint]: [201, { name: 'app' }], ...(orgGet ? { ['GET ' + orgGet]: [200, { id: 7 }] } : {}) });
+    const f = make({ CORRAL_HOST: host, CORRAL_ORG: 'flipova', [token]: 'test' }, { request: fake.request });
+    await f.createRepo(await f.describe(), 'app', { initialize: false });
+    const body = fake.calls.find(c => c.key === 'POST ' + endpoint).body;
+    assert.equal(orgGet ? body.initialize_with_readme : body.auto_init, false);
+  }
+  const fake = fakeFetch({ 'GET /repos/flipova/app': [404, { message: 'not found' }], 'GET /repos/flipova/denied': [403, { message: 'denied' }] });
+  const f = make({ CORRAL_ORG: 'flipova', GITHUB_TOKEN: 'test' }, { request: fake.request });
+  const w = await f.describe();
+  assert.equal(await f.lookupRepo(w, 'app'), null);
+  await assert.rejects(f.lookupRepo(w, 'denied'), e => e.status === 403);
+});
