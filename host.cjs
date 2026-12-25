@@ -22,6 +22,8 @@ const conformity = require('./core/conformity.cjs');
 const ecosystem = require('./core/ecosystem.cjs');
 const cli = require('./core/cli.cjs');
 const { createFleetForge } = require('./core/fleetforge.cjs');
+const { createWorkAccounts, gitAuthEnv } = require('./core/work-accounts.cjs');
+const organization = require('./core/organization.cjs');
 const { createQueue, withFileLock, retryGitLock, staleGitLock } = require('./core/queue.cjs');
 const envseed = require('./core/envseed.cjs');
 const schemas = require('./core/schemas.cjs');
@@ -92,13 +94,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   let where = null;
   let envText = '';
   let fleet = [];
+  const workAccounts = createWorkAccounts({ state: context.workspaceState, secrets: context.secrets, workspace: () => where?.workspace || 'unbound', identify: async (fw, token) => (await forge.client(fw, { token, source: 'Candidate account' })).call('/user') });
   const forge = createFleetForge({
+    workAccount: fw => workAccounts.credential(fw),
     env: () => envfile.parse(envText),
     forgeTypes: () => vscode.workspace.getConfiguration('corral').get('forgeTypes') || {},
     secrets: context.secrets,
     starterOrigin: async () => (where ? (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: where.starter, timeout: 15000 })).trim() : ''),
     gh: args => runProcess(ghPath(), args, { timeout: 15000 }),
   });
+  const organizationCache = new Map();
   let strays = [];
   let conformityCache = new Map();
   let session = null; // { passphrase, payload, timer }
@@ -655,6 +660,80 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (!remote) throw Error(repo + t(': no usable origin (clone it first)', ' : pas d’origine utilisable (clonez-le d’abord)'));
     return { remote, fw: await forge.adapter(remote.host, remote.org) };
   }
+  // Account profiles and organization calls are hosted here: tokens never cross plugin IPC.
+  async function accountWhere(repo) {
+    if (!repo) return forge.describe();
+    const item = (await pluginFleet()).find(x => x.name === repo && x.cloned);
+    if (!item) throw Error('Select a cloned repository of this ecosystem');
+    return (await forgeOf(repo)).fw;
+  }
+  const accountPrompt = (prompt, value = '', password = false) => vscode.window.showInputBox({ title: 'Work accounts', prompt, value, password, ignoreFocusOut: true });
+  async function workAccountById(id) {
+    const p = (await workAccounts.list()).find(x => x.id === id);
+    if (!p) throw Error('Unknown work account');
+    return { p, fw: await forge.adapter(p.target.host, p.target.org) };
+  }
+  async function accountActor(fw, id) {
+    const credential = id ? await workAccounts.credential(fw,id) : null;
+    const c = await forge.client(fw, credential || undefined);
+    const me = await c.call('/user');
+    return { c, login: me.login || me.username || '', source: c.source };
+  }
+  async function accountGit(repo, id, operation, confirmAction) {
+    const fw = await accountWhere(repo);
+    const dir = repoDir(repo);
+    const git = (args, opts={}) => runProcess(gitPath(),args,{cwd:dir,timeout:120000,...opts});
+    const backupKey = 'corral.work-accounts.git-backup.' + require('node:crypto').createHash('sha256').update(dir).digest('hex');
+    const fields = ['user.name','user.email','credential.https://'+fw.host+'/.username'];
+    if (operation === 'restore') {
+      const old = context.workspaceState.get(backupKey);
+      if (!old) throw Error('No saved local Git identity');
+      if (!await confirmAction('Restore the original local Git identity?', repo)) return false;
+      for (const [k,v] of Object.entries(old)) {
+        if (v === null) await git(['config','--local','--unset-all',k]).catch(()=>{});
+        else await git(['config','--local','--replace-all',k,v]);
+      }
+      await context.workspaceState.update(backupKey,undefined);return true;
+    }
+    const a=await workAccounts.credential(fw,id);
+    if(!a)throw Error('Choose a work account for this repository');
+    const p=a.profile;
+    if(operation==='identity'){
+      if(!await confirmAction('Set repository-local Git identity?',repo+' · '+p.gitName+' <'+p.gitEmail+'> · '+p.login))return false;
+      const previous={};for(const k of fields)previous[k]=await git(['config','--local','--get',k]).catch(()=>null);
+      if(!context.workspaceState.get(backupKey))await context.workspaceState.update(backupKey,previous);
+      try{for(const [k,v] of Object.entries({[fields[0]]:p.gitName,[fields[1]]:p.gitEmail,[fields[2]]:p.login}))await git(['config','--local','--replace-all',k,v]);}
+      catch(e){throw Error('Git identity update incomplete; use Restore identity to recover the original values');}
+      return true;
+    }
+    if(!['verify','fetch','push'].includes(operation))throw Error('Unknown Git operation');
+    const remote=(await git(['remote','get-url',...(operation==='push'?['--push']:[]),'origin'])).trim();
+    const parsed=forge.parseRemote(remote);
+    if(!parsed||parsed.host.toLowerCase()!==fw.host.toLowerCase()||parsed.org!==fw.org)throw Error('Origin does not match the account namespace');
+    // Match the exact repository and require HTTPS, including the resolved push URL.
+    const expected=(await forgeOf(repo)).remote;
+    if(parsed.repo!==expected.repo)throw Error('Push/fetch URL points at a different repository');
+    const env=gitAuthEnv(commandEnvironment(),remote,p,a.token);
+    if(!await confirmAction('Run '+operation+' as '+p.login+'?',repo+' · '+remote))return false;
+    const branch=operation==='push'?(await git(['symbolic-ref','--short','HEAD'])).trim():'';
+    if(operation==='push'&&!branch)throw Error('No current branch');
+    const args=operation==='verify'?['ls-remote','--heads','origin']:operation==='fetch'?['fetch','--no-tags','--no-recurse-submodules','origin']:['push','--recurse-submodules=no',remote,'HEAD:refs/heads/'+branch];
+    try{await git(args,{env});}catch(e){throw Error('Git '+operation+' failed for '+p.login+' (check repository access, HTTPS authentication and branch policy)');}
+    return true;
+  }
+  async function orgScope(repo,names) {
+    const fw=await accountWhere(repo);
+    const candidates=(await pluginFleet()).filter(x=>x.cloned&&x.enabled!==false);
+    const requested=Array.isArray(names)?names.map(String):names?String(names).split(','):repo?[repo]:[];
+    const chosen=requested.length?candidates.filter(x=>requested.includes(x.name)):candidates;
+    const matching=[], skipped=[];
+    for(const item of chosen){
+      try{const x=await forgeOf(item.name);if(x.fw.host===fw.host&&x.fw.org===fw.org&&x.fw.kind===fw.kind)matching.push(x.remote.repo);else skipped.push(item.name);}
+      catch{skipped.push(item.name);}
+    }
+    return {fw,matching,skipped,requested:requested.length};
+  }
+
   /** What a plugin may ask Corral (each call is checked against the permissions the plugin declared). */
   function pluginHost(plugin, out) {
     const name = plugin.manifest.name;
@@ -795,6 +874,63 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         return { updated: r.updated, same: r.same };
       },
       // the forge of a repository (GitHub, GitLab, Gitea, Forgejo), through Corral's own client: names of its CI keys, publishing from the vault, deleting, CI runs
+      accountList: async ({repo}) => ({ profiles: await workAccounts.list(), target: await accountWhere(String(repo||'')).then(x=>({host:x.host,org:x.org,kind:x.kind,api:x.api})).catch(()=>null) }),
+      accountAdd: async ({ repo }) => {
+        const fw = await accountWhere(String(repo||''));
+        if(!fw.org)throw Error('No organization/namespace configured');
+        if(!await confirm(name+' · Add a work account?',fw.label+' · '+fw.api+' · '+fw.org,t('Continue','Continuer')))return false;
+        const label=await accountPrompt('Account label');if(!label)return false;
+        const gitName=await accountPrompt('Git commit author name');if(!gitName)return false;
+        const gitEmail=await accountPrompt('Git commit author email');if(!gitEmail)return false;
+        const token=await accountPrompt('Personal access token for '+fw.api,'',true);if(!token)return false;
+        const p=await workAccounts.add(fw,{label,gitName,gitEmail},token);
+        await record?.('Work account added: '+p.login+' · '+fw.host+'/'+fw.org);return p;
+      },
+      accountSelect: async ({ repo, id }) => {
+        const fw=await accountWhere(String(repo||'')), p=id?(await workAccountById(String(id))).p:null;
+        if(!await confirm(name+' · Switch forge account?',fw.host+'/'+fw.org+' · '+(p?.login||'Primary account'),t('Switch','Changer'))) return false;
+        await workAccounts.select(fw,id?String(id):'');forgeCache.at=0;organizationCache.clear();
+        await record?.('Forge account switched: '+fw.host+'/'+fw.org+' · '+(p?.login||'primary'));return true;
+      },
+      accountRotate: async ({ id }) => {
+        const {p,fw}=await workAccountById(String(id));if(!await confirm(name+' · Replace stored token?',p.login+' · '+fw.api,t('Replace','Remplacer')))return false;
+        const token=await accountPrompt('New token for '+p.login+' on '+fw.api,'',true);if(!token)return false;
+        const ok=await workAccounts.rotate(p.id,fw,token);organizationCache.clear();forgeCache.at=0;return ok;
+      },
+      accountRemove: async ({ id }) => {
+        const {p}=await workAccountById(String(id));if(!await confirm(name+' · Forget work account?',p.login+' · '+p.target.host+'/'+p.target.org+' (local only; token is not revoked on the forge)',t('Remove','Retirer')))return false;
+        await workAccounts.remove(p.id);forgeCache.at=0;organizationCache.clear();return true;
+      },
+      accountCheck: async ({ repo,id }) => {
+        const fw=await accountWhere(String(repo||'')), {c,login,source}=await accountActor(fw,id?String(id):'');
+        let permissions=null, warning='';
+        if(repo){try{const remote=(await forgeOf(String(repo))).remote;const r=await c.send(organization.routes(fw).project(remote.repo)); permissions=r.permissions||null;}catch(e){warning=e.message;}}
+        let quota=null;if(fw.kind==='github'){try{const q=await c.send('/rate_limit'); quota=q?.resources?.core||null;}catch(e){warning=[warning,e.message].filter(Boolean).join(' · ');}}
+        return {login,source,host:fw.host,org:fw.org,permissions,quota,warning};
+      },
+      accountGit: async ({ repo,id,operation }) => accountGit(String(repo||''),String(id||''),String(operation||''),(message,detail)=>confirm(name+' · '+message,detail,t('Continue','Continuer'))),
+      organizationOverview: async ({ repo,names,refresh }) => {
+        const {fw,matching,skipped}=await orgScope(String(repo||''),names);
+        const auth=await forge.token(fw);
+        if(!auth)throw Error('Connect a forge account first');
+        const key=require('node:crypto').createHash('sha256').update(JSON.stringify([where?.workspace,fw.api,fw.org,fw.kind,auth.token,matching,skipped])).digest('hex');
+        const cached=organizationCache.get(key);
+        if(!refresh&&cached&&Date.now()-cached.at<60000)return cached.value;
+        const c=await forge.client(fw,auth);
+        const result=await organization.overview(fw,c,matching);
+        const value={...result,host:fw.host,org:fw.org,kind:fw.kind,source:c.source,skipped,partial:result.incomplete||!!skipped.length};
+        organizationCache.set(key,{at:Date.now(),value});while(organizationCache.size>16)organizationCache.delete(organizationCache.keys().next().value);
+        return value;
+      },
+      organizationTeam: async ({ repo,id }) => {const fw=await accountWhere(String(repo||''));return organization.teamOverview(fw,await forge.client(fw),String(id));},
+      organizationChange: async ({ repo,change }) => {
+        const fw=await accountWhere(String(repo||'')), c=await forge.client(fw);
+        const actor=await c.call('/user');
+        const op={action:String(change?.action||''),user:String(change?.user||''),role:String(change?.role||''),team:String(change?.team||'')};
+        if(!await confirm(name+' · Change membership on '+fw.host+'?',fw.org+' · '+(actor.login||actor.username)+' · '+op.action+' '+op.user+' '+op.role+(op.team?' · team '+op.team:''),t('Apply','Appliquer')))return false;
+        await organization.change(fw,c,op);organizationCache.clear();
+        await record?.('Organization membership: '+fw.host+'/'+fw.org+' · '+op.action+' '+op.user+(op.team?' · team '+op.team:''));return true;
+      },
       forgeInfo: async ({ repo }) => {
         const { remote, fw } = await forgeOf(String(repo));
         const info = await forge.repoInfo?.(fw, remote).catch(() => null);
@@ -892,7 +1028,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, why: p.why || '', problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
   };
   async function postPlugins() { post({ type: 'plugins', items: (await pluginList()).map(pluginView), lock: !!where }); }
-  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), forge: t('use the forge of the fleet: names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs', 'utiliser la forge de la flotte : noms des secrets et variables de la CI, publication depuis le coffre et suppression (demandé à chaque fois), exécutions de la CI'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code') });
+  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), forge: t('use the forge of the fleet: names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs', 'utiliser la forge de la flotte : noms des secrets et variables de la CI, publication depuis le coffre et suppression (demandé à chaque fois), exécutions de la CI'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code'), accounts: t('manage authenticated work accounts and local Git identity (confirmed)', 'gérer les comptes de travail authentifiés et l’identité Git locale (confirmation)'), organization: t('read organization members and work; change memberships after confirmation', 'lire les membres et travaux de l’organisation ; modifier les adhésions après confirmation') });
 
   // ---- the public repository of the plugins (corral.plugins) -----------------------------------------------------------
   /** A repository of the forge, looked up by name when the forge is connected (exists: null when it cannot be checked). */

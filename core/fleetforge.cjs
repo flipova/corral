@@ -55,16 +55,23 @@ function createFleetForge(deps) {
     const { createForge } = await load();
     const env = deps.env();
     const types = deps.forgeTypes?.() || {};
-    const explicit = env.CORRAL_FORGE || (Object.hasOwn(types, host) ? types[host] : '');
-    const sameHost = host === (env.CORRAL_HOST || host);
+    const origin = parseRemote(await deps.starterOrigin().catch(() => ''));
+    const primaryHost = env.CORRAL_HOST || processEnv.CORRAL_HOST || origin?.host || 'github.com';
+    const sameHost = host.toLowerCase() === primaryHost.toLowerCase();
+    const explicit = (sameHost ? env.CORRAL_FORGE || processEnv.CORRAL_FORGE : '') || (Object.hasOwn(types, host) ? types[host] : '');
     const forge = createForge({ host, org, explicit, apiUrl: sameHost ? env.CORRAL_API_URL || '' : '' });
     return { forge, kind: forge.id, label: forge.label, host, org, web: forge.web, api: forge.api };
   }
 
   /** The token for a host and where it came from (never its value in messages). */
   async function token(where) {
+    const selected = await deps.workAccount?.(where);
+    if (selected) return selected;
     const env = deps.env();
-    const names = ['CORRAL_TOKEN', ...where.forge.tokenEnv.filter(n => n !== 'CI_JOB_TOKEN')];
+    const origin = parseRemote(await deps.starterOrigin().catch(() => ''));
+    const primaryHost = env.CORRAL_HOST || processEnv.CORRAL_HOST || origin?.host || 'github.com';
+    // Unscoped environment credentials belong to the primary forge only. Never reuse them on another host.
+    const names = where.host.toLowerCase() === primaryHost.toLowerCase() ? ['CORRAL_TOKEN', ...where.forge.tokenEnv.filter(n => n !== 'CI_JOB_TOKEN')] : [];
     for (const n of names) if (processEnv[n]) return { token: processEnv[n], source: n + ' (environment)' };
     for (const n of names) if (env[n]) return { token: env[n], source: n + ' (corral.env)' };
     const stored = await deps.secrets?.get('corral:forge-token:' + where.host);
@@ -77,8 +84,8 @@ function createFleetForge(deps) {
   }
 
   /** An API client for a host: `call` speaks GitHub-shaped routes (translated), `raw` the forge's own. */
-  async function client(where) {
-    const auth = await token(where);
+  async function client(where, override) {
+    const auth = override || await token(where);
     if (!auth) throw Object.assign(Error(noToken(where)), { code: 'NO_TOKEN' });
     const api = new URL(where.forge.api);
     const root = api.href.replace(/\/+$/, '');
@@ -418,7 +425,7 @@ function createFleetForge(deps) {
     const o = await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
-  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
+  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };
