@@ -10,6 +10,9 @@ inputs:
   db-password:
     description: 'Database password of the project. Pass it as a secret of the environment'
     default: ''
+  pooler-url:
+    description: 'Session pooler URL of the project (Supabase dashboard, Connect, Session pooler), for a runner without IPv6 when the Management API does not give it. Its password is ignored: db-password is used. Pass it as a variable of the environment; empty, the pooler is found by itself'
+    default: ''
   version:
     description: 'Supabase CLI version (npm package supabase)'
     default: '3.0.0'
@@ -72,14 +75,55 @@ runs:
         SB_REF: ${{ inputs.project-ref }}
         SB_INCLUDE_ALL: ${{ inputs.include-all }}
         SB_DRY_RUN: ${{ inputs.dry-run }}
+        SB_POOLER_URL: ${{ inputs.pooler-url }}
         SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
         SUPABASE_DB_PASSWORD: ${{ inputs.db-password }}
       run: |
         set -euo pipefail
-        args=(db push "--remote=$SB_REF" --yes)
-        [ "$SB_INCLUDE_ALL" = "true" ] && args+=(--include-all)
-        [ "$SB_DRY_RUN" = "true" ] && args+=(--dry-run)
-        npx --yes "supabase@$SB_VERSION" "${args[@]}"
+        flags=(--yes)
+        [ "$SB_INCLUDE_ALL" = "true" ] && flags+=(--include-all)
+        [ "$SB_DRY_RUN" = "true" ] && flags+=(--dry-run)
+        push() { npx --yes "supabase@$SB_VERSION" db push "--remote=$1" "${flags[@]}"; }
+        # The database host of a project answers over IPv6 only (without the IPv4 add-on). Elsewhere the CLI goes through
+        # the pooler, whose address it asks the Management API, but it hides a refusal of the API behind "IPv6 is not
+        # supported": the address is then asked here, and what the API answered is said.
+        # Prints the session pooler URL without its password: that one goes through PGPASSWORD, never an argument (npm
+        # prints the command).
+        pooler() {
+          node - <<'JS'
+        const { SB_REF: ref, SB_POOLER_URL: given, SUPABASE_ACCESS_TOKEN: token } = process.env;
+        const fix = 'Or set the variable SUPABASE_POOLER_URL of the GitHub environment (Supabase dashboard > Connect > Session pooler) and pass it as with.pooler-url';
+        const stop = (m) => { console.error('::error::' + m); process.exit(1); };
+        const check = (text, from) => {
+          let u; try { u = new URL(String(text).trim().replace('[YOUR-PASSWORD]', '')); } catch { stop(from + ' is not a URL. ' + fix); }
+          const user = decodeURIComponent(u.username);
+          if (!/^postgres(ql)?:$/.test(u.protocol) || !u.hostname.endsWith('.pooler.supabase.com')) stop(from + ' is not the shared pooler (postgresql://postgres.<ref>@<host>.pooler.supabase.com:5432/postgres). ' + fix);
+          if (!user.endsWith('.' + ref)) stop(from + ' belongs to another project than ' + ref + ' (its user must end with .' + ref + '): nothing was applied');
+          // 5432: session mode, the one migrations need (6543 is transaction mode)
+          console.log('postgresql://' + user + '@' + u.hostname + ':5432' + (u.pathname.length > 1 ? u.pathname : '/postgres') + '?sslmode=require');
+        };
+        const ask = async (left) => {
+          const again = async (why) => { if (!left) stop(why + '. Run the job again. ' + fix); await new Promise((r) => setTimeout(r, 3000)); return ask(left - 1); };
+          let r; try { r = await fetch('https://api.supabase.com/v1/projects/' + ref + '/config/database/pooler', { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000) }); } catch (e) { return again('the Management API of Supabase does not answer (' + e.message + ')'); }
+          if (r.status === 429 || r.status >= 500) return again('the Management API of Supabase answered ' + r.status);
+          const why = { 401: 'SUPABASE_ACCESS_TOKEN is refused (expired, revoked or mistyped in this environment): create one and publish it again', 403: 'SUPABASE_ACCESS_TOKEN may not read the pooler of ' + ref + ' (scope database_pooling_config_read, or an account that is not a member of its organization)', 404: 'project ' + ref + ' is not visible to SUPABASE_ACCESS_TOKEN' }[r.status];
+          if (!r.ok) stop('no IPv6 here, and the pooler address could not be read (' + r.status + '): ' + (why || (await r.text()).slice(0, 200)) + '. ' + fix);
+          const main = [].concat(await r.json()).find((x) => x.database_type === 'PRIMARY');
+          if (!main?.connection_string) stop('Supabase gives no pooler for the primary database of ' + ref + '. ' + fix);
+          check(main.connection_string, 'the pooler address given by Supabase');
+        };
+        if (given) check(given, 'pooler-url'); else ask(3);
+        JS
+        }
+        if [ -z "$SB_POOLER_URL" ]; then
+          log=$(mktemp)
+          if push "$SB_REF" 2>&1 | tee "$log"; then exit 0; fi
+          # any other failure is a real one; this one comes before any connection, so nothing was applied
+          grep -q "IPv6 is not supported" "$log" || exit 1
+          echo "No IPv6 on this runner: trying the session pooler of $SB_REF"
+        fi
+        url=$(pooler)
+        PGPASSWORD="$SUPABASE_DB_PASSWORD" push "$url"
     - name: Deploy the Edge Functions
       if: inputs.functions != 'none'
       shell: bash
