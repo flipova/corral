@@ -31,6 +31,8 @@ The manifest declares what the plugin needs; Corral shows the permissions before
 | `vault` | read values of the vault (asked to the user each time, with the list of keys) |
 | `forge` | use the forge of the fleet (GitHub, GitLab, Gitea, Forgejo): names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs |
 | `secrets` | keep its own secrets in VS Code |
+| `accounts` | manage workspace-local authenticated work profiles and repository Git identity (confirmed) |
+| `organization` | read visible organization members and work; change membership after confirmation |
 
 Each command runs in **its own process**, with a time limit: a plugin that crashes or loops does not stop VS Code. A plugin is still Node code run on the computer: enable only plugins you trust.
 
@@ -154,3 +156,11 @@ The **Connectors** tab of the Plugins screen gathers the open source tools, self
 | Logs | Grafana Loki | the history of Corral |
 
 Each connector is set in a detailed form: the steps to follow, and for each field what to put in it and a link to where to find it (everything is in `data/where-to-get.json`, a single file to keep up to date). It is **tested** before use. The settings are in `corral.connectors.json` of the starter folder (to commit: the whole fleet uses the same places); passwords, keys and tokens stay in the secret storage of VS Code. A plugin uses them through `corral.connector(id, action, args)`, with the `connectors` permission. The tools wired by a plugin (GlitchTip or Sentry, Uptime Kuma, SonarQube, Woodpecker CI, OpenBao, Infisical, Coolify, Supabase, Cloudflare, Vercel, Netlify, Expo…) are listed with their plugin: a button enables it, then sets it up.
+
+## Multi-forge work accounts and organization
+
+**Work Accounts** adds profiles for the primary namespace or a cloned repository on another configured GitHub, GitLab, Gitea or Forgejo host. Tokens live in SecretStorage, verified against the exact API endpoint and identity. Activation changes the core client's authentication for that host, namespace and API base only. External CLIs and ordinary Git remain independent. Git profile actions apply local commit identity, restore it, or execute explicit HTTPS verify/fetch/push (no force) as the chosen profile. No automatic account rotation on rate limits; the existing rate guard remains in force. Unscoped environment credentials are restricted to the primary forge host.
+
+**Organization Studio** lists visible organization/group members, teams/subgroups and open assigned work in up to eight repositories. It shows partial results and does not infer productivity or hours. Membership edits are confirmed in the host and subject to provider rights. GitHub organization and team membership, GitLab direct group membership, Gitea/Forgejo existing-team membership and organization removal are supported.
+
+The new host-mediated APIs are `corral.accounts.list(repo)`, `add(repo)`, `select(repo,id)`, `rotate(id)`, `remove(id)`, `check(repo,id)` and `git(repo,id,operation)` (accounts permission), and `corral.organization.overview(repo,names,refresh)`, `team(repo,id)` and `change(repo,change)` (organization permission). Tokens never cross plugin IPC. A blank repository targets the primary namespace. A blank account ID resets activation to primary when selecting; it uses the active profile when checking. Approval is required for the new permissions.

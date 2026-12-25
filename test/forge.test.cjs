@@ -127,14 +127,14 @@ test('publishing the vault: GitHub sealed secrets and environments, GitLab scope
     if (key.startsWith('PUT /api/v4/projects/flipova%2Fapp/variables/')) return [200, {}];
     return undefined;
   });
-  const g = make({ GITLAB_TOKEN: 't' }, { request: gl.request });
+  const g = make({ CORRAL_HOST: 'gitlab.com', GITLAB_TOKEN: 't' }, { request: gl.request });
   const res = await g.publish({ host: 'gitlab.com', org: 'flipova', repo: 'app' }, [rows[0]], 'staging');
   assert.equal(res[0].scope, 'staging'); assert.match(res[0].note, /not masked/);
   const put = gl.calls.find(c => c.key.startsWith('PUT'));
   assert.equal(put.body.masked, false); assert.equal(put.query, '?filter%5Benvironment_scope%5D=staging');
 
   const gt = fakeFetch({ 'PUT /api/v1/repos/flipova/app/actions/secrets/API_KEY': [201, undefined], 'POST /api/v1/repos/flipova/app/actions/variables/API_URL': [201, undefined] });
-  const t = make({ GITEA_TOKEN: 't' }, { request: gt.request });
+  const t = make({ CORRAL_HOST: 'git.example.org', GITEA_TOKEN: 't' }, { request: gt.request });
   const r3 = await t.publish({ host: 'git.example.org', org: 'flipova', repo: 'app' }, rows, 'prod');
   assert.deepEqual(gt.calls[0].body, { data: 's3cret-value' });
   assert.match(r3[0].note, /no deployment environments/);
