@@ -565,7 +565,7 @@
             icon: selecting ? pickBox(r) : (r.cloned ? 'folder' : 'clone'), cls: (r.enabled ? '' : 'off') + (selecting && S.fleetPick.has(r.name) ? ' picked' : ''), onclick: selecting ? () => { S.fleetPick.has(r.name) ? S.fleetPick.delete(r.name) : S.fleetPick.add(r.name); render(); } : undefined, title: r.name, onTitle: r.cloned ? () => repo?.openByName(r.name, 'source') : null,
             sub: [r.cloned && r.branch ? h('span', { class: 'mono' }, r.branch) : null, repoState(r), score ? h('span', { class: 'num' }, score.ok + '/' + score.total + ' ' + t('conf.score')) : null],
             actions: [
-              !r.cloned && r.enabled && !r.folder ? btn(t('act.clone'), () => post('fleet:clone', { name: r.name }), { icon: 'clone', small: true }) : null,
+              !r.cloned && r.enabled ? btn(r.folder ? T('Import local folder', 'Importer le dossier local') : t('act.clone'), () => post('fleet:clone', { name: r.name }), { icon: r.folder ? 'upload' : 'clone', small: true, title: r.folder ? T('Attach to the forge and review files before publishing', 'Rattacher à la forge et vérifier les fichiers avant publication') : t('act.clone') }) : null,
               r.cloned ? btn('', () => post('fleet:fetch', { name: r.name }), { icon: 'download', kind: 'quiet', small: true, title: t('act.fetch') }) : null,
               r.cloned ? btn('', () => post('fleet:pull', { name: r.name }), { icon: 'sync', kind: 'quiet', small: true, title: t('act.pull') }) : null,
               menuBtn([

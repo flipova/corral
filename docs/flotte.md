@@ -27,7 +27,7 @@ Corral rewrites the file line by line: comments, empty lines and line endings ar
 | **Add** | adds the name to `repos.txt` and clones it |
 | **Create on the forge** | creates the repository in the organization, the group or your namespace (private by default), adds it, clones it and offers its base files |
 | **From the forge** | lists the repositories of the namespace missing from `repos.txt`, added with one click |
-| **Clone what is missing** | clones every active repository that is missing |
+| **Clone what is missing** | clones every active missing repository; offers to import an existing local folder |
 | **Fetch / Pull everywhere** | `git fetch --prune --force` and `git pull --ff-only --force` on each clone (a tag moved on the forge replaces the local one: no `would clobber existing tag`); a quiet fetch also runs every `corral.fetchMinutes` minutes (setting of the extension, default 15, 0: never) |
 | **All on main** | every enabled clone back on its default branch and forward to origin; a clone with local changes is left as it is and said (`corral main`) |
 | **Branches waiting** | the branches not merged into main, per repository: local, on the forge (◦) or both, the update bots counted apart; a click opens the Branches screen |
@@ -35,6 +35,18 @@ Corral rewrites the file line by line: comments, empty lines and line endings ar
 | **Workspace file** | writes `<CORRAL_ORG>.code-workspace` in the folder of the clones, with the starter folder and the active clones; then it follows on its own (see below) |
 
 The filters (*To clone*, *Changed*, *Behind*, *Disabled*) and the search apply to the list. The **clones missing from repos.txt** (git folders of the parent folder that are not listed) are added with one click.
+
+### Import a local folder
+
+If `<workspace>/<repository>` already exists without Git metadata, **Import local folder** (or **Add**, **Create on the forge**, **Clone what is missing**, `corral clone <name>`) adopts it in place. Corral first checks Git access to the configured forge. If the authenticated API returns 404, it offers to create a private, empty repository; permission or network errors never trigger creation. Git still uses your credentials/SSH agent independently of the forge API token.
+
+The staged file list is printed before confirmation; your `.gitignore` is respected and obvious secret-file names are blocked. Review the complete list and content yourself: this is not a full secret scan. A temporary clone is prepared without checkout; cancellation before approval leaves the source untouched (an already-created empty remote remains). After approval:
+
+- For an empty remote, the first commit is published and the branch tracks origin.
+- For a remote with history, Corral preserves the default branch and remote-only files, imports changes onto a new `corral/import-…` branch, and publishes it with upstream tracking. Open a pull request to merge it. Identical files attach without a new commit.
+- No forced push, reset of local files, or deletion of remote files occurs. A file/directory collision or nested repository is reported for manual resolution. If a push fails, the local Git metadata and commit remain; retry **Publish Branch** in Source Control.
+
+Existing Git repositories are not reinitialised or retargeted. The import action does not change repository visibility. New repositories are private by default; change visibility on the forge after review if desired.
 
 Removing a repository from `repos.txt` never deletes its clone. The starter folder is never listed as a repository.
 

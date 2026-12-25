@@ -101,3 +101,25 @@ test('every prefix the webview sends is routed to the host, not to the repositor
     for (const p of sent) assert.ok(list.includes(p), `${file} does not route ${p}: (lang:set, mode:set answered "Choose a repository first")`);
   }
 });
+
+test('fleet clone action adopts a listed local folder and refreshes the fleet', async t => {
+  const { ws, host, view, msgs } = await workspace(t);
+  const local = path.join(ws, 'acme.api'), bare = path.join(ws, 'forge.git');
+  await fs.writeFile(path.join(local, 'app.txt'), 'original local source');
+  execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+  const keys = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+  const old = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  t.after(() => { for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } });
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'url.' + bare + '.insteadOf',
+    GIT_CONFIG_VALUE_0: 'https://github.com/acme/acme.api.git',
+    GIT_AUTHOR_NAME: 'Corral Tests', GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'Corral Tests', GIT_COMMITTER_EMAIL: 'test@example.invalid'
+  });
+  await host.handle(view, { type: 'fleet:clone', name: 'acme.api' });
+  assert.equal(execFileSync('git', ['show', 'HEAD:app.txt'], { cwd: local, encoding: 'utf8' }), 'original local source');
+  assert.equal(execFileSync('git', ['rev-parse', '--abbrev-ref', '@{u}'], { cwd: local, encoding: 'utf8' }).trim(), 'origin/main');
+  assert.equal(msgs.filter(m => m.type === 'fleet').at(-1).repos.find(r => r.name === 'acme.api').cloned, true);
+  assert.ok(!msgs.some(m => m.type === 'toast' && m.tone === 'bad'));
+});

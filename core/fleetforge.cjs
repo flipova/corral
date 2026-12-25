@@ -140,18 +140,20 @@ function createFleetForge(deps) {
   }
 
   /** Creates a repository in the namespace (organization, group, or the user's own). Returns its web URL. */
-  async function createRepo(where, name, { isPrivate = true, description = '' } = {}) {
+  async function createRepo(where, name, { isPrivate = true, description = '', initialize = true } = {}) {
     const c = await client(where);
     if (where.kind === 'gitlab') {
       try {
-        await c.call('/orgs/' + where.org + '/repos', { method: 'POST', body: JSON.stringify({ name, private: isPrivate, description }) });
+        await c.call('/orgs/' + where.org + '/repos', { method: 'POST', body: JSON.stringify({ name, private: isPrivate, description, auto_init: initialize }) });
       } catch (e) {
         if (e.status !== 404) throw e;
-        await c.send('/projects', { method: 'POST', body: JSON.stringify({ name, path: name, visibility: isPrivate ? 'private' : 'public', description, initialize_with_readme: true }) });
+        const me = await c.call('/user');
+        if (String(me?.login || me?.username).toLowerCase() !== where.org.toLowerCase()) throw e;
+        await c.send('/projects', { method: 'POST', body: JSON.stringify({ name, path: name, visibility: isPrivate ? 'private' : 'public', description, initialize_with_readme: initialize }) });
       }
       return where.web + '/' + where.org + '/' + name;
     }
-    const body = JSON.stringify({ name, private: isPrivate, description, auto_init: true });
+    const body = JSON.stringify({ name, private: isPrivate, description, auto_init: initialize });
     try {
       await c.send('/orgs/' + enc(where.org) + '/repos', { method: 'POST', body });
     } catch (e) {
@@ -161,6 +163,13 @@ function createFleetForge(deps) {
       await c.send('/user/repos', { method: 'POST', body });
     }
     return where.web + '/' + where.org + '/' + name;
+  }
+
+  /** Return null only for an authenticated 404. Permission/network failures propagate. */
+  async function lookupRepo(where, name) {
+    const c = await client(where);
+    try { return await c.call('/repos/' + where.org + '/' + name); }
+    catch (e) { if (e.status === 404) return null; throw e; }
   }
 
   /** The repositories of the namespace on the forge: [{ name, private, archived, url }]. */
@@ -399,7 +408,7 @@ function createFleetForge(deps) {
     const o = await c.send('/orgs/' + enc(remote.org)).catch(() => null);
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
-  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
+  return { describe, adapter, token, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };
