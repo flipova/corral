@@ -42,6 +42,12 @@
         "icon": "$(globe)"
       },
       {
+        "command": "corral.newWorkspace",
+        "title": "%cmd.newWorkspace%",
+        "category": "%category%",
+        "icon": "$(new-folder)"
+      },
+      {
         "command": "corral.initWorkspace",
         "title": "%cmd.initWorkspace%",
         "category": "%category%",

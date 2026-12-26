@@ -14,6 +14,10 @@
  */
 
 const REF = /\$\{\{[^}]*?\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g;
+// an `if:` is an expression without ${{ }}
+const IF = /^\s*(?:- )?if:\s*(?!.*\$\{\{)(.+)$/;
+/** The settings of the pipeline itself: optional, set on the forge when wanted, so never said to be missing from the vault. */
+const OPTIONAL = /^(CORRAL_(RUNS_ON|PAGES_BRANCH|REGISTRY|KEEP_VERSIONS|UPDATE_TAGS|REVERIFY_TAGS|APPLY_FIXES)|REGISTRY_(USER|TOKEN))$/;
 
 // `(secrets[format('X__{0}', …)] || secrets.X)` and `(secrets.X__STAGING || secrets.X)` are one reference: X
 const plainRefs = line => line.replace(/\b(?:secrets|vars)(?:\[format\('+[A-Z][A-Z0-9_]*__\{0\}'+,[^\]]*\]|\.[A-Z][A-Z0-9_]*__[A-Z0-9_]+) \|\| /g, '');
@@ -38,7 +42,7 @@ function refsOf({ workflows = [], dependabot = '' } = {}) {
       if (job && inJobs) { job.lines.push(line); if (/^ {4}environment:/.test(line) || /\b(?:secrets|vars)(?:\[format\('+[A-Z][A-Z0-9_]*__\{0\}|\.[A-Z][A-Z0-9_]*__(?:STAGING|PRODUCTION)\b)/.test(line)) job.env = true; continue; }
       jobs.push({ lines: [line], env: false });
     }
-    for (const j of jobs) for (const l of j.lines) for (const m of plainRefs(l).matchAll(REF)) {
+    for (const j of jobs) for (const l of j.lines) for (const m of [...plainRefs(l).matchAll(REF), ...(IF.exec(l)?.[1] || '').matchAll(/\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g)]) {
       const u = used[m[2]] ||= { kind: m[1] === 'secrets' ? 'secret' : 'variable', inEnvJob: false, outsideEnvJob: false, dependabot: false };
       if (j.env) u.inEnvJob = true; else u.outsideEnvJob = true;
     }
@@ -73,7 +77,7 @@ function plan({ rows = [], others = {}, refs = {}, env = 'prod' } = {}) {
     return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, referenced: !!ref, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
   });
   const have = new Set(rows.map(r => r.key));
-  const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !/^(CORRAL_(RUNS_ON|PAGES_BRANCH|REGISTRY)|REGISTRY_(USER|TOKEN))$/.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
+  const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !OPTIONAL.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
   return { entries, missing };
 }
 

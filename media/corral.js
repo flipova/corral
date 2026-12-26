@@ -352,7 +352,7 @@
   }
 
   const f = () => S.fleet;
-  const fullStart = () => panel({}, empty('folder', t('nostarter.title'), t('nostarter.text'), btn(t('nostarter.init'), () => post('starter:init'), { icon: 'clone', kind: 'primary' }), btn(t('nostarter.create'), () => post('starter:create'), { icon: 'plus' }), btn(t('nostarter.open'), () => post('open:folder'), { icon: 'folder' })));
+  const fullStart = () => panel({}, empty('folder', t('nostarter.title'), t('nostarter.text'), btn(t('nostarter.create'), () => post('starter:new'), { icon: 'plus', kind: 'primary' }), btn(t('nostarter.init'), () => post('starter:init'), { icon: 'clone' }), btn(t('nostarter.open'), () => post('open:folder'), { icon: 'folder' })));
   /** The choice of the start: the full mode (a starter folder and its files) or the simple mode (no file of Corral). */
   function modeChoice() {
     const card = (icon, title, text, points, label, onclick, primary) => h('div', { class: 'panel mode-card' }, h('div', { class: 'panel-b stack sm' }, h('div', { class: 'row' }, ic(icon), h('strong', null, title)), h('p', { class: 'muted', style: 'margin:0' }, text), h('ul', { class: 'mode-points' }, ...points.map(x => h('li', null, x))), h('div', null, btn(label, onclick, { kind: primary ? 'primary' : '', icon: icon }))));
@@ -390,7 +390,8 @@
 
   function homeScreen() {
     const s = f();
-    if (!s?.where && (!s?.mode || s.mode === 'simple')) return noStarter();
+    // no starter folder: the ways to get one, alone (every other step needs it)
+    if (!s?.where) return s?.mode === 'full' ? h('div', { class: 'stack' }, noStarter(), modeSwitch()) : noStarter();
     if (isSimple()) return simpleHome(s);
     const steps = s?.guide || [];
     const next = steps.find(x => !x.done);

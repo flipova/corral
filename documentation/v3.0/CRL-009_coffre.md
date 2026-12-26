@@ -64,10 +64,48 @@ Corral lit les workflows et `.github/dependabot.yml` du dépôt et place chaque 
 
 La liste montre le niveau proposé et sa raison ; une seconde question permet de tout mettre au niveau du dépôt, de l'environnement ou de l'organisation. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).
 
-Avec le plugin intégré **Forge GitHub** activé, le bouton **Publier** passe par la CLI GitHub (`gh`), avec les mêmes niveaux ; sans lui, Corral publie par l'API. Le plugin ajoute **Sur GitHub…** (toutes les variables et tous les secrets du dépôt, à chaque niveau, comparés au coffre), **Ranger GitHub** (supprime, après votre choix, ce que ni le coffre ni le pipeline ne connaissent) et les commandes `set` et `delete` pour modifier ou supprimer une entrée distante.
+### Ce que Publier n'envoie pas
+
+Sur GitHub, une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée, et Publier dit lesquelles. Une clé que l'application lit quand elle tourne va sur la plateforme qui l'exécute (plugin *vault-cloud*), pas sur la forge.
+
+### Coffre et forge : comparer et ranger
+
+Le tableau **Coffre et forge** (plugin *vault-drift* ; écran Coffre, à côté de Publier, ou accueil) a une ligne par clé, d'un côté comme de l'autre. Toutes les clés du dépôt, de ses environnements et de Dependabot y sont :
+
+| État | Quoi faire |
+|---|---|
+| missing on the forge (manque sur la forge) | **Publish** |
+| not at its level, different value (pas à son niveau, valeur différente) | **Publish**, puis supprimer l'autre copie |
+| not in the vault (absente du coffre) | **Copy to the vault** : une variable avec sa valeur, un secret recollé |
+| read by no pipeline (lue par aucun pipeline) | le coffre garde la valeur : la copie sur la forge peut partir |
+| read by the pipeline (lue par le pipeline) | posée sur la forge même (`CORRAL_RUNS_ON`) : la garder |
+| duplicate, unused environment (doublon, environnement inutilisé) | la ligne dit quelle copie est lue ; l'autre peut partir |
+| extra on the forge (en trop) | inconnue du coffre et des workflows : vérifier, puis supprimer |
+
+**Delete selected candidates** ne prend que ce qui peut partir sans perte : un secret dont la valeur n'est pas dans le coffre reste, car une forge ne rend jamais un secret.
+
+### Avec le plugin Forge GitHub
+
+Avec le plugin **Forge GitHub** activé, le bouton **Publier** passe par la CLI GitHub (`gh`), avec les mêmes niveaux ; sans lui, Corral publie par l'API. Le plugin ajoute **Sur GitHub…** (toutes les variables et tous les secrets du dépôt, à chaque niveau, comparés au coffre), **Ranger GitHub** (supprime, après votre choix, ce que ni le coffre ni le pipeline ne connaissent) et les commandes `set` et `delete` pour modifier ou supprimer une entrée distante.
 <!-- corral:section:end id="s05" -->
 
-<!-- corral:section:start id="s06" type="section" title="En commandes" order="6" after="s05" -->
+<!-- corral:section:start id="s06" type="section" title="Emporter le coffre sur un autre ordinateur" order="6" after="s05" -->
+## Emporter le coffre sur un autre ordinateur
+
+**Exporter dans un fichier protégé** (écran Coffre, menu ⋯, ou `corral vault export-file`) écrit tout le coffre dans un seul fichier `.corral-vault`, scellé par un **mot de passe choisi à ce moment-là** (12 caractères ou plus, demandé deux fois), pas par la phrase de passe du coffre. Le sceau est celui du coffre (scrypt, puis AES-256-GCM authentifié) : sans le mot de passe rien n'est lisible, et un fichier modifié en route est refusé. Corral refuse de l'écrire dans un dépôt, où il pourrait être commité.
+
+**Importer un fichier protégé** (même menu, écran Coffre vide d'un nouvel ordinateur, ou `corral vault import-file`) demande le mot de passe de l'export, puis quoi faire d'un coffre déjà là :
+
+| Choix | Ce qui se passe |
+|---|---|
+| Fusionner, garder mes valeurs (`--mode keep`, par défaut) | ce qui manque vient du fichier ; une valeur déjà là reste |
+| Fusionner, prendre les valeurs du fichier (`--mode theirs`) | le fichier l'emporte quand les deux ont une valeur |
+| Remplacer le coffre par le fichier (`--mode replace`) | le coffre devient l'export ; l'actuel est gardé dans `.corral/out/backups/vault` |
+
+Sur un ordinateur sans coffre, l'export devient son coffre, sous une phrase de passe choisie là. Donnez le mot de passe par un autre moyen que le fichier (un appel, un gestionnaire de mots de passe), et supprimez le fichier une fois importé.
+<!-- corral:section:end id="s06" -->
+
+<!-- corral:section:start id="s07" type="section" title="En commandes" order="7" after="s06" -->
 ## En commandes
 
 ```
@@ -84,10 +122,10 @@ corral vault doc --repo flipova.api
 corral vault backup | rekey | lock
 corral vault key-status | key-set | key-unset
 ```
-<!-- corral:section:end id="s06" -->
+<!-- corral:section:end id="s07" -->
 
-<!-- corral:section:start id="s07" type="section" title="Format (pour référence)" order="7" after="s06" -->
+<!-- corral:section:start id="s08" type="section" title="Format (pour référence)" order="8" after="s07" -->
 ## Format (pour référence)
 
 Enveloppe JSON `{v:1, alg:"aes-256-gcm", kdf:"scrypt", salt, iv, tag, data}` en base64 ; clé `scrypt(phrase, salt, 32)` aux paramètres par défaut. Contenu : `{v:2, shared:{CLÉ:entrée}, repos:{dépôt:{CLÉ:entrée}}}`, entrée `{secret, dev?, staging?, prod?, value?}` (`value` vaut pour tous les environnements).
-<!-- corral:section:end id="s07" -->
+<!-- corral:section:end id="s08" -->

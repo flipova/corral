@@ -36,7 +36,7 @@ async function branding(root, engineId) {
   return { packTemplates, fontsCss: css || '' };
 }
 
-async function buildSitePlan(root, { sources, engineId, repository, siteUrl, language = 'fr', translations = [], brandingRoot }) {
+async function buildSitePlan(root, { sources, engineId, repository, siteUrl, language = 'fr', translations = [], brandingRoot, translated = {} }) {
   const [engines, docsCore, docsRender] = await Promise.all([
     import('../services/docs-engines.mjs'),
     import('../services/docs-core.mjs'),
@@ -72,6 +72,14 @@ async function buildSitePlan(root, { sources, engineId, repository, siteUrl, lan
   if (!['https:', 'http:'].includes(publicUrl.protocol) || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash) {
     throw Error('Enter a public site URL without credentials, query or fragment.');
   }
+  const written = {};
+  for (const [code, files] of Object.entries(translated)) for (const [ref, name] of Object.entries(files)) {
+    const text = await optionalText(root, name);
+    if (text === null) throw Error('Missing translated page: ' + name);
+    // the badge of the public repository and the title (the page has its own) stay out of the site
+    const body = text.replace(/^\[!\[Translate\][^\n]*\n+/, '');
+    (written[code] ||= {})[ref] = { title: /^# (.+)$/m.exec(body)?.[1] || ref, body };
+  }
   const langs = [];
   const untranslated = [];
   for (const code of new Set(translations.filter(code => code !== language))) {
@@ -82,14 +90,17 @@ async function buildSitePlan(root, { sources, engineId, repository, siteUrl, lan
     if (cache.version !== 1 || cache.source !== language || cache.target !== code || !cache.entries) {
       throw Error('Unexpected translation cache format: ' + target);
     }
-    const translated = docs.map(doc => {
+    const pages = docs.map(doc => {
+      // a page written in that language ({ code: { REF: file } }) is used as it is, instead of the translation cache
+      const own = written[code]?.[doc.ref];
+      if (own) return { ...doc, body: docsCore.redact(own.body, 'public'), title: docsCore.redact(own.title, 'public') };
       const body = applyMarkdown(doc.body, cache, [repository.repo]);
       const title = applyString(doc.title, cache, [repository.repo]);
       const missing = body.missing.length + title.missing.length;
       if (missing) untranslated.push({ name: doc.ref, detail: code + ' · ' + missing + ' untranslated segments' });
       return { ...doc, body: docsCore.redact(body.text, 'public'), title: docsCore.redact(title.text, 'public') };
     });
-    langs.push({ code, label: langName(code), docs: translated, ui: {}, description: repository.descriptions?.[code] });
+    langs.push({ code, label: langName(code), docs: pages, ui: {}, description: repository.descriptions?.[code] });
   }
   const options = {
     // the product name: given, else the repository name with a capital (corral → Corral)

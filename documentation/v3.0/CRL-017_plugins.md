@@ -219,3 +219,11 @@ Chaque connecteur se configure dans un formulaire détaillé : les étapes à su
 
 Types de projet : Web et Node.js, React Native, Expo, Python, Java, Android, C et C++, Go, Rust, .NET, PHP, Ruby, Flutter, conteneurs, Deno, Bun, Swift. Windows passe par winget, macOS par Homebrew, Linux par apt, dnf ou pacman ; un outil sans commande pour le système (Xcode, Android Studio sous Linux…) donne la page où le prendre. Les outils propres à un système (Xcode, CocoaPods, Watchman) n'apparaissent que sur lui.
 <!-- corral:section:end id="s18" -->
+
+<!-- corral:section:start id="s19" type="section" title="Comptes de travail et organisation" order="19" after="s18" -->
+## Comptes de travail et organisation
+
+**Work Accounts** ajoute des profils pour l'espace de noms principal, ou pour un dépôt cloné sur une autre forge configurée. Les jetons vivent dans le stockage secret de VS Code, vérifiés contre l'adresse exacte de l'API et l'identité. Activer un profil change l'authentification de Corral pour cet hôte et cet espace de noms seulement ; les CLI externes et git restent indépendants. Les actions Git d'un profil posent l'identité des commits du dépôt, la rendent, ou font une vérification, un fetch ou un envoi https sous ce profil, jamais forcé. Aucun changement de compte automatique quand une limite de débit est atteinte.
+
+**Organization Studio** liste les membres visibles d'une organisation ou d'un groupe, ses équipes ou sous-groupes, et le travail ouvert assigné, dans huit dépôts au plus. Un changement de membre est confirmé et suit les droits de la forge.
+<!-- corral:section:end id="s19" -->

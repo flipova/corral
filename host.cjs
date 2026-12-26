@@ -16,6 +16,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const starter = require('./core/starter.cjs');
+const newstarter = require('./core/newstarter.cjs');
 const envfile = require('./core/envfile.cjs');
 const vaultfile = require('./core/vaultfile.cjs');
 const conformity = require('./core/conformity.cjs');
@@ -155,6 +156,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     where.workspaceFile = path.join(home, 'simple.code-workspace');
     return where;
   }
+  let starterOnForge = ''; // the remote of the starter folder, once something was sent there or came from there
   let originCache = { dir: '', at: 0, value: '' };
   async function originOf(dir) {
     if (originCache.dir !== dir || Date.now() - originCache.at > 30000) originCache = { dir, at: Date.now(), value: (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() };
@@ -167,7 +169,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const found = await starter.findStarter(folders, hint ? path.resolve(folders[0] || os.homedir(), hint) : '');
     if (!found) { where = null; envText = ''; return null; }
     envText = (await starter.readText(path.join(found, starter.FILES.env))) || '';
-    derived = envseed.derive(await originOf(found));
+    const origin = await originOf(found);
+    if (!starterOnForge || starterOnForge !== origin) starterOnForge = origin && (await runProcess(gitPath(), ['for-each-ref', '--count=1', 'refs/remotes/origin'], { cwd: found, timeout: 15000 }).catch(() => '')).trim() ? origin : '';
+    derived = envseed.derive(origin);
     where = starter.layout(found, settings());
     // a starter folder found while no mode was ever chosen: that is the full mode, kept so the choice is not asked again
     if (!mode()) await cfg().update('mode', 'full', vscode.ConfigurationTarget.Global).then(undefined, () => undefined);
@@ -313,9 +317,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const checked = [...conformityCache.values()];
     const conform = checked.length && checked.every(rows => conformity.score(rows).ok === conformity.score(rows).total);
     return [
-      { id: 'starter', done: !!where, action: 'starter:create' },
+      { id: 'starter', done: !!where, action: 'starter:new' },
       { id: 'forge', done: forgeCache.value.state === 'connected', action: 'forge:login', detail: forgeCache.value.label ? forgeCache.value.label + ' · ' + forgeCache.value.host + (forgeCache.value.login ? ' · ' + forgeCache.value.login : '') : '' },
       { id: 'env', done: !!where && !!settings().CORRAL_ORG, action: 'env:init' },
+      { id: 'remote', done: !!where && !!starterOnForge, action: 'starter:publish' },
+      { id: 'repos', done: enabled > 0, action: 'fleet:pick', detail: enabled ? String(enabled) : '' },
       { id: 'vault', done: !!where && session !== null, action: 'vault:open' },
       { id: 'clone', done: enabled > 0 && cloned === enabled, action: 'fleet:cloneAll', detail: cloned + '/' + enabled },
       { id: 'conformity', done: !!conform, action: 'conform:all' },
@@ -1596,6 +1602,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     },
     /** Writes the public version of Corral (from the last commit of the starter) into the clone of the public repository. */
     async initWorkspace() { await initWorkspace(); },
+    async newWorkspace(a, ctx) { await newWorkspace(a, ctx); },
+    async starterPublish(a, ctx) { await starterPublish(a, ctx); },
     async publicSync(a, { out }) {
       const w = needStarter();
       const env = settings();
@@ -1881,6 +1889,23 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       for (const r of missing) out(r.name.padEnd(32) + (r.private ? t('private', 'privé') : 'public') + (r.archived ? t(' · archived', ' · archivé') : ''), 'info');
       post({ type: 'remote:repos', repos: missing, label: fw.label });
       if (missing.length) out(t('Add one: corral repos add <name>', 'En ajouter un : corral repos add <nom>'), 'dim');
+    },
+    /** The repositories of the forge, ticked into repos.txt. */
+    async reposPick(_a, { out }) {
+      const w = needStarter();
+      const fw = await forge.describe();
+      if (!fw.org) throw NO_ORG();
+      const listed = new Set(starter.repos((await starter.readText(w.repos)) || '').map(r => r.name.toLowerCase()));
+      const own = path.basename(w.starter).toLowerCase();
+      const rows = (await forge.listRepos(fw)).filter(r => !r.archived && !listed.has(r.name.toLowerCase()) && r.name.toLowerCase() !== own && starter.REPO_NAME.test(r.name));
+      if (!rows.length) { out(t('No other repository in ', 'Aucun autre dépôt dans ') + fw.org + ' (' + fw.host + t('). Create one: corral init <name>', '). En créer un : corral init <nom>'), 'info'); return []; }
+      const picks = await vscode.window.showQuickPick(rows.map(r => ({ label: r.name, description: r.private ? t('private', 'privé') : 'public', picked: true })), { canPickMany: true, ignoreFocusOut: true, title: t('Repositories of the fleet', 'Dépôts de la flotte') + ' · ' + fw.org, placeHolder: t('The ticked ones go into repos.txt; nothing is cloned yet.', 'Les dépôts cochés vont dans repos.txt ; rien n’est encore cloné.') });
+      const names = (picks || []).map(p => p.label);
+      if (!names.length) { out(t('Nothing added.', 'Rien n’a été ajouté.'), 'dim'); return []; }
+      await writeRepos(text => { let cur = text, changed = false; for (const n of names) { const x = starter.edit.add(cur, n); if (x.changed) { cur = x.text; changed = true; } } return { text: cur, changed }; });
+      out(names.length + t(' repositories added to repos.txt', ' dépôts ajoutés à repos.txt'), 'ok');
+      await push();
+      return names;
     },
     async initRepo(a, ctx) {
       needStarter();
@@ -2408,6 +2433,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const entries = planned.entries.filter(e => (fw.kind !== 'github' || e.referenced) && (!only.length || only.includes(e.key)));
       const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
       for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
+      // in the vault, named by no workflow: said, not dropped without a word
+      const unread = fw.kind === 'github' ? planned.entries.filter(e => !e.referenced && (!only.length || only.includes(e.key))).map(e => e.key) : [];
+      if (unread.length) out(unread.length + t(' key(s) of the vault read by no workflow, not sent: ', ' clé(s) du coffre lue(s) par aucun workflow, non envoyée(s) : ') + unread.join(', '), 'dim');
       if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
       const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : vaultplan.ENV_OF[env] && l === 'environment' ? t('environment ', 'environnement ') + vaultplan.ENV_OF[env] + ' (…__' + vaultplan.ENV_OF[env].toUpperCase() + ')' : t('repository', 'dépôt'))
         : { repository: t('repository', 'dépôt'), environment: t('environment ', 'environnement ') + (vaultplan.ENV_OF[env] || ''), organization: t('organization', 'organisation') }[l];
@@ -2791,7 +2819,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const dir = chosen[0].fsPath;
       const st = await documents.packStatus(dir);
       if (!st.metadata && !await confirm(t('No docs/metadata.json in this folder. Use it anyway?', 'Pas de docs/metadata.json dans ce dossier. L’utiliser quand même ?'), dir, t('Use', 'Utiliser'))) return;
-      if (!where) throw Error(t('Create repos.txt first (corral.env lives next to it).', 'Créez d’abord repos.txt (corral.env est à côté).'));
+      if (!where) throw Error(t('Set up the starter folder first, from the Home screen (corral.env lives in it).', 'Mettez d’abord en place le dossier de départ, depuis l’Accueil (corral.env y vit).'));
       await writeEnv(text => envfile.set(text, 'CORRAL_ASSETS', path.relative(where.starter, dir) || '.'));
       return void await postPack();
     }
@@ -2850,7 +2878,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'fleet:openWindow': { const r = findRepo(m.name); if (r) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(r.dir), { forceNewWindow: true }); break; }
       case 'fleet:addFolder': { const r = findRepo(m.name); if (r && !(vscode.workspace.workspaceFolders || []).some(f => keyOf(f.uri.fsPath) === keyOf(r.dir))) await updateFolders('end', 0, { uri: vscode.Uri.file(r.dir) }); break; }
       case 'fleet:init': { const name = await vscode.window.showInputBox({ prompt: t('Name of the new repository', 'Nom du nouveau dépôt'), validateInput: v => (starter.REPO_NAME.test(v) ? null : t('Letters, digits, dot, dash, underscore.', 'Lettres, chiffres, point, tiret, tiret bas.')) }); if (name) await act(api.initRepo, A(name, { public: !!m.public })); break; }
-      case 'starter:create': await createStarter(); break;
+      case 'starter:new': await act(api.newWorkspace); break;
+      case 'starter:publish': await act(api.starterPublish); break;
+      case 'fleet:pick': await act(api.reposPick); break;
       case 'starter:init': await act(initWorkspace); break;
       case 'fleet:public': await act(api.publicSync, A(m.name)); post({ type: 'public:state', data: await publicState().catch(() => null) }); break;
       case 'public:state': post({ type: 'public:state', data: await publicState().catch(e => ({ error: e.message })) }); break;
@@ -3424,12 +3454,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     forcedStarter = dir;
     await locate();
     await scanFleet();
+    await openNewWorkspace(t('New Corral workspace (3/3)', 'Nouvel espace de travail Corral (3/3)'), 'Initialized a workspace from ' + name);
+  }
+
+  /** The end of both setups: clone what repos.txt lists, write the workspace file, open it. */
+  async function openNewWorkspace(last, note) {
     const missing = fleet.filter(r => r.enabled && !r.cloned).length;
     const next = await vscode.window.showQuickPick([
-      { id: 'clone', label: '$(repo-clone) ' + t('Clone the ', 'Cloner les ') + missing + t(' repositories, then open the workspace', ' dépôts, puis ouvrir l’espace de travail'), detail: t('They go next to the starter, in ', 'Ils vont à côté du dossier de départ, dans ') + ws },
+      ...(missing ? [{ id: 'clone', label: '$(repo-clone) ' + t('Clone the ', 'Cloner les ') + missing + t(' repositories, then open the workspace', ' dépôts, puis ouvrir l’espace de travail'), detail: t('They go next to the starter, in ', 'Ils vont à côté du dossier de départ, dans ') + where.workspace }] : []),
       { id: 'open', label: '$(window) ' + t('Open the workspace now', 'Ouvrir l’espace de travail maintenant'), detail: t('Clone later from Repositories.', 'Cloner plus tard depuis Dépôts.') },
-    ], { title: t('New Corral workspace (3/3)', 'Nouvel espace de travail Corral (3/3)'), ignoreFocusOut: true });
-    if (!next) return;
+    ], { title: last, ignoreFocusOut: true });
+    if (!next) { await push(); return; }
     if (next.id === 'clone' && missing) {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Corral', cancellable: true }, async (progress, token) => {
         let n = 0;
@@ -3441,24 +3476,190 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       });
     }
     await api.workspaceFile({}, { out: panelOut });
-    await record?.('Initialized a workspace from ' + name);
+    await record?.(note);
+    // the workspace already open here is this one: nothing to open again
+    if (vscode.workspace.workspaceFile && keyOf(vscode.workspace.workspaceFile.fsPath) === keyOf(where.workspaceFile)) return push();
     await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(where.workspaceFile), { forceNewWindow: !!(vscode.workspace.workspaceFolders || []).length });
   }
 
-  async function createStarter() {
-    const folders = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file');
-    if (!folders.length) { await vscode.commands.executeCommand('vscode.openFolder'); return; }
-    const pick = folders.length === 1 ? folders[0] : await vscode.window.showWorkspaceFolderPick({ placeHolder: t('Where to create repos.txt (the starter folder)', 'Où créer repos.txt (le dossier de départ)') });
-    if (!pick) return;
-    const file = path.join(pick.uri.fsPath, starter.FILES.repos);
-    if (await starter.exists(file)) { await push(); return; }
-    if (!await confirm(t('Create repos.txt in ', 'Créer repos.txt dans ') + pick.name + ' ?', t('One repository name per line. The clones go next to this folder (CORRAL_WORKSPACE changes it).', 'Un nom de dépôt par ligne. Les clones vont à côté de ce dossier (CORRAL_WORKSPACE le change).'), t('Create', 'Créer'))) return;
-    await starter.writeAtomic(file, t('# repositories of the fleet: one name per line, a leading # disables it\n', '# dépôts de la flotte : un nom par ligne, un # en tête le désactive\n'));
-    const ignore = path.join(pick.uri.fsPath, '.gitignore');
-    const current = (await starter.readText(ignore)) || '';
-    if (!/^corral\.env$/m.test(current) || !/^corral\.vault$/m.test(current))
-      await starter.writeAtomic(ignore, current.replace(/\s*$/, '') + (current ? '\n\n' : '') + '# corral: configuration (may hold a token) and the encrypted vault\ncorral.env\ncorral.vault\n.corral/\n');
-    await vscode.window.showTextDocument(vscode.Uri.file(file));
+  /**
+   * A workspace from nothing: no starter folder here, none on a forge. Everything is asked first and written after one
+   * confirmation; the folder works alone (local), then goes to the forge as a private repository when asked. Each step
+   * can be left and taken up again from the home screen: Corral reads the state of the folder, not of this function.
+   */
+  async function newWorkspace(_a, { out }) {
+    const step = n => t('New workspace from scratch', 'Nouvel espace de travail, de zéro') + ' (' + n + '/5)';
+    // 1. the folder of the workspace
+    const open = (vscode.workspace.workspaceFolders || []).filter(f => f.uri.scheme === 'file');
+    let folder = '';
+    if (open.length) {
+      const pick = await vscode.window.showQuickPick([...open.map(f => ({ label: '$(folder) ' + path.basename(f.uri.fsPath), description: f.uri.fsPath, dir: f.uri.fsPath })), { label: '$(folder-opened) ' + t('Another folder…', 'Un autre dossier…'), dir: '' }], { title: step(1), placeHolder: t('The folder of the workspace: the starter folder and the clones go inside.', 'Le dossier de l’espace de travail : le dossier de départ et les clones vont dedans.'), ignoreFocusOut: true });
+      if (!pick) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      folder = pick.dir;
+    }
+    if (!folder) folder = (await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, title: step(1) + ' : ' + t('folder of the workspace (the starter folder and the clones go inside)', 'dossier de l’espace de travail (le dossier de départ et les clones vont dedans)'), openLabel: t('Use this folder', 'Utiliser ce dossier') }))?.[0]?.fsPath || '';
+    if (!folder) return out(t('Cancelled.', 'Annulé.'), 'dim');
+    const origin = d => runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: d, timeout: 15000 }).then(x => x.trim());
+    let seen = await newstarter.inspect(folder, origin);
+    const useFull = () => cfg().update('mode', 'full', vscode.ConfigurationTarget.Global);
+    if (seen.starter) {
+      out(t('A starter folder is already here: ', 'Un dossier de départ est déjà là : ') + seen.starter, 'ok');
+      await useFull(); forcedStarter = seen.starter; await locate(); await scanFleet();
+      return openNewWorkspace(t('This workspace', 'Cet espace de travail'), 'Opened an existing starter folder');
+    }
+    let ws = folder, dir = '';
+    if (seen.isRepo) {
+      const pick = await vscode.window.showQuickPick([
+        { id: 'beside', label: '$(folder) ' + t('Create the starter folder beside it', 'Créer le dossier de départ à côté'), detail: t('This repository becomes one of the fleet. Workspace: ', 'Ce dépôt devient l’un de ceux de la flotte. Espace de travail : ') + path.dirname(folder) },
+        { id: 'here', label: '$(repo) ' + t('This repository is the starter folder', 'Ce dépôt est le dossier de départ'), detail: t('repos.txt is added to it; the clones go beside it.', 'repos.txt y est ajouté ; les clones vont à côté.') },
+      ], { title: step(1), placeHolder: path.basename(folder) + t(' is a git repository.', ' est un dépôt git.'), ignoreFocusOut: true });
+      if (!pick) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      ws = path.dirname(folder);
+      if (pick.id === 'here') dir = folder;
+      seen = await newstarter.inspect(ws, origin);
+      if (seen.starter) throw Error(t('A starter folder is already beside it: ', 'Un dossier de départ est déjà à côté : ') + seen.starter);
+    }
+    const own = dir ? forge.parseRemote(await origin(dir).catch(() => '')) : null; // a starter with a remote says its forge
+    const guess = own || seen.guess;
+
+    // 2. the forge
+    const kinds = await vscode.window.showQuickPick([
+      ...(guess ? [{ id: 'guess', label: '$(check) ' + guess.host + ' · ' + guess.org, description: own ? t('the remote of this repository', 'le remote de ce dépôt') : t('found in ', 'trouvé dans ') + guess.count + t(' clone(s) here', ' clone(s) ici') }] : []),
+      ...newstarter.FORGES.map(f => ({ id: f.id, label: f.label, description: f.host || t('your own server', 'votre propre serveur') })),
+      { id: 'none', label: t('No forge for now', 'Pas de forge pour l’instant'), description: t('everything stays on this computer; can be set later', 'tout reste sur cet ordinateur ; réglable plus tard') },
+    ], { title: step(2), placeHolder: t('Where do the repositories live?', 'Où vivent les dépôts ?'), ignoreFocusOut: true });
+    if (!kinds) return out(t('Cancelled.', 'Annulé.'), 'dim');
+    const chosen = newstarter.FORGES.find(f => f.id === kinds.id);
+    let host = kinds.id === 'guess' ? guess.host : chosen?.host || '', kind = chosen?.forge || '', org = kinds.id === 'guess' ? guess.org : '';
+    if (kinds.id === 'guess' && !newstarter.KNOWN_HOSTS.has(host)) {
+      kind = (cfg().get('forgeTypes') || {})[host] || (await vscode.window.showQuickPick([['github', 'GitHub Enterprise'], ['gitlab', 'GitLab'], ['gitea', 'Gitea'], ['forgejo', 'Forgejo']].map(([id, label]) => ({ id, label })), { title: step(2), placeHolder: t('Which software runs on ', 'Quel logiciel tourne sur ') + host + ' ?', ignoreFocusOut: true }))?.id || '';
+      if (!kind) return out(t('Cancelled.', 'Annulé.'), 'dim');
+    }
+    if (chosen && !host) {
+      host = newstarter.cleanHost(await vscode.window.showInputBox({ title: step(2), prompt: t('Address of your ', 'Adresse de votre ') + chosen.label, placeHolder: 'git.example.org', ignoreFocusOut: true, validateInput: v => (newstarter.cleanHost(v) ? null : t('A host name, such as git.example.org', 'Un nom d’hôte, par exemple git.example.org')) }));
+      if (!host) return out(t('Cancelled.', 'Annulé.'), 'dim');
+    }
+
+    // 3. the organization
+    if (host && !org) {
+      org = (await vscode.window.showInputBox({ title: step(3), prompt: t('Organization, group or account that owns the repositories on ', 'Organisation, groupe ou compte qui possède les dépôts sur ') + host, placeHolder: 'acme', ignoreFocusOut: true, validateInput: v => (newstarter.ORG.test(v.trim()) ? null : t('The name as in the address: ', 'Le nom tel qu’il est dans l’adresse : ') + host + '/<…>') }))?.trim() || '';
+      if (!org) return out(t('Cancelled.', 'Annulé.'), 'dim');
+    }
+
+    // 4. the starter folder and the clones already here
+    if (!dir) {
+      const taken = new Set((await fs.readdir(ws).catch(() => [])).map(n => n.toLowerCase()));
+      const name = (await vscode.window.showInputBox({ title: step(4), prompt: t('Name of the starter folder (and of its repository on the forge)', 'Nom du dossier de départ (et de son dépôt sur la forge)'), value: taken.has('starter') ? 'corral-starter' : 'starter', ignoreFocusOut: true, validateInput: v => (!starter.REPO_NAME.test(v.trim()) ? t('Letters, digits, dot, dash, underscore.', 'Lettres, chiffres, point, tiret, tiret bas.') : taken.has(v.trim().toLowerCase()) ? t('This name is already taken in ', 'Ce nom est déjà pris dans ') + ws : null) }))?.trim();
+      if (!name) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      dir = path.join(ws, name);
+    }
+    const here = seen.clones.filter(c => path.join(ws, c.name) !== dir);
+    let repos = [];
+    if (here.length) {
+      const picks = await vscode.window.showQuickPick(here.map(c => ({ label: c.name, description: c.remote ? c.remote.host + '/' + c.remote.org : t('no remote', 'sans remote'), picked: !org || (c.remote?.host === host && c.remote?.org.toLowerCase() === org.toLowerCase()) })), { canPickMany: true, title: step(4), placeHolder: t('Clones already here: the ticked ones join the fleet.', 'Clones déjà présents : les dépôts cochés rejoignent la flotte.'), ignoreFocusOut: true });
+      if (!picks) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      repos = picks.map(p => p.label);
+    }
+    const isNew = !await starter.exists(path.join(dir, '.git'));
+    if (!await confirm(t('Create the starter folder ', 'Créer le dossier de départ ') + path.basename(dir) + ' ?', [dir, t('Forge: ', 'Forge : ') + (host ? host + '/' + org : t('none for now', 'aucune pour l’instant')), t('Repositories: ', 'Dépôts : ') + (repos.join(', ') || t('none yet', 'aucun pour l’instant')), '', t('Written: repos.txt, corral.env, README.md, .gitignore', 'Écrits : repos.txt, corral.env, README.md, .gitignore') + (isNew ? t(', and a git repository. ', ', et un dépôt git. ') : '. ') + t('An existing file is kept. Nothing is sent.', 'Un fichier existant est gardé. Rien n’est envoyé.')].join('\n'), t('Create', 'Créer'))) return out(t('Nothing created.', 'Rien n’a été créé.'), 'dim');
+    // a starter that has a remote says its forge and organization by itself: not written a second time
+    await newstarter.create(dir, { host: own ? '' : host, forge: kind, org: own ? '' : org, repos, fr: fr() });
+    if (isNew) await runProcess(gitPath(), ['init', '-q'], { cwd: dir, timeout: 30000 }).then(() => runProcess(gitPath(), ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: dir, timeout: 15000 }));
+    await useFull();
+    forcedStarter = dir;
+    await locate(); await scanFleet();
+    out(t('Starter folder created: ', 'Dossier de départ créé : ') + dir, 'ok');
+    await record?.('Created the starter folder ' + path.basename(dir));
+
+    // 5. the forge: the starter folder there, then its repositories. Neither blocks the end of the setup.
+    if (host) {
+      const next = own ? { id: 'connect' } : await vscode.window.showQuickPick([
+        { id: 'publish', label: '$(cloud-upload) ' + t('Put the starter folder on ', 'Mettre le dossier de départ sur ') + host, detail: t('A private repository ', 'Un dépôt privé ') + org + '/' + path.basename(dir) + t(', so that the team and your other computers find it.', ', pour que l’équipe et vos autres ordinateurs le retrouvent.') },
+        { id: 'connect', label: '$(list-unordered) ' + t('Only choose the repositories of ', 'Seulement choisir les dépôts de ') + org, detail: t('The starter folder stays on this computer.', 'Le dossier de départ reste sur cet ordinateur.') },
+        { id: 'later', label: t('Later', 'Plus tard'), detail: t('From the home screen, step by step.', 'Depuis l’accueil, étape par étape.') },
+      ], { title: step(5), ignoreFocusOut: true });
+      if (next && next.id !== 'later') {
+        try {
+          if (next.id === 'publish') await starterPublish({}, { out }); else await connectedForge(out);
+          await api.reposPick({}, { out });
+        } catch (e) {
+          out(e.message, 'bad');
+          void vscode.window.showWarningMessage(t('The starter folder is ready on this computer; the forge step did not finish: ', 'Le dossier de départ est prêt sur cet ordinateur ; l’étape de la forge n’a pas abouti : ') + e.message + t(' Take it up again from the home screen.', ' Reprenez-la depuis l’accueil.'));
+        }
+        await locate(); await scanFleet();
+      }
+    }
+    await openNewWorkspace(step(5), 'Set up a workspace from scratch');
+  }
+
+  /** The forge with a token that works: asks to sign in when there is none, and says so when it is left. */
+  async function connectedForge(out) {
+    const fw = await forge.describe();
+    if (!fw.org) throw NO_ORG();
+    let st = await forge.status();
+    if (st.state !== 'connected') {
+      await api.forgeLogin({}, { out });
+      st = await forge.status();
+      forgeCache = { at: Date.now(), value: st };
+    }
+    if (st.state !== 'connected') throw Error(t('Not connected to ', 'Non connecté à ') + fw.host + (st.error ? ' (' + st.error + ')' : '') + '.');
+    return fw;
+  }
+
+  /**
+   * The starter folder on the forge: a private repository created empty, a first commit, a push. Refused when a
+   * repository of that name already has content (it is someone's starter: set up from its URL), and when corral.env or
+   * the vault would be sent.
+   */
+  async function starterPublish(_a, { out }) {
+    const w = needStarter();
+    if (w.simple) throw Error(t('The simple mode has no starter folder.', 'Le mode simple n’a pas de dossier de départ.'));
+    const dir = w.starter, name = path.basename(dir);
+    starter.assertName(name);
+    const git = (...args) => runProcess(gitPath(), args, { cwd: dir, env: commandEnvironment(), timeout: 5 * 60000 });
+    const quiet = (...args) => git(...args).then(x => x.trim(), () => '');
+    if (!await starter.exists(path.join(dir, '.git'))) { await git('init', '-q'); await git('symbolic-ref', 'HEAD', 'refs/heads/main'); }
+    const origin = await quiet('remote', 'get-url', 'origin');
+    if (origin && await quiet('rev-parse', '--abbrev-ref', '@{upstream}')) return out(t('The starter folder is already on its forge: ', 'Le dossier de départ est déjà sur sa forge : ') + origin, 'ok');
+    const at = path.join(dir, '.gitignore'), before = await starter.readText(at), next = newstarter.ignore(before);
+    if (next !== (before || '')) await starter.writeAtomic(at, next);
+    const kept = (await git('ls-files', '--', 'corral.env', 'corral.vault', '.corral')).trim();
+    if (kept) throw Error(t('git already follows files that must stay on this computer: ', 'git suit déjà des fichiers qui doivent rester sur cet ordinateur : ') + kept.split(/\r?\n/).join(', ') + t('. Take them out first: git rm --cached <file>', '. Retirez-les d’abord : git rm --cached <fichier>'));
+
+    let url = origin;
+    if (!origin) {
+      const fw = await connectedForge(out);
+      url = forge.cloneUrl(fw, name);
+      const there = await forge.lookupRepo(fw, name);
+      const pending = (await git('ls-files', '--others', '--modified', '--exclude-standard')).trim().split(/\r?\n/).filter(Boolean);
+      if (there) {
+        const refs = await git('ls-remote', '--', url).then(x => x.trim(), e => { throw Error(url + ' : ' + e.message); });
+        if (refs) throw Error(fw.org + '/' + name + t(' already exists on the forge and has content. If it is your starter repository, set the workspace up from its URL; otherwise rename this folder.', ' existe déjà sur la forge et a du contenu. Si c’est votre dépôt de départ, mettez l’espace de travail en place depuis son URL ; sinon renommez ce dossier.'));
+      }
+      if (!await confirm(t('Put the starter folder on ', 'Mettre le dossier de départ sur ') + fw.label + ' ?', url + ' · ' + (there ? t('existing empty repository', 'dépôt vide existant') : t('new private repository', 'nouveau dépôt privé')) + '\n\n' + t('Files sent: ', 'Fichiers envoyés : ') + (pending.slice(0, 20).join(', ') + (pending.length > 20 ? '…' : '') || t('the commits already made', 'les commits déjà faits')) + '\n' + t('Kept on this computer: ', 'Gardés sur cet ordinateur : ') + 'corral.env, corral.vault, .corral/', t('Create and send', 'Créer et envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+      if (!there) { await forge.createRepo(fw, name, { isPrivate: true, initialize: false, description: t('Starter folder of the fleet (Corral)', 'Dossier de départ de la flotte (Corral)') }); out(t('Private repository created: ', 'Dépôt privé créé : ') + fw.org + '/' + name, 'ok'); }
+      await git('remote', 'add', 'origin', url);
+      originCache.at = 0;
+    }
+    if (!await quiet('rev-parse', '--verify', 'HEAD')) {
+      for (const [key, ask] of [['user.name', t('Your name, for the commits of this folder', 'Votre nom, pour les commits de ce dossier')], ['user.email', t('Your email, for the commits of this folder', 'Votre e-mail, pour les commits de ce dossier')]]) {
+        if (await quiet('config', key)) continue;
+        const v = (await vscode.window.showInputBox({ prompt: ask, ignoreFocusOut: true, validateInput: x => (x.trim() ? null : t('Required.', 'Obligatoire.')) }))?.trim();
+        if (!v) throw Error(t('git needs a name and an email to commit.', 'git a besoin d’un nom et d’un e-mail pour commiter.'));
+        await git('config', key, v);
+      }
+      await git('add', '-A');
+      await git('commit', '-q', '-m', 'chore: starter folder of the fleet');
+    }
+    try { await git('push', '-u', 'origin', 'HEAD'); } catch (e) {
+      throw Error(t('The repository is there, but git could not send the folder: ', 'Le dépôt est là, mais git n’a pas pu envoyer le dossier : ') + e.message + t('\nSign git in to the forge (credential manager, or CORRAL_GIT_PROTOCOL=ssh), then: corral starter publish', '\nConnectez git à la forge (gestionnaire d’identifiants, ou CORRAL_GIT_PROTOCOL=ssh), puis : corral starter publish'));
+    }
+    out(t('Starter folder on the forge: ', 'Dossier de départ sur la forge : ') + url, 'ok');
+    await record?.('Starter folder published: ' + url);
+    await locate();
+    // the remote now says the organization and the host: they leave corral.env (one place per setting)
+    const same = new Set(envfile.cleanup(envText, { derived }).filter(x => x.kind === 'same' && ['CORRAL_ORG', 'CORRAL_HOST', 'CORRAL_FORGE'].includes(x.key)).map(x => x.key));
+    if (same.size) await writeEnv(text => [...same].reduce((cur, k) => envfile.unset(cur, k), text));
     await push();
   }
 
@@ -3541,7 +3742,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   return {
     updateFolders,
     confirmForce,
-    handle, push, snapshot, execute, runFlowCommand, cancel, openTerminal, pseudoterminal, api, initWorkspace,
+    handle, push, snapshot, execute, runFlowCommand, cancel, openTerminal, pseudoterminal, api, initWorkspace, newWorkspace: () => newWorkspace({}, { out: panelOut }),
     onDidChange: changed.event,
     attach: v => views.add(v), detach: v => views.delete(v),
     /** The plugins that are enabled, as the Plugins screen shows them (side bar). */

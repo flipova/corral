@@ -1,495 +1,495 @@
 {
- "version": 1,
- "source": "fr",
- "target": "en",
- "entries": {
-  "a017ec1c6510": {
-   "src": "Présentation de Corral 3 pour VS Code",
-   "tgt": "Corral 3 for VS Code"
-  },
-  "cfcaea9fc32d": {
-   "src": "Corral pilote une **flotte de dépôts** depuis VS Code : la liste des projets (`repos.txt`), leur clonage et leur mise à jour, leur conformité à une base commune, la configuration de l'espace de travail (`corral.env`), les secrets chiffrés de chaque dépôt (`corral.vault`), puis, dépôt par dépôt, le code source, les pull requests, les tickets, les pipelines, les versions et la documentation.",
-   "tgt": "Corral drives a **fleet of repositories** from VS Code: the list of projects (`repos.txt`), cloning and updating them, their compliance with a common baseline, the workspace configuration (`corral.env`), the encrypted secrets of each repository (`corral.vault`), then, repository by repository, the source code, pull requests, issues, pipelines, releases and documentation."
-  },
-  "4537cb6cd1b6": {
-   "src": "L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.",
-   "tgt": "The extension is self-contained: no CLI to install, no npm dependency at runtime. It reads and writes the same files as the former `corral` CLI, which can still be used alongside."
-  },
-  "08210e648d21": {
-   "src": "En bref",
-   "tgt": "In short"
-  },
-  "a0786d359f92": {
-   "src": "**Où**",
-   "tgt": "**Where**"
-  },
-  "bf862f05a28c": {
-   "src": "L'icône Corral dans la barre d'activité ouvre Corral au centre, dans un onglet (Ctrl+Alt+C), détachable dans une fenêtre à part.",
-   "tgt": "The Corral icon in the activity bar opens Corral in the centre, in a tab (Ctrl+Alt+C), which can be detached into its own window."
-  },
-  "97cfdc59680c": {
-   "src": "**Guidé**",
-   "tgt": "**Guided**"
-  },
-  "15f7887da2c7": {
-   "src": "L'accueil montre les huit étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas.",
-   "tgt": "The home screen shows the eight setup steps and the next action. The guided tour *Drive your fleet with Corral* walks through it step by step."
-  },
-  "e3bd41564cc7": {
-   "src": "**Au clavier**",
-   "tgt": "**From the keyboard**"
-  },
-  "f679eadfb1ef": {
-   "src": "**En ligne de commande**",
-   "tgt": "**From the command line**"
-  },
-  "f24be5b083d2": {
-   "src": "Chaque action des écrans existe en commande `corral …`, dans le panneau ou dans un terminal VS Code *Corral* (Ctrl+Alt+T).",
-   "tgt": "Every action of the screens exists as a `corral …` command, in the panel or in a *Corral* VS Code terminal (Ctrl+Alt+T)."
-  },
-  "f073bf029058": {
-   "src": "Prérequis",
-   "tgt": "Requirements"
-  },
-  "db757d12560b": {
-   "src": "VS Code 1.85 ou plus récent, Git.",
-   "tgt": "VS Code 1.85 or later, Git."
-  },
-  "fae175941177": {
-   "src": "Une forge parmi **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, auto-hébergé), **Gitea** ou **Forgejo** (Codeberg compris), et un jeton d'accès. Corral passe par l'API de la forge : aucune CLI de forge n'est nécessaire. Sur GitHub, une connexion GitHub CLI existante est réutilisée si elle est là. Détails : *forges*.",
-   "tgt": "One forge among **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, self-hosted), **Gitea** or **Forgejo** (Codeberg included), and an access token. Corral goes through the forge's API: no forge CLI is needed. On GitHub, an existing GitHub CLI sign-in is reused when present. Details: *forges*."
-  },
-  "b8c67869949d": {
-   "src": "Captures de l'interface",
-   "tgt": "Screenshots"
-  },
-  "977040a3f7ea": {
-   "src": "![Accueil](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png)",
-   "tgt": "![Home](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png)"
-  },
-  "af04827f735c": {
-   "src": "*Accueil*",
-   "tgt": "*Home*"
-  },
-  "e2b68e45cbc1": {
-   "src": "![Dépôts de la flotte](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png)",
-   "tgt": "![Fleet repositories](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png)"
-  },
-  "2a09346560b2": {
-   "src": "*Dépôts de la flotte*",
-   "tgt": "*Fleet repositories*"
-  },
-  "aa4a70de89b9": {
-   "src": "![Branches, en graphe](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-light.png)",
-   "tgt": "![Branches, as a graph](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-light.png)"
-  },
-  "97aa6e4a70b3": {
-   "src": "*Branches, en graphe*",
-   "tgt": "*Branches, as a graph*"
-  },
-  "315904316ac8": {
-   "src": "![Versions](https://raw.githubusercontent.com/flipova/corral/main/media/screens/releases-light.png)",
-   "tgt": "![Releases](https://raw.githubusercontent.com/flipova/corral/main/media/screens/releases-light.png)"
-  },
-  "eb0512f50522": {
-   "src": "*Versions*",
-   "tgt": "*Releases*"
-  },
-  "e57be03cd2f0": {
-   "src": "![Pipelines](https://raw.githubusercontent.com/flipova/corral/main/media/screens/ci-light.png)",
-   "tgt": "![Pipelines](https://raw.githubusercontent.com/flipova/corral/main/media/screens/ci-light.png)"
-  },
-  "9aba1d585a4b": {
-   "src": "*Pipelines*",
-   "tgt": "*Pipelines*"
-  },
-  "5a1a616ecab1": {
-   "src": "![Éditeur de documents](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png)",
-   "tgt": "![Document editor](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png)"
-  },
-  "257f0f2da081": {
-   "src": "*Éditeur de documents*",
-   "tgt": "*Document editor*"
-  },
-  "9fd49eee0f8a": {
-   "src": "![Documents : zones à remplir](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-fill-light.png)",
-   "tgt": "![Documents: fields to fill](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-fill-light.png)"
-  },
-  "3992a8f5fb56": {
-   "src": "*Documents : zones à remplir*",
-   "tgt": "*Documents: fields to fill*"
-  },
-  "dbe07e28fc69": {
-   "src": "![Documentation consolidée (audit)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)",
-   "tgt": "![Consolidated documentation (audit)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)"
-  },
-  "36f6f7f71eb5": {
-   "src": "*Documentation consolidée (audit)*",
-   "tgt": "*Consolidated documentation (audit)*"
-  },
-  "179265d2c3b0": {
-   "src": "![Modèles et charte](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-pack-light.png)",
-   "tgt": "![Templates and brand](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-pack-light.png)"
-  },
-  "96bbae808cf3": {
-   "src": "*Modèles et charte*",
-   "tgt": "*Templates and brand*"
-  },
-  "c1d32f062fee": {
-   "src": "![Parcours](https://raw.githubusercontent.com/flipova/corral/main/media/screens/flows-light.png)",
-   "tgt": "![Flows](https://raw.githubusercontent.com/flipova/corral/main/media/screens/flows-light.png)"
-  },
-  "f5f05f88fbed": {
-   "src": "*Parcours*",
-   "tgt": "*Flows*"
-  },
-  "24213b3823fe": {
-   "src": "![Coffre](https://raw.githubusercontent.com/flipova/corral/main/media/screens/vault-light.png)",
-   "tgt": "![Vault](https://raw.githubusercontent.com/flipova/corral/main/media/screens/vault-light.png)"
-  },
-  "3c0a3ca2ace7": {
-   "src": "*Coffre*",
-   "tgt": "*Vault*"
-  },
-  "07ba34965639": {
-   "src": "![Assistant](https://raw.githubusercontent.com/flipova/corral/main/media/screens/assistant-light.png)",
-   "tgt": "![Assistant](https://raw.githubusercontent.com/flipova/corral/main/media/screens/assistant-light.png)"
-  },
-  "6989d46cf140": {
-   "src": "*Assistant*",
-   "tgt": "*Assistant*"
-  },
-  "9afac35853d3": {
-   "src": "![Plugins](https://raw.githubusercontent.com/flipova/corral/main/media/screens/plugins-light.png)",
-   "tgt": "![Plugins](https://raw.githubusercontent.com/flipova/corral/main/media/screens/plugins-light.png)"
-  },
-  "20ebb7bc50b3": {
-   "src": "*Plugins*",
-   "tgt": "*Plugins*"
-  },
-  "20e01b5d2e1c": {
-   "src": "![Style de l'organisation](https://raw.githubusercontent.com/flipova/corral/main/media/screens/style-light.png)",
-   "tgt": "![Organization style](https://raw.githubusercontent.com/flipova/corral/main/media/screens/style-light.png)"
-  },
-  "767385954d82": {
-   "src": "*Style de l'organisation*",
-   "tgt": "*Organization style*"
-  },
-  "bbad3f31f79c": {
-   "src": "![Connecteurs](https://raw.githubusercontent.com/flipova/corral/main/media/screens/connectors-light.png)",
-   "tgt": "![Connectors](https://raw.githubusercontent.com/flipova/corral/main/media/screens/connectors-light.png)"
-  },
-  "e2f37e5b1ea6": {
-   "src": "*Connecteurs*",
-   "tgt": "*Connectors*"
-  },
-  "f4973c11d032": {
-   "src": "![Fichiers du projet](https://raw.githubusercontent.com/flipova/corral/main/media/screens/files-light.png)",
-   "tgt": "![Project files](https://raw.githubusercontent.com/flipova/corral/main/media/screens/files-light.png)"
-  },
-  "ddcea61036cc": {
-   "src": "*Fichiers du projet*",
-   "tgt": "*Project files*"
-  },
-  "c44fd2fc0484": {
-   "src": "![Sorties](https://raw.githubusercontent.com/flipova/corral/main/media/screens/outputs-light.png)",
-   "tgt": "![Outputs](https://raw.githubusercontent.com/flipova/corral/main/media/screens/outputs-light.png)"
-  },
-  "91c02ada76af": {
-   "src": "*Sorties*",
-   "tgt": "*Outputs*"
-  },
-  "59b9280f2bc6": {
-   "src": "![Thème sombre](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-dark.png)",
-   "tgt": "![Dark theme](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-dark.png)"
-  },
-  "38de58e827c7": {
-   "src": "*Thème sombre*",
-   "tgt": "*Dark theme*"
-  },
-  "cc9399040013": {
-   "src": "![Style de l'organisation (pack d'assets)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/appearance-organization-light.png)",
-   "tgt": "![Organization style (asset pack)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/appearance-organization-light.png)"
-  },
-  "4fc430428e81": {
-   "src": "*Style de l'organisation (pack d'assets)*",
-   "tgt": "*Organization style (asset pack)*"
-  },
-  "7549faa67c85": {
-   "src": "Prise en main",
-   "tgt": "Getting started"
-  },
-  "ef7576850af4": {
-   "src": "1. Installer",
-   "tgt": "1. Install"
-  },
-  "61a866d3cb73": {
-   "src": "Installez l'extension depuis sa page [Corral sur Open VSX](https://open-vsx.org/extension/Flipova/corral), Dans VSCodium, Cursor ou Windsurf (branchés sur Open VSX), recherchez **Flipova.corral** dans la vue Extensions. Dans VS Code, téléchargez le VSIX depuis cette page ou depuis les [versions GitHub](https://github.com/flipova/corral/releases), puis **Extensions : Installer à partir d'un VSIX**. L'icône Corral apparaît dans la barre d'activité, à gauche : elle ouvre des actions rapides et les commandes des plugins activés ; Corral lui-même s'ouvre au centre, dans un onglet qui peut passer dans une fenêtre à part (bouton Fenêtre, en haut).",
-   "tgt": "Install the extension from its page, [Corral on Open VSX](https://open-vsx.org/extension/Flipova/corral), In VSCodium, Cursor or Windsurf (connected to Open VSX), search for **Flipova.corral** in the Extensions view. In VS Code, download the VSIX from that page or from the [GitHub releases](https://github.com/flipova/corral/releases), then **Extensions: Install from VSIX**. The Corral icon appears in the activity bar, on the left: it opens quick actions and the commands of the enabled plugins; Corral itself opens in the centre, in a tab that can move to a window of its own (Window button, at the top)."
-  },
-  "e9ca53c4ce7b": {
-   "src": "2. Choisir le mode",
-   "tgt": "2. Choose the mode"
-  },
-  "11da3fbb9e38": {
-   "src": "Au premier lancement, sans dossier de départ, Corral demande comment l'utiliser (réglage `corral.mode`, modifiable ensuite depuis l'accueil) :",
-   "tgt": "At first launch, with no starter folder, Corral asks how to use it (setting `corral.mode`, which can be changed later from the home screen):"
-  },
-  "3e652a2649a6": {
-   "src": "**Simple** : Corral gère les dépôts git ouverts dans VS Code (un dossier git, ou un dossier qui en contient). Rien n'est ajouté aux dépôts ni à côté : `repos.txt` et `corral.env` sont gardés par VS Code, l'organisation vient de l'origine du premier dépôt. Modifications, branches, pull requests, tickets, pipelines, versions, sécurité, actions sur plusieurs dépôts, terminal, assistant et plugins sont là ; conformité, coffre, style, fichiers du projet, documents et parcours, qui vivent sur les fichiers d'un dossier de départ, sont cachés. Les dépôts rangés dans un autre dossier parent que la plupart sont signalés et laissés de côté.",
-   "tgt": "**Simple**: Corral manages the git repositories open in VS Code (a git folder, or a folder that contains some). Nothing is added to the repositories or next to them: `repos.txt` and `corral.env` are kept by VS Code, the organization comes from the origin of the first repository. Changes, branches, pull requests, issues, pipelines, releases, security, actions across repositories, terminal, assistant and plugins are there; compliance, vault, style, project files, documents and flows, which live in the files of a starter folder, are hidden. Repositories stored in a different parent folder from most of them are flagged and left aside."
-  },
-  "3ac2f2912cbd": {
-   "src": "**Complet** : une flotte décrite par un dossier de départ (ci-dessous).",
-   "tgt": "**Full**: a fleet described by a starter folder (below)."
-  },
-  "9b15339f9260": {
-   "src": "3. Mettre en place l'espace de travail (mode complet)",
-   "tgt": "3. Set up the workspace (full mode)"
-  },
-  "fe94e9f67b27": {
-   "src": "**Extension installée seule** : **Mettre en place depuis une URL** demande l'URL de votre dépôt de départ, puis le dossier de l'espace de travail. Corral y clone le dossier de départ, propose de cloner toute la flotte à côté, écrit le fichier `.code-workspace` et l'ouvre.",
-   "tgt": "**Extension installed on its own**: **Set up from a URL** asks for the URL of your starter repository, then the workspace folder. Corral clones the starter folder there, offers to clone the whole fleet next to it, writes the `.code-workspace` file and opens it."
-  },
-  "59198dfbaafe": {
-   "src": "**Dossier déjà là** : ouvrez dans VS Code le dossier qui contient `repos.txt`, ou son dossier parent.",
-   "tgt": "**Folder already there**: open in VS Code the folder that contains `repos.txt`, or its parent folder."
-  },
-  "566b8ab1029c": {
-   "src": "**Nouveau** : **Créer repos.txt ici** écrit un `repos.txt` vide et ajoute `corral.env`, `corral.vault` et `.corral/` au `.gitignore`.",
-   "tgt": "**New**: **Create repos.txt here** writes an empty `repos.txt` and adds `corral.env`, `corral.vault` and `.corral/` to `.gitignore`."
-  },
-  "ab7a3a1c4931": {
-   "src": "4. Suivre l'accueil",
-   "tgt": "4. Follow the home screen"
-  },
-  "0e6fb1e727cb": {
-   "src": "L'accueil montre huit étapes et met en avant la suivante :",
-   "tgt": "The home screen shows eight steps and highlights the next one:"
-  },
-  "13146b48d05c": {
-   "src": "Étape",
-   "tgt": "Step"
-  },
-  "4286daeb9d9d": {
-   "src": "Ce que Corral vérifie",
-   "tgt": "What Corral checks"
-  },
-  "b2d3a1c15406": {
-   "src": "L'action proposée",
-   "tgt": "The suggested action"
-  },
-  "d597e980b328": {
-   "src": "Dossier de départ",
-   "tgt": "Starter folder"
-  },
-  "e04638a44300": {
-   "src": "`repos.txt` trouvé",
-   "tgt": "`repos.txt` found"
-  },
-  "ba92fecd6035": {
-   "src": "Créer repos.txt",
-   "tgt": "Create repos.txt"
-  },
-  "3ab11b75ca36": {
-   "src": "Forge",
-   "tgt": "Forge"
-  },
-  "fd1c78d52113": {
-   "src": "GitHub, GitLab, Gitea ou Forgejo joignable avec un jeton",
-   "tgt": "GitHub, GitLab, Gitea or Forgejo reachable with a token"
-  },
-  "424fc1f0656b": {
-   "src": "Se connecter (jeton, page de création du jeton, ou GitHub CLI)",
-   "tgt": "Sign in (token, token creation page, or GitHub CLI)"
-  },
-  "4a93e5611bab": {
-   "src": "corral.env",
-   "tgt": "corral.env"
-  },
-  "f8c9464b9a18": {
-   "src": "`CORRAL_ORG` défini",
-   "tgt": "`CORRAL_ORG` set"
-  },
-  "0caec857a614": {
-   "src": "Ouvrir Environnement",
-   "tgt": "Open Environment"
-  },
-  "106e9906cebe": {
-   "src": "Coffre",
-   "tgt": "Vault"
-  },
-  "e0959c95a116": {
-   "src": "`corral.vault` existe et est ouvert",
-   "tgt": "`corral.vault` exists and is open"
-  },
-  "23cbd6e22e3b": {
-   "src": "Créer ou déverrouiller",
-   "tgt": "Create or unlock"
-  },
-  "7a5a99d8ec2f": {
-   "src": "Clones",
-   "tgt": "Clones"
-  },
-  "1646702c753f": {
-   "src": "chaque dépôt actif est cloné",
-   "tgt": "each active repository is cloned"
-  },
-  "742443a616f6": {
-   "src": "Cloner ce qui manque",
-   "tgt": "Clone what is missing"
-  },
-  "905cab8c12ad": {
-   "src": "Conformité",
-   "tgt": "Compliance"
-  },
-  "623842f9ea75": {
-   "src": "chaque dépôt passe la base",
-   "tgt": "each repository passes the baseline"
-  },
-  "9c85a4e1d133": {
-   "src": "Vérifier la flotte",
-   "tgt": "Check the fleet"
-  },
-  "c5df1e14fdba": {
-   "src": "Pipelines",
-   "tgt": "Pipelines"
-  },
-  "f637139ffe36": {
-   "src": "chaque dépôt a un pipeline Corral",
-   "tgt": "each repository has a Corral pipeline"
-  },
-  "63098c426bee": {
-   "src": "Ouvrir Pipelines",
-   "tgt": "Open Pipelines"
-  },
-  "2da600bf9404": {
-   "src": "Version",
-   "tgt": "Release"
-  },
-  "a31ea6440e17": {
-   "src": "une première version existe",
-   "tgt": "a first release exists"
-  },
-  "7ecc057e1a95": {
-   "src": "Ouvrir Versions",
-   "tgt": "Open Releases"
-  },
-  "b5bb4650800e": {
-   "src": "La même progression apparaît dans la vue *Flotte* et dans la visite guidée **Corral : Mise en place guidée**.",
-   "tgt": "The same progress appears in the *Fleet* view and in the guided tour **Corral: Guided setup**."
-  },
-  "f1e8678168fb": {
-   "src": "5. Travailler",
-   "tgt": "5. Work"
-  },
-  "b84188a95b2f": {
-   "src": "**Ctrl+K** : aller à un écran, un dépôt ou une commande.",
-   "tgt": "**Ctrl+K**: go to a screen, a repository or a command."
-  },
-  "0df18a06cc6f": {
-   "src": "Le sélecteur en haut de chaque écran choisit le **dépôt courant** des écrans Source, Pull requests, Tickets, Pipelines, Versions, Documentation, Parcours et Sécurité.",
-   "tgt": "The selector at the top of each screen picks the **current repository** of the Source, Pull requests, Issues, Pipelines, Releases, Documentation, Flows and Security screens."
-  },
-  "7a6a57a8d650": {
-   "src": "**Ctrl+\\`** : le mini terminal `corral` sous l'écran courant.",
-   "tgt": "**Ctrl+\\`**: the mini `corral` terminal under the current screen."
-  },
-  "981841aefb8a": {
-   "src": "La barre d'état indique le nombre de dépôts à cloner et si le coffre est ouvert.",
-   "tgt": "The status bar shows the number of repositories to clone and whether the vault is open."
-  },
-  "0e0d64043b41": {
-   "src": "Raccourcis",
-   "tgt": "Shortcuts"
-  },
-  "e27b73f244e6": {
-   "src": "Raccourci",
-   "tgt": "Shortcut"
-  },
-  "97c89a4d6630": {
-   "src": "Action",
-   "tgt": "Action"
-  },
-  "7585ef172936": {
-   "src": "Ctrl+Alt+C (Cmd+Alt+C)",
-   "tgt": "Ctrl+Alt+C (Cmd+Alt+C)"
-  },
-  "3870165603ae": {
-   "src": "Ouvrir Corral",
-   "tgt": "Open Corral"
-  },
-  "718f82765474": {
-   "src": "Ctrl+Alt+T (Cmd+Alt+T)",
-   "tgt": "Ctrl+Alt+T (Cmd+Alt+T)"
-  },
-  "c3f06f6fcbe5": {
-   "src": "Terminal VS Code Corral",
-   "tgt": "Corral VS Code terminal"
-  },
-  "769b0d960405": {
-   "src": "Ctrl+K",
-   "tgt": "Ctrl+K"
-  },
-  "8bcfb51f9a93": {
-   "src": "Recherche rapide dans le panneau",
-   "tgt": "Quick search in the panel"
-  },
-  "aee91b1d631b": {
-   "src": "Concepts et fonctionnement",
-   "tgt": "Concepts and how it works"
-  },
-  "90d60eacbc9a": {
-   "src": "La flotte et repos.txt",
-   "tgt": "The fleet and repos.txt"
-  },
-  "08afb9d47a97": {
-   "src": "Écrans du dépôt",
-   "tgt": "Repository screens"
-  },
-  "e332c7c31330": {
-   "src": "Documents et pack d'assets",
-   "tgt": "Documents and asset pack"
-  },
-  "fdb99b3b2d99": {
-   "src": "Le coffre",
-   "tgt": "The vault"
-  },
-  "cff304035501": {
-   "src": "Les forges",
-   "tgt": "Forges"
-  },
-  "a5bbf674e66e": {
-   "src": "Principes de sécurité",
-   "tgt": "Security principles"
-  },
-  "381e3298b2b8": {
-   "src": "Scripts",
-   "tgt": "Scripts"
-  },
-  "d637f74bfb6b": {
-   "src": "Terminal et référence des commandes",
-   "tgt": "Terminal and command reference"
-  },
-  "9640c1ceedcf": {
-   "src": "Venir de l'ancienne CLI",
-   "tgt": "Coming from the former CLI"
-  },
-  "f05df226b347": {
-   "src": "Questions fréquentes et dépannage",
-   "tgt": "FAQ and troubleshooting"
-  },
-  "2e76e48d93e8": {
-   "src": "Notes de version",
-   "tgt": "Release notes"
-  },
-  "ab2e26dd8b88": {
-   "src": "Plugins",
-   "tgt": "Plugins"
-  },
-  "8010d1f4d069": {
-   "src": "Assistant",
-   "tgt": "Assistant"
+  "version": 1,
+  "source": "fr",
+  "target": "en",
+  "entries": {
+    "a017ec1c6510": {
+      "src": "Présentation de Corral 3 pour VS Code",
+      "tgt": "Corral 3 for VS Code"
+    },
+    "cfcaea9fc32d": {
+      "src": "Corral pilote une **flotte de dépôts** depuis VS Code : la liste des projets (`repos.txt`), leur clonage et leur mise à jour, leur conformité à une base commune, la configuration de l'espace de travail (`corral.env`), les secrets chiffrés de chaque dépôt (`corral.vault`), puis, dépôt par dépôt, le code source, les pull requests, les tickets, les pipelines, les versions et la documentation.",
+      "tgt": "Corral drives a **fleet of repositories** from VS Code: the list of projects (`repos.txt`), cloning and updating them, their compliance with a common baseline, the workspace configuration (`corral.env`), the encrypted secrets of each repository (`corral.vault`), then, repository by repository, the source code, pull requests, issues, pipelines, releases and documentation."
+    },
+    "4537cb6cd1b6": {
+      "src": "L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'exécution. Elle lit et écrit les mêmes fichiers que l'ancienne CLI `corral`, qui reste utilisable en parallèle.",
+      "tgt": "The extension is self-contained: no CLI to install, no npm dependency at runtime. It reads and writes the same files as the former `corral` CLI, which can still be used alongside."
+    },
+    "08210e648d21": {
+      "src": "En bref",
+      "tgt": "In short"
+    },
+    "a0786d359f92": {
+      "src": "**Où**",
+      "tgt": "**Where**"
+    },
+    "bf862f05a28c": {
+      "src": "L'icône Corral dans la barre d'activité ouvre Corral au centre, dans un onglet (Ctrl+Alt+C), détachable dans une fenêtre à part.",
+      "tgt": "The Corral icon in the activity bar opens Corral in the centre, in a tab (Ctrl+Alt+C), which can be detached into its own window."
+    },
+    "97cfdc59680c": {
+      "src": "**Guidé**",
+      "tgt": "**Guided**"
+    },
+    "e3bd41564cc7": {
+      "src": "**Au clavier**",
+      "tgt": "**From the keyboard**"
+    },
+    "f679eadfb1ef": {
+      "src": "**En ligne de commande**",
+      "tgt": "**From the command line**"
+    },
+    "f24be5b083d2": {
+      "src": "Chaque action des écrans existe en commande `corral …`, dans le panneau ou dans un terminal VS Code *Corral* (Ctrl+Alt+T).",
+      "tgt": "Every action of the screens exists as a `corral …` command, in the panel or in a *Corral* VS Code terminal (Ctrl+Alt+T)."
+    },
+    "f073bf029058": {
+      "src": "Prérequis",
+      "tgt": "Requirements"
+    },
+    "db757d12560b": {
+      "src": "VS Code 1.85 ou plus récent, Git.",
+      "tgt": "VS Code 1.85 or later, Git."
+    },
+    "fae175941177": {
+      "src": "Une forge parmi **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, auto-hébergé), **Gitea** ou **Forgejo** (Codeberg compris), et un jeton d'accès. Corral passe par l'API de la forge : aucune CLI de forge n'est nécessaire. Sur GitHub, une connexion GitHub CLI existante est réutilisée si elle est là. Détails : *forges*.",
+      "tgt": "One forge among **GitHub** (github.com, Enterprise), **GitLab** (gitlab.com, self-hosted), **Gitea** or **Forgejo** (Codeberg included), and an access token. Corral goes through the forge's API: no forge CLI is needed. On GitHub, an existing GitHub CLI sign-in is reused when present. Details: *forges*."
+    },
+    "b8c67869949d": {
+      "src": "Captures de l'interface",
+      "tgt": "Screenshots"
+    },
+    "977040a3f7ea": {
+      "src": "![Accueil](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png)",
+      "tgt": "![Home](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-light.png)"
+    },
+    "af04827f735c": {
+      "src": "*Accueil*",
+      "tgt": "*Home*"
+    },
+    "e2b68e45cbc1": {
+      "src": "![Dépôts de la flotte](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png)",
+      "tgt": "![Fleet repositories](https://raw.githubusercontent.com/flipova/corral/main/media/screens/fleet-light.png)"
+    },
+    "2a09346560b2": {
+      "src": "*Dépôts de la flotte*",
+      "tgt": "*Fleet repositories*"
+    },
+    "aa4a70de89b9": {
+      "src": "![Branches, en graphe](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-light.png)",
+      "tgt": "![Branches, as a graph](https://raw.githubusercontent.com/flipova/corral/main/media/screens/branches-graph-light.png)"
+    },
+    "97aa6e4a70b3": {
+      "src": "*Branches, en graphe*",
+      "tgt": "*Branches, as a graph*"
+    },
+    "315904316ac8": {
+      "src": "![Versions](https://raw.githubusercontent.com/flipova/corral/main/media/screens/releases-light.png)",
+      "tgt": "![Releases](https://raw.githubusercontent.com/flipova/corral/main/media/screens/releases-light.png)"
+    },
+    "eb0512f50522": {
+      "src": "*Versions*",
+      "tgt": "*Releases*"
+    },
+    "e57be03cd2f0": {
+      "src": "![Pipelines](https://raw.githubusercontent.com/flipova/corral/main/media/screens/ci-light.png)",
+      "tgt": "![Pipelines](https://raw.githubusercontent.com/flipova/corral/main/media/screens/ci-light.png)"
+    },
+    "9aba1d585a4b": {
+      "src": "*Pipelines*",
+      "tgt": "*Pipelines*"
+    },
+    "5a1a616ecab1": {
+      "src": "![Éditeur de documents](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png)",
+      "tgt": "![Document editor](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-editor-light.png)"
+    },
+    "257f0f2da081": {
+      "src": "*Éditeur de documents*",
+      "tgt": "*Document editor*"
+    },
+    "9fd49eee0f8a": {
+      "src": "![Documents : zones à remplir](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-fill-light.png)",
+      "tgt": "![Documents: fields to fill](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-fill-light.png)"
+    },
+    "3992a8f5fb56": {
+      "src": "*Documents : zones à remplir*",
+      "tgt": "*Documents: fields to fill*"
+    },
+    "dbe07e28fc69": {
+      "src": "![Documentation consolidée (audit)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)",
+      "tgt": "![Consolidated documentation (audit)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/consolidated-audit.png)"
+    },
+    "36f6f7f71eb5": {
+      "src": "*Documentation consolidée (audit)*",
+      "tgt": "*Consolidated documentation (audit)*"
+    },
+    "179265d2c3b0": {
+      "src": "![Modèles et charte](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-pack-light.png)",
+      "tgt": "![Templates and brand](https://raw.githubusercontent.com/flipova/corral/main/media/screens/documents-pack-light.png)"
+    },
+    "96bbae808cf3": {
+      "src": "*Modèles et charte*",
+      "tgt": "*Templates and brand*"
+    },
+    "c1d32f062fee": {
+      "src": "![Parcours](https://raw.githubusercontent.com/flipova/corral/main/media/screens/flows-light.png)",
+      "tgt": "![Flows](https://raw.githubusercontent.com/flipova/corral/main/media/screens/flows-light.png)"
+    },
+    "f5f05f88fbed": {
+      "src": "*Parcours*",
+      "tgt": "*Flows*"
+    },
+    "24213b3823fe": {
+      "src": "![Coffre](https://raw.githubusercontent.com/flipova/corral/main/media/screens/vault-light.png)",
+      "tgt": "![Vault](https://raw.githubusercontent.com/flipova/corral/main/media/screens/vault-light.png)"
+    },
+    "3c0a3ca2ace7": {
+      "src": "*Coffre*",
+      "tgt": "*Vault*"
+    },
+    "07ba34965639": {
+      "src": "![Assistant](https://raw.githubusercontent.com/flipova/corral/main/media/screens/assistant-light.png)",
+      "tgt": "![Assistant](https://raw.githubusercontent.com/flipova/corral/main/media/screens/assistant-light.png)"
+    },
+    "6989d46cf140": {
+      "src": "*Assistant*",
+      "tgt": "*Assistant*"
+    },
+    "9afac35853d3": {
+      "src": "![Plugins](https://raw.githubusercontent.com/flipova/corral/main/media/screens/plugins-light.png)",
+      "tgt": "![Plugins](https://raw.githubusercontent.com/flipova/corral/main/media/screens/plugins-light.png)"
+    },
+    "20ebb7bc50b3": {
+      "src": "*Plugins*",
+      "tgt": "*Plugins*"
+    },
+    "20e01b5d2e1c": {
+      "src": "![Style de l'organisation](https://raw.githubusercontent.com/flipova/corral/main/media/screens/style-light.png)",
+      "tgt": "![Organization style](https://raw.githubusercontent.com/flipova/corral/main/media/screens/style-light.png)"
+    },
+    "767385954d82": {
+      "src": "*Style de l'organisation*",
+      "tgt": "*Organization style*"
+    },
+    "bbad3f31f79c": {
+      "src": "![Connecteurs](https://raw.githubusercontent.com/flipova/corral/main/media/screens/connectors-light.png)",
+      "tgt": "![Connectors](https://raw.githubusercontent.com/flipova/corral/main/media/screens/connectors-light.png)"
+    },
+    "e2f37e5b1ea6": {
+      "src": "*Connecteurs*",
+      "tgt": "*Connectors*"
+    },
+    "f4973c11d032": {
+      "src": "![Fichiers du projet](https://raw.githubusercontent.com/flipova/corral/main/media/screens/files-light.png)",
+      "tgt": "![Project files](https://raw.githubusercontent.com/flipova/corral/main/media/screens/files-light.png)"
+    },
+    "ddcea61036cc": {
+      "src": "*Fichiers du projet*",
+      "tgt": "*Project files*"
+    },
+    "c44fd2fc0484": {
+      "src": "![Sorties](https://raw.githubusercontent.com/flipova/corral/main/media/screens/outputs-light.png)",
+      "tgt": "![Outputs](https://raw.githubusercontent.com/flipova/corral/main/media/screens/outputs-light.png)"
+    },
+    "91c02ada76af": {
+      "src": "*Sorties*",
+      "tgt": "*Outputs*"
+    },
+    "59b9280f2bc6": {
+      "src": "![Thème sombre](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-dark.png)",
+      "tgt": "![Dark theme](https://raw.githubusercontent.com/flipova/corral/main/media/screens/home-dark.png)"
+    },
+    "38de58e827c7": {
+      "src": "*Thème sombre*",
+      "tgt": "*Dark theme*"
+    },
+    "cc9399040013": {
+      "src": "![Style de l'organisation (pack d'assets)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/appearance-organization-light.png)",
+      "tgt": "![Organization style (asset pack)](https://raw.githubusercontent.com/flipova/corral/main/media/screens/appearance-organization-light.png)"
+    },
+    "4fc430428e81": {
+      "src": "*Style de l'organisation (pack d'assets)*",
+      "tgt": "*Organization style (asset pack)*"
+    },
+    "7549faa67c85": {
+      "src": "Prise en main",
+      "tgt": "Getting started"
+    },
+    "ef7576850af4": {
+      "src": "1. Installer",
+      "tgt": "1. Install"
+    },
+    "61a866d3cb73": {
+      "src": "Installez l'extension depuis sa page [Corral sur Open VSX](https://open-vsx.org/extension/Flipova/corral), Dans VSCodium, Cursor ou Windsurf (branchés sur Open VSX), recherchez **Flipova.corral** dans la vue Extensions. Dans VS Code, téléchargez le VSIX depuis cette page ou depuis les [versions GitHub](https://github.com/flipova/corral/releases), puis **Extensions : Installer à partir d'un VSIX**. L'icône Corral apparaît dans la barre d'activité, à gauche : elle ouvre des actions rapides et les commandes des plugins activés ; Corral lui-même s'ouvre au centre, dans un onglet qui peut passer dans une fenêtre à part (bouton Fenêtre, en haut).",
+      "tgt": "Install the extension from its page, [Corral on Open VSX](https://open-vsx.org/extension/Flipova/corral), In VSCodium, Cursor or Windsurf (connected to Open VSX), search for **Flipova.corral** in the Extensions view. In VS Code, download the VSIX from that page or from the [GitHub releases](https://github.com/flipova/corral/releases), then **Extensions: Install from VSIX**. The Corral icon appears in the activity bar, on the left: it opens quick actions and the commands of the enabled plugins; Corral itself opens in the centre, in a tab that can move to a window of its own (Window button, at the top)."
+    },
+    "e9ca53c4ce7b": {
+      "src": "2. Choisir le mode",
+      "tgt": "2. Choose the mode"
+    },
+    "11da3fbb9e38": {
+      "src": "Au premier lancement, sans dossier de départ, Corral demande comment l'utiliser (réglage `corral.mode`, modifiable ensuite depuis l'accueil) :",
+      "tgt": "At first launch, with no starter folder, Corral asks how to use it (setting `corral.mode`, which can be changed later from the home screen):"
+    },
+    "3e652a2649a6": {
+      "src": "**Simple** : Corral gère les dépôts git ouverts dans VS Code (un dossier git, ou un dossier qui en contient). Rien n'est ajouté aux dépôts ni à côté : `repos.txt` et `corral.env` sont gardés par VS Code, l'organisation vient de l'origine du premier dépôt. Modifications, branches, pull requests, tickets, pipelines, versions, sécurité, actions sur plusieurs dépôts, terminal, assistant et plugins sont là ; conformité, coffre, style, fichiers du projet, documents et parcours, qui vivent sur les fichiers d'un dossier de départ, sont cachés. Les dépôts rangés dans un autre dossier parent que la plupart sont signalés et laissés de côté.",
+      "tgt": "**Simple**: Corral manages the git repositories open in VS Code (a git folder, or a folder that contains some). Nothing is added to the repositories or next to them: `repos.txt` and `corral.env` are kept by VS Code, the organization comes from the origin of the first repository. Changes, branches, pull requests, issues, pipelines, releases, security, actions across repositories, terminal, assistant and plugins are there; compliance, vault, style, project files, documents and flows, which live in the files of a starter folder, are hidden. Repositories stored in a different parent folder from most of them are flagged and left aside."
+    },
+    "3ac2f2912cbd": {
+      "src": "**Complet** : une flotte décrite par un dossier de départ (ci-dessous).",
+      "tgt": "**Full**: a fleet described by a starter folder (below)."
+    },
+    "9b15339f9260": {
+      "src": "3. Mettre en place l'espace de travail (mode complet)",
+      "tgt": "3. Set up the workspace (full mode)"
+    },
+    "fe94e9f67b27": {
+      "src": "**Extension installée seule** : **Mettre en place depuis une URL** demande l'URL de votre dépôt de départ, puis le dossier de l'espace de travail. Corral y clone le dossier de départ, propose de cloner toute la flotte à côté, écrit le fichier `.code-workspace` et l'ouvre.",
+      "tgt": "**Extension installed on its own**: **Set up from a URL** asks for the URL of your starter repository, then the workspace folder. Corral clones the starter folder there, offers to clone the whole fleet next to it, writes the `.code-workspace` file and opens it."
+    },
+    "59198dfbaafe": {
+      "src": "**Dossier déjà là** : ouvrez dans VS Code le dossier qui contient `repos.txt`, ou son dossier parent.",
+      "tgt": "**Folder already there**: open in VS Code the folder that contains `repos.txt`, or its parent folder."
+    },
+    "566b8ab1029c": {
+      "src": "**Nouveau** : **Créer repos.txt ici** écrit un `repos.txt` vide et ajoute `corral.env`, `corral.vault` et `.corral/` au `.gitignore`.",
+      "tgt": "**New**: **Create repos.txt here** writes an empty `repos.txt` and adds `corral.env`, `corral.vault` and `.corral/` to `.gitignore`."
+    },
+    "ab7a3a1c4931": {
+      "src": "4. Suivre l'accueil",
+      "tgt": "4. Follow the home screen"
+    },
+    "13146b48d05c": {
+      "src": "Étape",
+      "tgt": "Step"
+    },
+    "4286daeb9d9d": {
+      "src": "Ce que Corral vérifie",
+      "tgt": "What Corral checks"
+    },
+    "b2d3a1c15406": {
+      "src": "L'action proposée",
+      "tgt": "The suggested action"
+    },
+    "d597e980b328": {
+      "src": "Dossier de départ",
+      "tgt": "Starter folder"
+    },
+    "e04638a44300": {
+      "src": "`repos.txt` trouvé",
+      "tgt": "`repos.txt` found"
+    },
+    "ba92fecd6035": {
+      "src": "Créer repos.txt",
+      "tgt": "Create repos.txt"
+    },
+    "3ab11b75ca36": {
+      "src": "Forge",
+      "tgt": "Forge"
+    },
+    "fd1c78d52113": {
+      "src": "GitHub, GitLab, Gitea ou Forgejo joignable avec un jeton",
+      "tgt": "GitHub, GitLab, Gitea or Forgejo reachable with a token"
+    },
+    "424fc1f0656b": {
+      "src": "Se connecter (jeton, page de création du jeton, ou GitHub CLI)",
+      "tgt": "Sign in (token, token creation page, or GitHub CLI)"
+    },
+    "4a93e5611bab": {
+      "src": "corral.env",
+      "tgt": "corral.env"
+    },
+    "f8c9464b9a18": {
+      "src": "`CORRAL_ORG` défini",
+      "tgt": "`CORRAL_ORG` set"
+    },
+    "0caec857a614": {
+      "src": "Ouvrir Environnement",
+      "tgt": "Open Environment"
+    },
+    "106e9906cebe": {
+      "src": "Coffre",
+      "tgt": "Vault"
+    },
+    "e0959c95a116": {
+      "src": "`corral.vault` existe et est ouvert",
+      "tgt": "`corral.vault` exists and is open"
+    },
+    "23cbd6e22e3b": {
+      "src": "Créer ou déverrouiller",
+      "tgt": "Create or unlock"
+    },
+    "7a5a99d8ec2f": {
+      "src": "Clones",
+      "tgt": "Clones"
+    },
+    "1646702c753f": {
+      "src": "chaque dépôt actif est cloné",
+      "tgt": "each active repository is cloned"
+    },
+    "742443a616f6": {
+      "src": "Cloner ce qui manque",
+      "tgt": "Clone what is missing"
+    },
+    "905cab8c12ad": {
+      "src": "Conformité",
+      "tgt": "Compliance"
+    },
+    "623842f9ea75": {
+      "src": "chaque dépôt passe la base",
+      "tgt": "each repository passes the baseline"
+    },
+    "9c85a4e1d133": {
+      "src": "Vérifier la flotte",
+      "tgt": "Check the fleet"
+    },
+    "c5df1e14fdba": {
+      "src": "Pipelines",
+      "tgt": "Pipelines"
+    },
+    "f637139ffe36": {
+      "src": "chaque dépôt a un pipeline Corral",
+      "tgt": "each repository has a Corral pipeline"
+    },
+    "63098c426bee": {
+      "src": "Ouvrir Pipelines",
+      "tgt": "Open Pipelines"
+    },
+    "2da600bf9404": {
+      "src": "Version",
+      "tgt": "Release"
+    },
+    "a31ea6440e17": {
+      "src": "une première version existe",
+      "tgt": "a first release exists"
+    },
+    "7ecc057e1a95": {
+      "src": "Ouvrir Versions",
+      "tgt": "Open Releases"
+    },
+    "b5bb4650800e": {
+      "src": "La même progression apparaît dans la vue *Flotte* et dans la visite guidée **Corral : Mise en place guidée**.",
+      "tgt": "The same progress appears in the *Fleet* view and in the guided tour **Corral: Guided setup**."
+    },
+    "f1e8678168fb": {
+      "src": "5. Travailler",
+      "tgt": "5. Work"
+    },
+    "b84188a95b2f": {
+      "src": "**Ctrl+K** : aller à un écran, un dépôt ou une commande.",
+      "tgt": "**Ctrl+K**: go to a screen, a repository or a command."
+    },
+    "0df18a06cc6f": {
+      "src": "Le sélecteur en haut de chaque écran choisit le **dépôt courant** des écrans Source, Pull requests, Tickets, Pipelines, Versions, Documentation, Parcours et Sécurité.",
+      "tgt": "The selector at the top of each screen picks the **current repository** of the Source, Pull requests, Issues, Pipelines, Releases, Documentation, Flows and Security screens."
+    },
+    "7a6a57a8d650": {
+      "src": "**Ctrl+\\`** : le mini terminal `corral` sous l'écran courant.",
+      "tgt": "**Ctrl+\\`**: the mini `corral` terminal under the current screen."
+    },
+    "981841aefb8a": {
+      "src": "La barre d'état indique le nombre de dépôts à cloner et si le coffre est ouvert.",
+      "tgt": "The status bar shows the number of repositories to clone and whether the vault is open."
+    },
+    "0e0d64043b41": {
+      "src": "Raccourcis",
+      "tgt": "Shortcuts"
+    },
+    "e27b73f244e6": {
+      "src": "Raccourci",
+      "tgt": "Shortcut"
+    },
+    "97c89a4d6630": {
+      "src": "Action",
+      "tgt": "Action"
+    },
+    "7585ef172936": {
+      "src": "Ctrl+Alt+C (Cmd+Alt+C)",
+      "tgt": "Ctrl+Alt+C (Cmd+Alt+C)"
+    },
+    "3870165603ae": {
+      "src": "Ouvrir Corral",
+      "tgt": "Open Corral"
+    },
+    "718f82765474": {
+      "src": "Ctrl+Alt+T (Cmd+Alt+T)",
+      "tgt": "Ctrl+Alt+T (Cmd+Alt+T)"
+    },
+    "c3f06f6fcbe5": {
+      "src": "Terminal VS Code Corral",
+      "tgt": "Corral VS Code terminal"
+    },
+    "769b0d960405": {
+      "src": "Ctrl+K",
+      "tgt": "Ctrl+K"
+    },
+    "8bcfb51f9a93": {
+      "src": "Recherche rapide dans le panneau",
+      "tgt": "Quick search in the panel"
+    },
+    "aee91b1d631b": {
+      "src": "Concepts et fonctionnement",
+      "tgt": "Concepts and how it works"
+    },
+    "90d60eacbc9a": {
+      "src": "La flotte et repos.txt",
+      "tgt": "The fleet and repos.txt"
+    },
+    "08afb9d47a97": {
+      "src": "Écrans du dépôt",
+      "tgt": "Repository screens"
+    },
+    "e332c7c31330": {
+      "src": "Documents et pack d'assets",
+      "tgt": "Documents and asset pack"
+    },
+    "fdb99b3b2d99": {
+      "src": "Le coffre",
+      "tgt": "The vault"
+    },
+    "cff304035501": {
+      "src": "Les forges",
+      "tgt": "Forges"
+    },
+    "a5bbf674e66e": {
+      "src": "Principes de sécurité",
+      "tgt": "Security principles"
+    },
+    "381e3298b2b8": {
+      "src": "Scripts",
+      "tgt": "Scripts"
+    },
+    "d637f74bfb6b": {
+      "src": "Terminal et référence des commandes",
+      "tgt": "Terminal and command reference"
+    },
+    "9640c1ceedcf": {
+      "src": "Venir de l'ancienne CLI",
+      "tgt": "Coming from the former CLI"
+    },
+    "f05df226b347": {
+      "src": "Questions fréquentes et dépannage",
+      "tgt": "FAQ and troubleshooting"
+    },
+    "2e76e48d93e8": {
+      "src": "Notes de version",
+      "tgt": "Release notes"
+    },
+    "ab2e26dd8b88": {
+      "src": "Plugins",
+      "tgt": "Plugins"
+    },
+    "8010d1f4d069": {
+      "src": "Assistant",
+      "tgt": "Assistant"
+    },
+    "df5cab8a8cab": {
+      "src": "L'accueil montre les dix étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas.",
+      "tgt": "The home screen shows the ten setup steps and the next action. The guided tour *Drive your fleet with Corral* walks through it step by step."
+    },
+    "a222b1f1bf38": {
+      "src": "L'accueil montre dix étapes et met en avant la suivante :",
+      "tgt": "The home screen shows ten steps and highlights the next one:"
+    }
   }
- }
 }

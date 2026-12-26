@@ -57,6 +57,28 @@ Corral reads the workflows and `.github/dependabot.yml` of the repository and pu
 
 The list shows the proposed level and its reason; a second question lets you put everything at the level of the repository, the environment or the organization. A key read by the pipeline but missing from the vault is reported (`corral vault set <KEY>`).
 
+### What Publish does not send
+
+On GitHub, a key of the vault that no workflow names is not sent, and Publish says which. A key the application reads when it runs belongs to the platform that runs it (*vault-cloud* plugin), not to the forge.
+
+### Vault and forge: compare and tidy
+
+The **Vault and forge** table (*vault-drift* plugin; Vault screen, next to Publish, or home) has one line per key, on either side. Every key of the repository, of its environments and of Dependabot is there:
+
+| State | What to do |
+|---|---|
+| missing on the forge | **Publish** |
+| not at its level, different value | **Publish**, then delete the other copy |
+| not in the vault | **Copy to the vault**: a variable with its value, a secret pasted again |
+| read by no pipeline | the vault keeps the value: the copy on the forge can go |
+| read by the pipeline | set on the forge itself (`CORRAL_RUNS_ON`): keep it |
+| duplicate, unused environment | the line says which copy is read; the other can go |
+| extra on the forge | known neither to the vault nor to a workflow: check, then delete |
+
+**Delete selected candidates** takes only what can go without loss: a secret whose value is not in the vault stays, since a forge never gives a secret back.
+
+### With the GitHub forge plugin
+
 With the **GitHub forge** plugin enabled, the **Publish** button goes through the GitHub CLI (`gh`), with the same levels; without it, Corral publishes through the API. The plugin adds **On GitHub…** (every variable and secret of the repository, at each level, compared with the vault), **Tidy GitHub** (deletes, after your choice, what neither the vault nor the pipeline knows) and the `set` and `delete` commands to change or delete a remote entry.
 
 ## Carrying the vault to another computer
