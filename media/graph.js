@@ -11,7 +11,7 @@ const CorralGraph = (() => {
     runTask: 'Local task', dispatch: 'Run workflow', generateWorkflow: 'Workflow preview',
     docs: 'Documentation', backup: 'Git backup',
     calculateVersion: 'Next version', syncManifests: 'Manifest preview',
-    flowCommand: 'Corral command', prepareDelivery: 'Prepare delivery (GitHub)', createRelease: 'Draft release', publishRelease: 'Publish release'
+    flowCommand: 'Corral command', prepareDelivery: 'Prepare delivery', createRelease: 'Draft release', publishRelease: 'Publish release'
   };
   function order(nodes) {
     if (!Array.isArray(nodes) || nodes.length > 100) throw Error('Maximum 100 steps.');

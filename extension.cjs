@@ -89,11 +89,15 @@ function activate(context) {
   }
   async function forgeFor(root) {
     const origin = await engine.origin(root);
-    const { host } = remote.parseOrigin(origin);
-    if (host === 'github.com') return null;
+    const at = remote.parseOrigin(origin);
+    if (at.host === 'github.com') return null;
+    const fleet = host?.fleet;
+    // the same forge and the same token as the fleet: corral.env (CORRAL_HOST, CORRAL_FORGE, CORRAL_TOKEN), else the ones kept by VS Code
+    const known = fleet ? await fleet.adapter(at.host, at.org).catch(() => null) : null;
     return remote.connect(origin, {
-      types: cfg().get('forgeTypes'),
-      tokenFor: host => context.secrets.get('corral:forge-token:' + host),
+      types: { ...cfg().get('forgeTypes'), ...(known ? { [at.host]: known.kind } : {}) },
+      apiUrl: known?.api || '',
+      tokenFor: async () => (known && (await fleet.token(known).catch(() => null))?.token) || context.secrets.get('corral:forge-token:' + at.host),
     });
   }
   async function authorize(root, operation, parameters = [], detail = operation, background = false) {
@@ -156,7 +160,7 @@ function activate(context) {
     return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: L ? 'Corral : préparation de livraison' : 'Corral: prepare delivery', cancellable: true }, async (p, token) => {
       const deadline = Date.now() + 90_000;
       const result = await engine.prepareDelivery(dir, {
-        message, expected: current,
+        message, expected: current, forge: await forgeFor(dir),
         authorize: (op, args) => { if (token.isCancellationRequested) throw Error('Delivery cancelled; work retained.'); return authorize(dir, op, args, op + ' · ' + path.basename(dir)); },
         report: row => { p.report({ message: row.name }); progress(row); },
         wait: async () => { if (token.isCancellationRequested || Date.now() >= deadline) return false; p.report({ message: L ? 'Attente CI / PR…' : 'Waiting for CI / PR…' }); await new Promise(r => setTimeout(r, 5000)); return !token.isCancellationRequested; },
@@ -183,7 +187,6 @@ function activate(context) {
         readRunners: forge.gitlabProjectRunners,
       };
     }
-    if (forge && !['gitea', 'forgejo'].includes(forge.id)) throw Error('Monitoring requires an Actions repository.');
     const api = (route, options) => engine.githubApi(dir, route, options);
     const set = forge ? null : (name, value) => engine.setGithubVariable(dir, name, value);
     return {
@@ -374,19 +377,24 @@ function activate(context) {
         }
         if (m.type === 'remoteProjects' || m.type === 'createRemoteProject') {
           const creating = m.type === 'createRemoteProject';
+          const where = await host.fleet.describe().catch(() => ({ kind: 'github', label: 'GitHub', host: 'github.com', org: '' }));
+          const cli = where.host === 'github.com';
           const value = await vscode.window.showInputBox({
-            prompt: creating ? 'Private GitHub repository (owner/name)' : 'GitHub user or organization',
+            prompt: creating ? 'Private repository on ' + where.label + ' (owner/name)' : 'User, group or organization on ' + where.label, value: where.org || '',
             ignoreFocusOut: true,
           });
           if (!value?.trim()) return;
           const name = value.trim();
           if (!creating) {
-            await reply(view, { type: 'results', section: 'Projects', data: await engine.remoteProjects(undefined, name) });
+            await reply(view, { type: 'results', section: 'Projects', data: cli ? await engine.remoteProjects(undefined, name)
+              : (await host.fleet.listRepos({ ...where, org: name })).map(r => ({ name: name + '/' + r.name, url: r.url, detail: (r.private ? 'PRIVATE' : 'PUBLIC') + (r.archived ? ' · Archived' : '') })) });
             return;
           }
-          if (await vscode.window.showWarningMessage('Create private repository ' + name + ' on GitHub?',
+          if (await vscode.window.showWarningMessage('Create private repository ' + name + ' on ' + where.label + '?',
             { modal: true }, 'Create repository') !== 'Create repository') return;
-          const url = await engine.createRemoteProject(undefined, name);
+          const cut = name.lastIndexOf('/');
+          if (!cli && cut < 1) throw Error('Enter the repository as owner/name.');
+          const url = cli ? await engine.createRemoteProject(undefined, name) : await host.fleet.createRepo({ ...where, org: name.slice(0, cut) }, name.slice(cut + 1), { isPrivate: true, initialize: false });
           await reply(view, { type: 'results', section: 'Projects', data: [{ name, url, detail: 'Private' }] });
           return;
         }
@@ -481,9 +489,10 @@ function activate(context) {
           return;
         }
         if (m.type === 'generateWorkflow') {
-          const forge = await vscode.window.showQuickPick([
-            { label: 'GitHub Actions', id: 'github' }, { label: 'GitLab CI', id: 'gitlab' },
-          ], { placeHolder: 'Workflow format' });
+          // the forge of the repository first; another one when it moves
+          const own = await forgeFor(dir).then(forge => forge?.id || 'github', () => 'github');
+          const formats = [{ label: 'GitHub Actions', id: 'github' }, { label: 'GitLab CI', id: 'gitlab' }, { label: 'Gitea Actions', id: 'gitea' }, { label: 'Forgejo Actions (Codeberg)', id: 'forgejo' }];
+          const forge = await vscode.window.showQuickPick(formats.map(f => ({ ...f, description: f.id === own ? 'the forge of this repository' : '' })).sort((a, b) => (b.id === own) - (a.id === own)), { placeHolder: 'Workflow format' });
           if (!forge) return;
           let routeRunners = false;
           if (forge.id === 'github') {
@@ -524,27 +533,30 @@ function activate(context) {
           return;
         }
         if (m.type === 'releaseProtection') {
-          if (await forgeFor(dir)) throw Error('Corral release channel rulesets require a GitHub origin.');
-          const api = (route, options) => engine.githubApi(dir, route, options);
-          const current = await githubProtection(api);
+          const forge = await forgeFor(dir);
+          const other = forge && forge.id !== 'github' ? forge : null;
+          const api = forge ? forge.repositoryApi : (route, options) => engine.githubApi(dir, route, options);
+          const current = await (other ? other.projectProtection() : githubProtection(api));
           const reviews = await vscode.window.showQuickPick(['0', '1', '2', '3', '4', '5', '6'], {
             placeHolder: 'Required approving reviews for protected branches',
           });
           if (reviews === undefined) return;
-          if (await vscode.window.showWarningMessage('Add release protection rulesets to ' + repositories.get(dir).name + '?', {
+          if (await vscode.window.showWarningMessage('Add release protection rules to ' + repositories.get(dir).name + '?', {
             modal: true, detail: 'Existing rulesets are preserved. New rules require pull requests on the default and release branches and prevent moving or deleting release tags.',
           }, 'Add rulesets') !== 'Add rulesets') return;
           await authorize(dir, 'protectBranch', ['channels', current.branch, reviews], 'Protect release branches and tags with ' + reviews + ' approving reviews');
-          const created = await protectGithubChannels(api, current.branch, Number(reviews));
+          const { created, notes } = other ? await other.protectChannels(current.branch, Number(reviews)) : { created: await protectGithubChannels(api, current.branch, Number(reviews)), notes: [] };
           await reply(view, { type: 'results', section: 'Settings', data: [
             ...created.map(name => ({ name, detail: 'Added' })),
             ...(!created.length ? [{ name: 'Existing rulesets preserved' }] : []),
+            ...notes.map(name => ({ name, ok: false })),
           ] });
           return;
         }
         if (m.type === 'editGithubRules') {
-          if (await forgeFor(dir)) throw Error('This ruleset editor requires a GitHub origin.');
-          const api = (route, options) => engine.githubApi(dir, route, options);
+          const forge = await forgeFor(dir);
+          if (forge && forge.id !== 'github') throw Error('Rulesets and team exceptions are a feature of GitHub. On ' + forge.label + ', use “Release protection” (reviews, branches and tags) and the settings of the repository.');
+          const api = forge ? forge.repositoryApi : (route, options) => engine.githubApi(dir, route, options);
           const action = await vscode.window.showQuickPick([
             'Require reviews', 'Add pull request exception for team', 'Remove team exception', 'Set repository team permission',
           ], { placeHolder: 'Manage GitHub repository rules and team access' });
@@ -595,8 +607,10 @@ function activate(context) {
           return;
         }
         if (m.type === 'branchProtection') {
-          const forge = await forgeFor(dir);
-          const api = (route, options) => engine.githubApi(dir, route, options);
+          const connected = await forgeFor(dir);
+          // GitHub Enterprise has the rules of GitHub, read through its own API
+          const forge = connected?.id === 'github' ? null : connected;
+          const api = connected ? connected.repositoryApi : (route, options) => engine.githubApi(dir, route, options);
           const current = await (forge ? forge.projectProtection() : githubProtection(api));
           await reply(view, { type: 'results', section: 'Settings', data: [
             { name: current.branch, detail: current.rules.join(' · ') || 'No protection rules reported' },
@@ -670,15 +684,16 @@ function activate(context) {
         if (m.type === 'runnerAdmin') {
           const forge = await forgeFor(dir);
           const origin = remote.parseOrigin(await engine.origin(dir));
-          const api = (route, options) => engine.githubApi(dir, route, options);
+          const api = forge ? forge.repositoryApi : (route, options) => engine.githubApi(dir, route, options);
+          const github = !forge || forge.id === 'github';
           const actions = ['Open runner setup in forge'];
           const provider = forge?.id || 'github';
           const providerName = forge?.label || 'GitHub';
           const installAction = 'Install ' + providerName + ' runner on extension host';
           if (['github', 'gitlab', 'gitea', 'forgejo'].includes(provider)) actions.push(installAction);
-          if (!forge) actions.push('Generate GitHub registration token', 'Add GitHub runner labels', 'Remove GitHub runner');
+          actions.push('Generate registration token', ...(github ? ['Add runner labels'] : []), 'Remove runner');
           if (forge?.id === 'gitlab') actions.push('Pause or resume project runner');
-          if (!forge || ['gitea', 'forgejo'].includes(forge.id)) actions.push('Switch runner routing');
+          if (forge?.id !== 'gitlab') actions.push('Switch runner routing');
           const action = await vscode.window.showQuickPick(actions, { placeHolder: 'Manage CI runners' });
           if (!action) return;
           if (action === 'Open runner setup in forge') {
@@ -699,6 +714,12 @@ function activate(context) {
             }, 'Install and open setup') !== 'Install and open setup') return;
             let forgejoCredentials;
             if (provider === 'forgejo') {
+              // Forgejo 15 and later: the runner is created through the API; by hand on an older one or without the right to
+              await authorize(dir, m.type, [scope, 'register'], 'Register a Forgejo runner for ' + scope);
+              const made = await forge.registerForgejoRunner(require('node:os').hostname().slice(0, 60) || 'corral').catch(() => null);
+              if (made?.uuid && made?.token) forgejoCredentials = [made.uuid, made.token];
+            }
+            if (provider === 'forgejo' && !forgejoCredentials) {
               const mode = await vscode.window.showQuickPick(['Runner UUID and token', 'Legacy registration token'], {
                 placeHolder: 'Choose the registration format shown in the Forgejo repository runner settings',
               });
@@ -730,37 +751,38 @@ function activate(context) {
             }
             return;
           }
-          if (action === 'Generate GitHub registration token') {
+          if (action === 'Generate registration token') {
             const confirmed = await vscode.window.showWarningMessage('Generate a runner registration token for ' + origin.org + '/' + origin.repo + '?', {
               modal: true, detail: 'The token will be copied to the clipboard. Use it only on a trusted runner host.',
             }, 'Generate and copy');
             if (confirmed !== 'Generate and copy') return;
             await authorize(dir, m.type, [origin.org, origin.repo, 'registration'], 'Generate a runner registration token');
-            const registration = await api('/actions/runners/registration-token', { body: {} });
-            if (!registration?.token) throw Error('GitHub did not return a registration token.');
-            await vscode.env.clipboard.writeText(registration.token);
-            void vscode.window.showInformationMessage('Registration token copied. Follow the runner setup instructions on GitHub.');
+            const registration = forge ? await forge.runnerToken() : (await api('/actions/runners/registration-token', { body: {} }))?.token;
+            if (!registration) throw Error('GitHub did not return a registration token.');
+            await vscode.env.clipboard.writeText(registration);
+            void vscode.window.showInformationMessage('Registration token copied. Follow the runner setup instructions on ' + providerName + '.');
             return;
           }
-          if (action === 'Add GitHub runner labels' || action === 'Remove GitHub runner') {
-            const runners = await engine.runners(dir);
+          if (action === 'Add runner labels' || action === 'Remove runner') {
+            const runners = forge ? await forge.runners() : await engine.runners(dir);
             const chosen = await vscode.window.showQuickPick(runners.filter(runner => Number.isSafeInteger(runner.id)).map(runner => ({
               label: runner.name, description: runner.detail, runner,
             })), { placeHolder: 'Select a repository runner' });
             if (!chosen) return;
-            const remove = action === 'Remove GitHub runner';
+            const remove = action === 'Remove runner';
             const labels = remove ? '' : await vscode.window.showInputBox({ prompt: 'Labels to add, separated by commas' });
             if (labels === undefined) return;
             const names = remove ? [] : runnerLabels(labels);
             const label = remove ? 'Remove runner' : 'Add labels';
             if (await vscode.window.showWarningMessage(label + ' for ' + chosen.label + '?', {
               modal: true, detail: remove
-                ? 'GitHub will unregister this runner from the repository. The local service is managed separately.'
+                ? providerName + ' will unregister this runner from the repository. The local service is managed separately.'
                 : 'Existing labels will be preserved.',
             }, label) !== label) return;
             await authorize(dir, remove ? 'removeRunner' : m.type, [chosen.runner.id, names], label + ' for ' + chosen.label);
-            await githubRunnerChange(api, chosen.runner.id, remove ? 'remove' : 'add-labels', labels);
-            await reply(view, { type: 'results', section: 'CI', data: await engine.runners(dir) });
+            if (!github) await forge.removeRunner(chosen.runner.id);
+            else await githubRunnerChange(api, chosen.runner.id, remove ? 'remove' : 'add-labels', labels);
+            await reply(view, { type: 'results', section: 'CI', data: forge ? await forge.runners() : await engine.runners(dir) });
             return;
           }
           if (action === 'Pause or resume project runner') {
@@ -916,10 +938,12 @@ function activate(context) {
           if (!sources?.length) return;
           const repository = remote.parseOrigin(await engine.origin(dir));
           repository.url = 'https://' + repository.host + '/' + repository.org + '/' + repository.repo;
-          const githubPages = repository.host === 'github.com' && !repository.org.includes('/')
-            ? 'https://' + repository.org + '.github.io/' + (repository.repo === repository.org + '.github.io' ? '' : repository.repo + '/')
-            : undefined;
-          const siteUrl = await vscode.window.showInputBox({ prompt: 'Public documentation site URL', value: githubPages });
+          // where each forge serves the site of a repository; elsewhere (a self-hosted one), its address is asked for
+          const PAGES = { 'github.com': 'github.io', 'gitlab.com': 'gitlab.io', 'codeberg.org': 'codeberg.page' };
+          const [space, ...groups] = repository.org.split('/');
+          const zone = PAGES[repository.host];
+          const pages = zone && 'https://' + space + '.' + zone + '/' + [...groups, ...(repository.repo === space + '.' + zone ? [] : [repository.repo])].map(part => part + '/').join('');
+          const siteUrl = await vscode.window.showInputBox({ prompt: 'Public documentation site URL', value: pages });
           if (!siteUrl) return;
           const configured = cfg().get('docsLanguage') || 'fr';
           const language = await vscode.window.showQuickPick([...new Set([configured, 'fr', 'en'])], { placeHolder: 'Source language' });
@@ -1036,7 +1060,8 @@ function activate(context) {
           return;
         }
         if (m.type === 'collaboration') {
-          const data = await engine.githubCollaboration(dir);
+          const forge = await forgeFor(dir);
+          const data = forge ? await forge.collaboration() : await engine.githubCollaboration(dir);
           await reply(view, { type: 'results', section: 'Settings', data });
           return;
         }
@@ -1096,7 +1121,8 @@ function activate(context) {
           await vscode.window.showTextDocument(doc); return;
         }
         if (m.type === 'pipelineLog') {
-          const log = await engine.pipelineLog(dir,m.id);
+          const forge = await forgeFor(dir);
+          const log = forge ? await forge.pipelineLog(Number(m.id)) : await engine.pipelineLog(dir,m.id);
           const doc = await vscode.workspace.openTextDocument({content:log}); await vscode.window.showTextDocument(doc); return;
         }
         if (m.type === 'switchBranch') {
@@ -1130,7 +1156,6 @@ function activate(context) {
         }
         if (m.type === 'syncSecret') {
           const origin = remote.parseOrigin(await engine.origin(dir));
-          if (origin.host !== 'github.com') throw Error('Secret synchronization is currently available for GitHub repositories.');
           const environment = await vscode.window.showQuickPick(vault.environments, { placeHolder: 'Local environment' });
           if (!environment) return;
           const entries = await vault.getEnvironment(context.secrets, dir, environment);
@@ -1138,15 +1163,16 @@ function activate(context) {
             placeHolder: 'Choose a secret to synchronize',
           });
           if (!name) return;
-          const scope = await vscode.window.showQuickPick(['Repository', 'Environment'], { placeHolder: 'GitHub secret scope' });
+          const scope = await vscode.window.showQuickPick(['Repository', 'Environment'], { placeHolder: 'Secret scope on the forge' });
           if (!scope) return;
           const target = origin.org + '/' + origin.repo + (scope === 'Environment' ? ' · ' + environment : '');
           if (await vscode.window.showWarningMessage('Set ' + name + ' on ' + target + '?', {
-            modal: true, detail: 'GitHub will replace any existing secret with this name in the selected scope.',
+            modal: true, detail: 'The forge will replace any existing secret with this name in the selected scope.',
           }, 'Set secret') !== 'Set secret') return;
           await authorize(dir, m.type, [name, scope, environment, entries.get(name).value], 'Set ' + name + ' on ' + target);
-          await engine.setGithubSecret(dir, name, entries.get(name).value, scope === 'Environment' ? environment : undefined);
-          void vscode.window.showInformationMessage('GitHub secret updated.');
+          if (origin.host === 'github.com') await engine.setGithubSecret(dir, name, entries.get(name).value, scope === 'Environment' ? environment : undefined);
+          else await host.fleet.publish(origin, [{ key: name, value: entries.get(name).value, secret: true, level: scope === 'Environment' ? 'environment' : 'repository' }], scope === 'Environment' ? environment : 'dev');
+          void vscode.window.showInformationMessage('Secret updated on ' + origin.host + '.');
           return;
         }
         if (m.type === 'secret') {
@@ -1165,36 +1191,56 @@ function activate(context) {
               modal: true, detail: 'Existing releases are reused. Corral creates a draft only if the release is missing and the tag exists on origin.',
             }, 'Recover release') !== 'Recover release') return;
           await authorize(dir, m.type, [tag.trim(), notes], 'Recover release ' + tag.trim());
-          const result = await engine.recoverRelease(dir, tag.trim(), notes);
+          const forge = await forgeFor(dir);
+          const result = forge ? await forge.release(tag.trim(), notes, { mustExist: true }) : await engine.recoverRelease(dir, tag.trim(), notes);
           await reply(view, { type: 'results', section: 'releases', data: [{
-            name: tag, url: result.url, detail: result.created ? 'Draft created from the existing tag' : result.draft ? 'Existing draft' : 'Published release',
+            name: tag, url: result.url, detail: result.created ? (result.draft ? 'Draft created from the existing tag' : 'Release created from the existing tag (this forge has no drafts)') : result.draft ? 'Existing draft' : 'Published release',
           }] });
           return;
         }
         if (m.type === 'publishRelease') {
-          const drafts = JSON.parse(await engine.releases(dir)).filter(release => release.isDraft);
+          const forge = await forgeFor(dir);
+          if (forge?.id === 'gitlab') throw Error('GitLab has no draft releases: a release is public as soon as it exists.');
+          const releases = async () => (forge ? forge.releases() : JSON.parse(await engine.releases(dir)));
+          const drafts = (await releases()).filter(release => release.isDraft);
           const tag = await vscode.window.showQuickPick(drafts.map(release => release.tagName), { placeHolder: 'Choose a draft release' });
           if (!tag) return;
           const confirm = await vscode.window.showWarningMessage(
             'Publish ' + tag + ' from ' + repositories.get(dir).name + '?', { modal: true }, 'Publish release');
           if (confirm !== 'Publish release') return;
           await authorize(dir, m.type, [tag], 'Publish release ' + tag);
-          await engine.publishRelease(dir, tag);
-          await reply(view, { type: 'results', section: 'releases', data: JSON.parse(await engine.releases(dir)) });
+          await (forge ? forge.publishRelease(tag) : engine.publishRelease(dir, tag));
+          await reply(view, { type: 'results', section: 'releases', data: await releases() });
           return;
         }
         if (['dispatch','createIssue','createRelease'].includes(m.type)) {
           const forge = await forgeFor(dir);
           if (forge) {
-            if (m.type === 'createRelease') throw Error('Draft release creation currently requires a GitHub origin.');
+            if (m.type === 'createRelease') {
+              const tag = await vscode.window.showInputBox({ prompt: 'Release tag (e.g. v1.2.0 or app@1.2.0)', value: project.splitTag(m.tag) ? m.tag : '' });
+              if (!tag) return;
+              const notes = await vscode.window.showInputBox({ prompt: 'Description / notes' });
+              if (notes === undefined || await vscode.window.showWarningMessage('Create the release ' + tag + ' on ' + forge.label + '?', {
+                modal: true, detail: forge.id === 'gitlab' ? 'GitLab has no drafts: the tag and the release are public at once, and the tag starts the pipeline.' : 'A draft: the tag is made when it is published.',
+              }, 'Create release') !== 'Create release') return;
+              await authorize(dir, m.type, [tag.trim(), notes], 'Create release ' + tag.trim());
+              await forge.release(tag.trim(), notes);
+              await reply(view, { type: 'results', section: 'releases', data: await forge.releases() });
+              return;
+            }
             if (m.type === 'dispatch') {
-              if (forge.id !== 'gitlab') throw Error('Dispatch this workflow from ' + forge.label + '.');
               const ref = await vscode.window.showQuickPick((await engine.branches(dir)).split('\n').filter(Boolean),
-                { placeHolder: 'Branch to run on GitLab' });
+                { placeHolder: 'Branch to run on ' + forge.label });
               if (!ref || ref.startsWith('-')) return;
-              if (await vscode.window.showWarningMessage('Run GitLab CI for ' + ref + '?', { modal: true }, 'Run') !== 'Run') return;
-              await authorize(dir, m.type, [ref], 'Run GitLab CI for ' + ref);
-              await forge.dispatch(ref);
+              let workflow;
+              if (forge.id !== 'gitlab') {
+                const workflows = await forge.workflows();
+                workflow = await vscode.window.showQuickPick(workflows.map(w => ({ label: w.name, description: w.path || w.state, id: String(w.path || w.id).split('/').pop() })), { placeHolder: 'Workflow to run' });
+                if (!workflow) return;
+              }
+              if (await vscode.window.showWarningMessage('Run ' + (workflow?.label || 'GitLab CI') + ' for ' + ref + '?', { modal: true }, 'Run') !== 'Run') return;
+              await authorize(dir, m.type, [ref, ...(workflow ? [workflow.id] : [])], 'Run ' + (workflow?.label || 'GitLab CI') + ' for ' + ref);
+              await forge.dispatch(ref, workflow?.id);
               await reply(view, { type: 'results', section: 'pipelines', data: await forge.pipelines() });
               return;
             }

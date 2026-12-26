@@ -16,7 +16,7 @@
 import { CATEGORIES, brokenLinks, classify, cleanBody, docusaurusFiles, fill, mix, q } from './docs-docusaurus.mjs';
 /**
  * The inputs of the `docs` step (sub-workflow ci/lib/docs-site) that builds a site of this engine. The site is a step of the one
- * pipeline (.github/workflows/release.yml), published to GitHub Pages by its `pages` job after the delivery of a tag: no second workflow.
+ * pipeline (.github/workflows/release.yml), published to the pages of the forge by its `pages` job after the delivery of a tag: no second workflow.
  * null for an engine registered by a plugin (it declares its own step).
  */
 const DOCS_STEPS = {
@@ -29,7 +29,7 @@ const DOCS_STEPS = {
 export const docsStepFor = (id, siteDir = 'website') => (DOCS_STEPS[id] ? { directory: siteDir, ...DOCS_STEPS[id] } : null);
 const readme = (label, url, generatedList, ownedList, preview) => `# Documentation site
 
-${label} site of {{name}}, published on GitHub Pages: {{url}}{{baseUrl}}
+${label} site of {{name}}, published by the pipeline at {{url}}{{baseUrl}}
 
 It is **generated** from the public documents of \`documentation/\` :
 

@@ -1,0 +1,56 @@
+##@ node.deliver_hint
+npm script `ci:deliver -- --tag <channel>` (default: npm publish --access public --tag <channel>, with the secret NPM_TOKEN)
+##@ node.deliver
+      - name: deliver
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # npm only trusts the pipelines of github.com and gitlab.com without a token: here, a token of npmjs
+          if [ -n "$NPM_TOKEN" ]; then echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"; fi
+          if node -e "process.exit(require('./package.json').scripts?.['ci:deliver'] ? 0 : 1)"; then
+            npm run ci:deliver -- --tag "$RELEASE_CHANNEL"
+          elif [ -z "$NPM_TOKEN" ]; then
+            echo "::error title=deliver::the secret NPM_TOKEN is missing: an npmjs automation token (corral vault set NPM_TOKEN, then Publish), or deliver: { skip: \"why\" } in ci/ci.yml"
+            exit 1
+          else
+            npm publish --access public --tag "$RELEASE_CHANNEL"
+          fi
+##@ docker.deliver_hint
+`scripts/ci-deliver.sh` (default: build and push <registry of the forge>/<owner>/<repo>:<version> and :<channel>)
+##@ docker.deliver
+      - name: deliver
+        env:
+          REGISTRY: ${{ vars.CORRAL_REGISTRY || '@REGISTRY@' }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER || github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN || github.token }}
+        run: |
+          if [ -f scripts/ci-deliver.sh ]; then
+            bash scripts/ci-deliver.sh
+          else
+            image="$REGISTRY/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+            docker build -t "$image:$RELEASE_VERSION" -t "$image:$RELEASE_CHANNEL" --build-arg VERSION="$RELEASE_VERSION" .
+            if ! printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin; then
+              echo "::error title=deliver::$REGISTRY refused the token of the job: create the secrets REGISTRY_USER and REGISTRY_TOKEN (a token with write access to the packages)"
+              exit 1
+            fi
+            docker push "$image:$RELEASE_VERSION"
+            docker push "$image:$RELEASE_CHANNEL"
+          fi
+##@ python.deliver_hint
+`scripts/ci-deliver.sh` (default: build, then publish to PyPI with the secret PYPI_TOKEN)
+##@ python.deliver
+      - name: deliver
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          if [ -f scripts/ci-deliver.sh ]; then
+            bash scripts/ci-deliver.sh
+          elif [ -z "$TWINE_PASSWORD" ]; then
+            echo "::error title=deliver::the secret PYPI_TOKEN is missing: PyPI only trusts the pipelines of github.com and gitlab.com without a token"
+            exit 1
+          else
+            python -m pip install build twine
+            python -m build
+            python -m twine upload --non-interactive dist/*
+          fi

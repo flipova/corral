@@ -17,8 +17,8 @@ const CODEOWNERS = ['CODEOWNERS', 'docs/CODEOWNERS', '.github/CODEOWNERS', '.git
 const LAYOUT = {
   github: { pipelines: ['.github/workflows/release.yml'], codeowners: '.github/CODEOWNERS', deps: 'dependabot' },
   gitlab: { pipelines: ['.gitlab-ci.yml'], codeowners: '.gitlab/CODEOWNERS', deps: 'renovate' },
-  gitea: { pipelines: ['.gitea/workflows/release.yml', '.github/workflows/release.yml'], codeowners: '.gitea/CODEOWNERS', deps: 'renovate' },
-  forgejo: { pipelines: ['.forgejo/workflows/release.yml', '.gitea/workflows/release.yml', '.github/workflows/release.yml'], codeowners: '.gitea/CODEOWNERS', deps: 'renovate' },
+  gitea: { pipelines: ['.gitea/workflows/release.yml'], codeowners: '.gitea/CODEOWNERS', deps: 'renovate' },
+  forgejo: { pipelines: ['.forgejo/workflows/release.yml', '.gitea/workflows/release.yml'], codeowners: '.gitea/CODEOWNERS', deps: 'renovate' },
 };
 const layout = kind => LAYOUT[kind] || LAYOUT.github;
 const anyOf = async (dir, files) => { for (const f of files) if (await exists(path.join(dir, ...f.split('/')))) return f; return ''; };
@@ -100,13 +100,13 @@ async function check(dir, git) {
  * release.yml: a second one runs beside it on the same events and its failures look like the pipeline's.
  */
 async function legacyWorkflows(dir) {
-  const wf = path.join(dir, '.github', 'workflows');
-  const names = await fs.readdir(wf).catch(() => []);
   const out = [];
-  for (const n of names) {
-    if (!/\.ya?ml$/.test(n)) continue;
-    const text = (await readText(path.join(wf, n))) || '';
-    if (!/^# corral-pipeline/m.test(text)) out.push('.github/workflows/' + n);
+  for (const where of ['.github/workflows', '.gitea/workflows', '.forgejo/workflows']) {
+    for (const n of await fs.readdir(path.join(dir, where)).catch(() => [])) {
+      if (!/\.ya?ml$/.test(n)) continue;
+      const text = (await readText(path.join(dir, where, n))) || '';
+      if (!/^# corral-pipeline/m.test(text)) out.push(where + '/' + n);
+    }
   }
   return out;
 }

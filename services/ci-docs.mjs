@@ -142,9 +142,9 @@ const MESSAGES = [
   ['[fresh install]', 'the installed environment is not put back: everything is installed from nothing.'],
 ];
 
-function general(L) {
+function general(L, forge) {
   const s = contractSchema();
-  const libs = catalog();
+  const libs = catalog().filter((l) => (l.forges || []).includes(forge));
   L.push('## Part 1 · How the pipelines of Corral work', '',
     'The pipeline file (`.github/workflows/release.yml`, or `.gitlab-ci.yml`) is **the same skeleton in every repository**. What belongs to a project lives in two places:', '',
     `- **\`${CONTRACT_FILE}\`**, the *contract*: one entry per step (install, lint, test, deliver…), each a command, a script, a sub-workflow or an explicit skip;`,
@@ -239,19 +239,61 @@ function specific(L, contract, { repo, kind, own = {} }) {
   });
 }
 
+/** What the document says of GitHub, said for the forge of the repository. */
+const PUSH = ['CORRAL_PUSH_TOKEN', 'secret'];
+const WORDS = {
+  gitlab: {
+    file: '.gitlab-ci.yml', pages: 'GitLab Pages', tokens: '',
+    rows: { CORRAL_RUNS_ON: null, CORRAL_REVERIFY_TAGS: null, CORRAL_PUSH_TOKEN: [...PUSH, 'A project access token with `write_repository`: the job of a new version pushes its commit and its tag with it (the token of a job cannot), and a repaired step opens its merge request.'] },
+    notes: ['Secrets and variables are both **CI/CD variables** (Settings › CI/CD), masked for the secrets, with the environment as their scope. `${{ secrets.X }}` and `${{ vars.X }}` of the contract read them.', 'The runners are the ones of the project, of the group or of the instance: a project runner must accept untagged jobs.', 'A tag runs the checks again: GitLab gives no way to skip them for a merge request that passed them.'],
+  },
+  gitea: {
+    file: '.gitea/workflows/release.yml', pages: 'the branch `pages`', tokens: 'Gitea',
+    rows: { CORRAL_RUNS_ON: ['CORRAL_RUNS_ON', 'variable', 'The label of the runners of every job, as JSON: `"ubuntu-latest"` (when it is not set) or `["self-hosted","corral"]`. A pull request from a fork waits for the approval of a maintainer.'] },
+  },
+};
+WORDS.forgejo = { ...WORDS.gitea, file: '.forgejo/workflows/release.yml', tokens: 'Forgejo', rows: { CORRAL_RUNS_ON: ['CORRAL_RUNS_ON', 'variable', 'The label of the runners of every job, as JSON: `"docker"` (when it is not set), `"codeberg-medium"` on Codeberg… A pull request from a fork waits for the approval of a maintainer.'] } };
+for (const w of [WORDS.gitea, WORDS.forgejo]) {
+  w.rows.CORRAL_PUSH_TOKEN = [...PUSH, 'Optional: a token with write access to the repository. The tag of a new version is then pushed as its owner; without it the token of the job makes the tag and starts the pipeline on it.'];
+  w.rows.CORRAL_PAGES_BRANCH = ['CORRAL_PAGES_BRANCH', 'variable', 'The branch the documentation site is pushed to (`pages`, the one Codeberg Pages serves).'];
+  w.rows.CORRAL_REGISTRY = ['CORRAL_REGISTRY', 'variable', 'Another container registry than the one of the forge (`docker.io`…), with the secrets `REGISTRY_USER` and `REGISTRY_TOKEN`.'];
+  w.notes = [`${w.tokens} has no deployment environments: the value of one is the name with the environment after it (\`NPM_TOKEN__STAGING\`, \`NPM_TOKEN__PRODUCTION\`), read first; the name alone is used for the environments that have none. The vault of Corral publishes them so.`,
+    'npm and PyPI accept a publication without a token from github.com and gitlab.com only: the secrets `NPM_TOKEN` and `PYPI_TOKEN` are needed here.',
+    'Third-party actions are named by their whole address (`https://github.com/…`), so the default site of the instance changes nothing.'];
+}
+function forForge(text, forge) {
+  const w = WORDS[forge];
+  if (!w) return text;
+  const lines = text.split('\n');
+  const row = ([a, b, c]) => `| ${code(a)} | ${b} | ${cell(c)} |`;
+  const at = lines.findIndex((l) => l.startsWith('| `CORRAL_RUNS_ON` |'));
+  let last = at;
+  while (lines[last + 1]?.startsWith('| ')) last++;
+  const kept = lines.slice(at, last + 1).filter((l) => !Object.keys(w.rows).some((k) => l.startsWith(`| \`${k}\` |`)));
+  lines.splice(at, last + 1 - at, ...Object.values(w.rows).filter(Boolean).map(row), ...kept);
+  const life = lines.indexOf('### The contract');
+  lines.splice(life, 0, `### On ${{ gitlab: 'GitLab', gitea: 'Gitea', forgejo: 'Forgejo' }[forge]}`, '', ...w.notes.map((n) => `- ${n}`), '');
+  return lines.join('\n')
+    .replace('`.github/workflows/release.yml`, or `.gitlab-ci.yml`', `\`${w.file}\``)
+    .replaceAll('GitHub Pages', w.pages).replaceAll('GitHub release', 'release').replaceAll('GitHub environment', 'environment')
+    .replaceAll('the GitHub Packages npm registry (npm.pkg.github.com)', 'the npm registry of the forge').replaceAll('the GitHub Container Registry (ghcr.io)', 'the container registry of the forge').replaceAll('GitHub Packages', 'the packages of the forge')
+    .replaceAll('GitHub starts nothing', 'the forge starts nothing').replaceAll('On GitHub’s machines', 'On a machine of the forge').replaceAll('on GitHub’s machines', 'on a machine of the forge')
+    .replaceAll('*Run workflow*', forge === 'gitlab' ? '*New pipeline* with the variable `release`' : '*Run workflow*')
+    .replaceAll(/pull request/g, forge === 'gitlab' ? 'merge request' : 'pull request');
+}
 /** The document. `contract` is a parsed ci/ci.yml; `kind` the kind detected when it declares none; `own` the inputs of the sub-workflows written by the project: { id: { input: description } }. */
-export function renderCiDocs(contract, { repo = 'this repository', kind = 'generic', own = {} } = {}) {
+export function renderCiDocs(contract, { repo = 'this repository', kind = 'generic', own = {}, forge = 'github' } = {}) {
   const L = [HEAD, `# The pipeline of ${repo}`, '',
     '- [Part 1 · How the pipelines of Corral work](#part-1--how-the-pipelines-of-corral-work)',
     `- [Part 2 · The pipeline of ${repo}](#part-2--the-pipeline-of-${repo.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-')})`,
     '- [Part 3 · The graph](#part-3--the-graph)', ''];
-  general(L);
+  general(L, WORDS[forge] ? forge : 'github');
   specific(L, contract, { repo, kind, own });
   L.push('## Part 3 · The graph', '',
     'Every box is a job (one machine), its steps from left to right; an arrow means “waits for”. Dashed: skipped, or reported without stopping the pipeline.', '',
     '```mermaid', pipelineMermaid(contract), '```', '',
     'Blue: checks · orange: security · green: deliveries · purple: documentation.', '');
-  return `${L.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
+  return `${forForge(L.join('\n'), forge).replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 }
 /** missing | current | outdated (written by Corral, or by an earlier `corral ci docs`) | unmanaged (written by hand). */
 export function inspectCiDocs(text, wanted) {

@@ -1,0 +1,23 @@
+
+docs:
+  stage: verify
+  needs: [integrity]
+  image: node:22-bookworm
+  script:
+@DOCS_STEP@
+  artifacts:
+    paths: [public]
+    expire_in: 1 week
+
+pages:
+  # every tag publishes the site on GitLab Pages, after the delivery, prereleases included
+  stage: release
+  needs: [docs, deliver]
+  image: alpine:3.20
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - '[ -d public ] || { echo "ERROR the docs step of ci/ci.yml must leave the site in public/ (ci/lib/docs-site does)"; exit 1; }'
+    - echo "the site of $CI_COMMIT_TAG is published on GitLab Pages"
+  artifacts:
+    paths: [public]

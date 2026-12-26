@@ -113,7 +113,7 @@ They run in this order. An **optional** step exists only when a project declares
 #### Rules
 
 - A step name must be one of the steps above; any other key is refused. `access`, `workflows`, `db`, `codegen`, `codeql`, `deps`, `vulns`, `deliver` and `docs` are optional: they are never proposed, and exist only when declared (corral ci add &lt;name>).
-- `deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It is generated for GitHub (and Gitea / Forgejo) workflows. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.
+- `deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It works on every forge. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.
 - Untrusted GitHub expressions (event data, branch name, actor, inputs) are refused in run and args: pass them through env.
 - The commands are written into .github/workflows/release.yml (or .gitlab-ci.yml); after editing, run corral ci sync, otherwise the pipeline’s integrity check and `corral release doctor` report the difference.
 
@@ -165,35 +165,35 @@ In the last commit message, or in the title of the pull request:
 
 | Name | Step | Forges | What it does |
 | --- | --- | --- | --- |
-| `actionlint` | `workflows` | github | Workflow files (actionlint) |
-| `cloudflare-pages` | `deliver` | github, gitlab | Cloudflare Pages deployment |
-| `cloudflare-workers` | `deliver` | github, gitlab | Cloudflare Workers deployment (wrangler) |
+| `actionlint` | `workflows` | github, gitlab, gitea, forgejo | Workflow files (actionlint) |
+| `cloudflare-pages` | `deliver` | github, gitlab, gitea, forgejo | Cloudflare Pages deployment |
+| `cloudflare-workers` | `deliver` | github, gitlab, gitea, forgejo | Cloudflare Workers deployment (wrangler) |
 | `codeql` | `codeql` | github | Deep static analysis (CodeQL) |
-| `crates-publish` | `deliver` | github, gitlab | crates.io |
+| `crates-publish` | `deliver` | github, gitlab, gitea, forgejo | crates.io |
 | `dependency-review` | `deps` | github | Dependency review of a pull request |
-| `docker-build` | `build` | github, gitlab | Docker image builds (nothing published) |
-| `docker-push-ghcr` | `deliver` | github, gitlab | Docker image published to ghcr.io |
-| `docs-site` | `docs` | github | Documentation site (build, then GitHub Pages) |
-| `drizzle-drift` | `codegen` | github, gitlab | Drizzle: migrations in step with the schema |
-| `expo-eas-build` | `deliver` | github | Expo builds for Android and iOS (EAS Build) |
-| `expo-eas-update` | `deliver` | github | Expo over-the-air update (EAS Update) |
-| `expo-web` | `deliver` | github | Expo web export and EAS Hosting deployment |
-| `git-auth` | `access` | github | Read access to private git dependencies |
-| `go-proxy` | `deliver` | github, gitlab | Go module proxy |
-| `node-install` | `install` | github, gitlab | Node.js install (environment kept between pipelines, GitHub Packages, git fallback) |
-| `npm-publish` | `deliver` | github, gitlab | npm, public package with provenance |
-| `npm-publish-private` | `deliver` | github, gitlab | Private npm publication (npmjs) |
-| `npm-update-scoped` | `update` | github, gitlab | Update chosen dependencies, by release channel (pattern) |
-| `protect-js` | `protect` | github, gitlab | Code protection (JavaScript obfuscation) |
-| `publish-github-packages` | `deliver` | github | Private npm publication (GitHub Packages) |
-| `pypi-publish` | `deliver` | github, gitlab | PyPI (trusted publishing) |
-| `sbom` | `sbom` | github, gitlab | Software bill of materials (Syft) |
-| `secrets` | `secrets` | github, gitlab | Secret scan (gitleaks) |
-| `semgrep` | `sast` | github, gitlab | Static analysis (Semgrep) |
-| `supabase-db` | `db` | github | Supabase database (migrations, lint, pgTAP, types) |
-| `supabase-deploy` | `deliver` | github | Supabase deployment (migrations and Edge Functions) |
-| `trivy` | `vulns` | github, gitlab | Vulnerabilities, secrets and misconfigurations (Trivy) |
-| `vscode-marketplace` | `deliver` | github, gitlab | VS Code extension: Marketplace and Open VSX |
+| `docker-build` | `build` | github, gitlab, gitea, forgejo | Docker image builds (nothing published) |
+| `docker-push-ghcr` | `deliver` | github, gitlab, gitea, forgejo | Docker image published to ghcr.io |
+| `docs-site` | `docs` | github, gitlab, gitea, forgejo | Documentation site (build, then GitHub Pages) |
+| `drizzle-drift` | `codegen` | github, gitlab, gitea, forgejo | Drizzle: migrations in step with the schema |
+| `expo-eas-build` | `deliver` | github, gitlab, gitea, forgejo | Expo builds for Android and iOS (EAS Build) |
+| `expo-eas-update` | `deliver` | github, gitlab, gitea, forgejo | Expo over-the-air update (EAS Update) |
+| `expo-web` | `deliver` | github, gitlab, gitea, forgejo | Expo web export and EAS Hosting deployment |
+| `git-auth` | `access` | github, gitlab, gitea, forgejo | Read access to private git dependencies |
+| `go-proxy` | `deliver` | github, gitlab, gitea, forgejo | Go module proxy |
+| `node-install` | `install` | github, gitlab, gitea, forgejo | Node.js install (environment kept between pipelines, GitHub Packages, git fallback) |
+| `npm-publish` | `deliver` | github, gitlab, gitea, forgejo | npm, public package with provenance |
+| `npm-publish-private` | `deliver` | github, gitlab, gitea, forgejo | Private npm publication (npmjs) |
+| `npm-update-scoped` | `update` | github, gitlab, gitea, forgejo | Update chosen dependencies, by release channel (pattern) |
+| `protect-js` | `protect` | github, gitlab, gitea, forgejo | Code protection (JavaScript obfuscation) |
+| `publish-github-packages` | `deliver` | github, gitlab, gitea, forgejo | Private npm publication (GitHub Packages) |
+| `pypi-publish` | `deliver` | github, gitlab, gitea, forgejo | PyPI (trusted publishing) |
+| `sbom` | `sbom` | github, gitlab, gitea, forgejo | Software bill of materials (Syft) |
+| `secrets` | `secrets` | github, gitlab, gitea, forgejo | Secret scan (gitleaks) |
+| `semgrep` | `sast` | github, gitlab, gitea, forgejo | Static analysis (Semgrep) |
+| `supabase-db` | `db` | github, gitlab, gitea, forgejo | Supabase database (migrations, lint, pgTAP, types) |
+| `supabase-deploy` | `deliver` | github, gitlab, gitea, forgejo | Supabase deployment (migrations and Edge Functions) |
+| `trivy` | `vulns` | github, gitlab, gitea, forgejo | Vulnerabilities, secrets and misconfigurations (Trivy) |
+| `vscode-marketplace` | `deliver` | github, gitlab, gitea, forgejo | VS Code extension: Marketplace and Open VSX |
 
 <details>
 <summary><code>actionlint</code> · Workflow files (actionlint)</summary>

@@ -19,8 +19,13 @@
       if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$version is not major.minor.patch: nothing is published"; exit 0; fi
       pre=(); [ "${RELEASE_CHANNEL:-latest}" != "latest" ] && pre=(--pre-release)
       deps=(--no-dependencies); [ "${INPUT_DEPENDENCIES:-false}" = true ] && deps=()
-      vsix="$CI_PROJECT_DIR/$name-$version.vsix"
+      vsix="$(mktemp -d)/$name-$version.vsix"
       npx --yes "@vscode/vsce@$vsce_v" package "${deps[@]}" "${pre[@]}" --out "$vsix"
+      # the files of the release (attached by the release job of the pipeline): the .vsix and the sources
+      if [ "${INPUT_ASSETS:-true}" = true ]; then
+        mkdir -p "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets"; cp "$vsix" "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets/"
+        git archive --format=tar.gz --prefix="$name-$version/" -o "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || true
+      fi
       # GitLab: Marketplace Trusted Publishing is GitHub and Azure Pipelines only, a token (CI/CD variable VSCE_PAT) is needed here
       if [[ ",$registries," == *",marketplace,"* ]]; then
         if [ -n "${VSCE_PAT:-}" ]; then npx --yes "@vscode/vsce@$vsce_v" publish --packagePath "$vsix" "${pre[@]}" --skip-duplicate -p "$VSCE_PAT" || { [ "${INPUT_REQUIRED:-false}" = true ] && exit 1; echo "WARNING: Marketplace refused VSCE_PAT, skipped"; }; else echo "Marketplace skipped: no VSCE_PAT (Trusted Publishing is not available on GitLab)"; fi
@@ -28,6 +33,3 @@
       if [[ ",$registries," == *",openvsx,"* ]]; then
         if [ -n "${OVSX_PAT:-}" ]; then npx --yes "ovsx@$ovsx_v" publish "$vsix" "${pre[@]}" --skip-duplicate -p "$OVSX_PAT" || { [ "${INPUT_REQUIRED:-false}" = true ] && exit 1; echo "WARNING: Open VSX refused OVSX_PAT (namespace created?), skipped"; }; else echo "Open VSX skipped: no OVSX_PAT"; fi
       fi
-  artifacts:
-    paths:
-      - "*.vsix"

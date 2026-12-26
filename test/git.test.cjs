@@ -35,7 +35,7 @@ test('GitHub reads are explicitly scoped to origin', async () => {
 });
 test('refuses GitHub operations on unsupported remotes', async () => {
   const g = createGit({run: async () => 'https://gitlab.example.com/team/project.git'});
-  await assert.rejects(g.issues('/repo'), /requires a GitHub origin/);
+  await assert.rejects(g.issues('/repo'), /needs a github.com origin/);
 });
 
 test('publishes a SemVer draft only after checking its state on the origin repository', async () => {

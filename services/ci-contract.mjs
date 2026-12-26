@@ -496,7 +496,7 @@ export function contractSchema() {
         ],
         rules: [
             'A step name must be one of the steps above; any other key is refused. `access`, `workflows`, `db`, `codegen`, `codeql`, `deps`, `vulns`, `deliver` and `docs` are optional: they are never proposed, and exist only when declared (corral ci add <name>).',
-            '`deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It is generated for GitHub (and Gitea / Forgejo) workflows. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.',
+            '`deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It works on every forge. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.',
             'Untrusted GitHub expressions (event data, branch name, actor, inputs) are refused in run and args: pass them through env.',
             'The commands are written into .github/workflows/release.yml (or .gitlab-ci.yml); after editing, run corral ci sync, otherwise the pipeline’s integrity check and `corral release doctor` report the difference.',
         ],
@@ -594,7 +594,31 @@ export function renderStep(id, s) {
  * in package.json, the lock file, the sources... Not on a tag, a pull request from a fork or a Dependabot run (a read-only token):
  * there the log says to apply it by hand. CORRAL_APPLY_FIXES=false (a variable of the repository) keeps the old behaviour.
  */
-export function repairScript(id, check, fix, first) {
+/** The same on GitLab: pushed with CORRAL_PUSH_TOKEN (the token of a job cannot push), the merge request opened by the push itself. */
+const GITLAB_APPLY = (id) => [
+    `id=${id}; corral_d=$1`,
+    'manual() { echo "WARNING: $id repaired in the runner only ($1): apply it in your branch (corral code fix) and commit"; exit 0; }',
+    '[ -n "${GITLAB_CI:-}" ] || manual "not on GitLab CI"',
+    '[ "${CORRAL_APPLY_FIXES:-true}" != "false" ] || manual "CORRAL_APPLY_FIXES=false"',
+    'git status --porcelain --untracked-files=all | sort > "$corral_d/after"',
+    'files=$(comm -13 "$corral_d/before" "$corral_d/after" | cut -c4- | sed \'s/^"//;s/"$//\' | sed \'s/.* -> //\' | sort -u)',
+    '[ -n "$files" ] || exit 0',
+    'if [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then',
+    '  base="$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"; [ "$CI_MERGE_REQUEST_SOURCE_PROJECT_ID" = "$CI_PROJECT_ID" ] || manual "merge request from a fork"',
+    'elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then base="$CI_COMMIT_BRANCH"; else manual "on a tag"; fi',
+    'case "$base" in corral/fix/*) manual "already a branch of repairs" ;; esac',
+    '[ -n "${CORRAL_PUSH_TOKEN:-}" ] || manual "CORRAL_PUSH_TOKEN is not set: a project access token with write_repository lets the pipeline propose its repairs"',
+    'branch="corral/fix/$base"',
+    'git config user.name "Corral pipeline"',
+    'git config user.email "release@corral.invalid"',
+    'printf \'%s\\n\' "$files" | while IFS= read -r f; do git add -A -- "$f"; done',
+    'git diff --cached --quiet && exit 0',
+    'git commit -q -m "fix($id): applied by the pipeline" -m "The step $id failed on $CI_COMMIT_SHORT_SHA; its fix (ci/ci.yml) repaired it and the check passed again. Files: $(printf \'%s \' $files)"',
+    'if git push -q -f -o merge_request.create -o "merge_request.target=$base" -o "merge_request.title=fix: repairs of the pipeline on $base" "$CI_SERVER_PROTOCOL://oauth2:$CORRAL_PUSH_TOKEN@$CI_SERVER_HOST:$CI_SERVER_PORT/$CI_PROJECT_PATH.git" "HEAD:refs/heads/$branch" 2>"$corral_d/push.err"; then',
+    '  echo "$id repaired: merge request from $branch into $base ($CI_PROJECT_URL/-/merge_requests?source_branch=$branch)"',
+    'else echo "WARNING: $id repaired, but the branch $branch could not be pushed: CORRAL_PUSH_TOKEN needs write_repository"; fi',
+];
+export function repairScript(id, check, fix, first, forge = 'github') {
     const d = `CORRAL_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
     const runFix = ['git status --porcelain --untracked-files=all | sort > "$corral_d/before"', 'bash -e "$corral_d/fix.sh"', 'git --no-pager diff --stat || true'];
     return [
@@ -602,6 +626,7 @@ export function repairScript(id, check, fix, first) {
         `cat > "$corral_d/check.sh" <<'${d}_CHECK'`, ...check.replace(/\n+$/, '').split('\n'), `${d}_CHECK`,
         `cat > "$corral_d/fix.sh" <<'${d}_FIX'`, ...fix.replace(/\n+$/, '').split('\n'), `${d}_FIX`,
         `cat > "$corral_d/apply.sh" <<'${d}_APPLY'`,
+        ...(forge === 'gitlab' ? GITLAB_APPLY(id) : [
         `id=${id}; corral_d=$1`,
         'manual() { echo "::warning title=$id::repaired in the runner only ($1): apply it in your branch (corral code fix) and commit"; exit 0; }',
         '[ -n "${GITHUB_ACTIONS:-}" ] || manual "not on GitHub Actions"',
@@ -632,12 +657,13 @@ export function repairScript(id, check, fix, first) {
         '  echo "::warning title=$id::repaired and pushed to $branch; open the pull request: $url ($(head -n1 "$corral_d/pr.err" 2>/dev/null))"',
         'fi',
         'echo "- **$id** repaired: \\`$branch\\` ([compare]($url))" >> "$GITHUB_STEP_SUMMARY"',
+        ]),
         `${d}_APPLY`,
         ...(first
             ? [...runFix, 'bash -e "$corral_d/check.sh"', 'bash "$corral_d/apply.sh" "$corral_d" || true']
             : [
                 'if ! bash -e "$corral_d/check.sh"; then',
-                `  echo "::warning title=${id}::the check failed: applying the fix, then checking again"`,
+                `  echo "${forge === 'gitlab' ? `WARNING: ${id}: ` : `::warning title=${id}::`}the check failed: applying the fix, then checking again"`,
                 ...runFix.map((l) => '  ' + l),
                 '  bash -e "$corral_d/check.sh"',
                 '  bash "$corral_d/apply.sh" "$corral_d" || true',
@@ -692,7 +718,21 @@ export const renderInstall = (contract) => [...(active(contract, 'access') ? ren
 export const renderBuild = (contract) => renderStep('build', contract.steps.build).join('\n');
 // --- rendering (GitLab CI) ----------------------------------------------------------------
 const libName = (use) => String(use).replace(/^ci\/lib\//, '');
-const inputVars = (withMap = {}) => Object.entries(withMap).map(([k, v]) => `    INPUT_${k.toUpperCase().replace(/-/g, '_')}: ${scalar(v)}`);
+/** What a contract may read of the run, as GitLab says it. */
+const GL_CONTEXT = { 'github.token': 'CI_JOB_TOKEN', 'github.ref_name': 'CI_COMMIT_REF_NAME', 'github.sha': 'CI_COMMIT_SHA', 'github.repository': 'CI_PROJECT_PATH', 'github.repository_owner': 'CI_PROJECT_NAMESPACE', 'github.event.repository.name': 'CI_PROJECT_NAME', 'github.actor': 'GITLAB_USER_LOGIN', 'github.run_id': 'CI_PIPELINE_ID', 'github.run_number': 'CI_PIPELINE_IID', 'github.server_url': 'CI_SERVER_URL', 'github.workspace': 'CI_PROJECT_DIR' };
+/** `${{ secrets.X }}`, `${{ vars.X || 'text' }}`, `${{ github.sha }}`: secrets and variables are both CI/CD variables on GitLab. */
+export const glExpr = (text) => String(text).replace(/\$\{\{\s*(.*?)\s*\}\}/g, (all, e) => {
+    const [first, ...rest] = e.split('||').map((x) => x.trim());
+    const name = (x) => /^(?:secrets|vars|env)\.([A-Za-z_]\w*)$/.exec(x)?.[1] ?? GL_CONTEXT[x];
+    const v = name(first);
+    const other = rest.map((x) => (/^'[^']*'$/.test(x) ? x.slice(1, -1) : name(x) ? `$${name(x)}` : null));
+    if (!v || other.includes(null) || other.length > 1)
+        throw new Error(`ci/ci.yml: ${all} has no equivalent on GitLab: use a CI/CD variable (\${{ vars.NAME }}) or a command`);
+    return other.length ? `\${${v}:-${other[0]}}` : `\${${v}}`;
+});
+const inputVars = (withMap = {}) => Object.entries(withMap).map(([k, v]) => `    INPUT_${k.toUpperCase().replace(/-/g, '_')}: ${scalar(typeof v === 'string' ? glExpr(v) : v)}`);
+/** The inputs of the sub-workflow before, in the same job, are not the ones of this one. */
+const FRESH = "unset $(set | sed -n 's/^\\(INPUT_[A-Z0-9_]*\\)=.*/\\1/p')";
 /**
  * One step as items of a GitLab `script:` list (4 spaces). A sub-workflow (`use`) contributes the script of its hidden job
  * `.lib-<name>` through !reference: its image and variables belong to the job, so a verify-stage `use` runs in the verify image.
@@ -704,8 +744,8 @@ export function renderStepGitlab(id, s) {
         return [`    # ${id}: skipped: ${String(s.skip).replace(/\s+/g, ' ')}`];
     // the inputs of a sub-workflow reach its script as INPUT_<NAME> (the same shell runs every line of a job's script)
     if (s.use !== undefined) {
-        const vars = [...Object.entries(s.with ?? {}).map(([k, v]) => `export INPUT_${k.toUpperCase().replace(/-/g, '_')}=${JSON.stringify(String(v).replace(/\$\{\{\s*(?:secrets|vars)\.([A-Z0-9_]+)\s*\}\}/g, '$$$1'))}`), ...Object.entries(s.env ?? {}).map(([k, v]) => `export ${k}=${JSON.stringify(String(v))}`)];
-        return [...(vars.length ? ['    - |', ...vars.map((l) => `      ${l}`)] : []), `    - !reference [.lib-${libName(s.use)}, script]`];
+        const vars = [...Object.entries(s.with ?? {}).map(([k, v]) => `export INPUT_${k.toUpperCase().replace(/-/g, '_')}=${JSON.stringify(glExpr(v))}`), ...Object.entries(s.env ?? {}).map(([k, v]) => `export ${k}=${JSON.stringify(glExpr(v))}`)];
+        return ['    - |', `      ${FRESH}`, ...vars.map((l) => `      ${l}`), `    - !reference [.lib-${libName(s.use)}, script]`];
     }
     let cmd;
     if (s.script !== undefined) {
@@ -713,9 +753,10 @@ export function renderStepGitlab(id, s) {
     }
     else
         cmd = s.run ?? '';
-    const exports = Object.entries(s.env ?? {}).map(([k, v]) => `export ${k}=${JSON.stringify(v)}`);
-    const body = [...exports, ...(s.fix !== undefined ? repairScript(id, cmd, s.fix, s['fix-first'] === true) : cmd.replace(/\n+$/, '')).split('\n')];
-    const lines = s.blocking === false ? ['(', ...body, `) || echo "WARNING: ${id} failed, and it is not blocking"`] : body;
+    const exports = Object.entries(s.env ?? {}).map(([k, v]) => `export ${k}=${JSON.stringify(glExpr(v))}`);
+    const body = [...exports, ...(s.fix !== undefined ? repairScript(id, cmd, s.fix, s['fix-first'] === true, 'gitlab') : glExpr(cmd).replace(/\n+$/, '')).split('\n')];
+    // each step in its own shell, as on the other forges: a `cd` or a `set` stays in it
+    const lines = s.blocking === false ? ['set +e', '(', 'set -e', ...body, ')', `corral_rc=$?; set -e; if [ "$corral_rc" -ne 0 ]; then echo "WARNING: ${id} failed, and it is not blocking"; fi`] : ['(', 'set -e', ...body, ')'];
     return ['    - |', ...lines.map((l) => `      ${l}`)];
 }
 export const renderInstallGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('install', contract.steps.install), ...(active(contract, 'update') ? renderStepGitlab('update', contract.steps.update) : [])].join('\n');
@@ -729,6 +770,9 @@ export function renderVerifyStepsGitlab(contract) {
         lines.push('    - \'echo "WARNING: ci/ci.yml declares no check: nothing proves this code fit to ship"\'');
     return lines.join('\n');
 }
+export const renderDeliverGitlab = (contract) => (active(contract, 'deliver') ? renderStepGitlab('deliver', contract.steps.deliver).join('\n') : '');
+export const renderProtectGitlab = (contract) => (active(contract, 'protect') ? renderStepGitlab('protect', contract.steps.protect).join('\n') : '');
+export const renderDocsStepGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('docs', contract.steps.docs)].join('\n');
 /** The ids of the sub-workflows a GitLab pipeline must `include` (all the steps that use one). */
 export const gitlabIncludes = (contract) => [...new Set(legsOfAll(contract).flatMap((st) => Object.values(st)).filter((s) => s?.use !== undefined).map((s) => libName(s.use)))]
     .map((n) => `  - local: ci/lib/${n}/gitlab.yml`);
@@ -755,7 +799,7 @@ export function renderSecurityJobsGitlab(contract) {
                 if (!vars.length)
                     out.push('  variables:');
                 for (const [k, v] of Object.entries(s.env))
-                    out.push(`    ${k}: ${scalar(v)}`);
+                    out.push(`    ${k}: ${scalar(typeof v === 'string' ? glExpr(v) : v)}`);
             }
         }
         else {

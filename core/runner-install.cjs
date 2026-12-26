@@ -184,7 +184,7 @@ function runnerCommands(forge, origin, platform = process.platform) {
   const prefix = win ? '.\\' : './';
   if (forge === 'github') {
     return {
-      register: prefix + (win ? 'config.cmd' : 'config.sh') + ' --url https://github.com/' + origin.org + '/' + origin.repo,
+      register: prefix + (win ? 'config.cmd' : 'config.sh') + ' --url https://' + origin.host + '/' + origin.org + '/' + origin.repo,
       start: prefix + (win ? 'run.cmd' : 'run.sh'),
     };
   }

@@ -6,12 +6,21 @@
  *    other repositories, to route runners): a key the workflows read outside an environment job goes there;
  *  - organization: shared by several repositories; asked for explicitly, and offered only where GitHub allows it
  *    (organization secrets and variables reach private repositories on paid plans only);
+ *  - Gitea and Forgejo have no environments: the value of one is the key with its name after it (NPM_TOKEN__STAGING), which
+ *    their pipeline reads first; `scopedKey` and `unscoped` go from one form to the other;
  *  - Dependabot: a separate store, read by Dependabot only (its updates and the checks of its pull requests); a secret
  *    named in .github/dependabot.yml goes there as well.
  * `refsOf` reads the workflows and dependabot.yml; `plan` decides from the entries of the vault and those references.
  */
 
 const REF = /\$\{\{[^}]*?\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g;
+
+// `(secrets[format('X__{0}', …)] || secrets.X)` and `(secrets.X__STAGING || secrets.X)` are one reference: X
+const plainRefs = line => line.replace(/\b(?:secrets|vars)(?:\[format\('+[A-Z][A-Z0-9_]*__\{0\}'+,[^\]]*\]|\.[A-Z][A-Z0-9_]*__[A-Z0-9_]+) \|\| /g, '');
+const SCOPED = /^([A-Z][A-Z0-9_]*?)__(STAGING|PRODUCTION)$/;
+const scopedKey = (key, environment) => (environment ? key + '__' + environment.toUpperCase().replace(/[^A-Z0-9]+/g, '_') : key);
+/** { key, environment } of a name as it is kept on Gitea and Forgejo. */
+const unscoped = name => { const m = SCOPED.exec(name); return m ? { key: m[1], environment: m[2].toLowerCase() } : { key: name, environment: '' }; };
 
 /** The secrets and variables the workflows read: { name: { kind, inEnvJob, outsideEnvJob } }, and those of dependabot.yml. */
 function refsOf({ workflows = [], dependabot = '' } = {}) {
@@ -26,10 +35,10 @@ function refsOf({ workflows = [], dependabot = '' } = {}) {
       if (inJobs && /^\S/.test(line)) inJobs = false;
       const head = inJobs && /^ {2}([\w-]+):\s*$/.exec(line);
       if (head) { job = { lines: [], env: false }; jobs.push(job); continue; }
-      if (job && inJobs) { job.lines.push(line); if (/^ {4}environment:/.test(line)) job.env = true; continue; }
+      if (job && inJobs) { job.lines.push(line); if (/^ {4}environment:/.test(line) || /\b(?:secrets|vars)(?:\[format\('+[A-Z][A-Z0-9_]*__\{0\}|\.[A-Z][A-Z0-9_]*__(?:STAGING|PRODUCTION)\b)/.test(line)) job.env = true; continue; }
       jobs.push({ lines: [line], env: false });
     }
-    for (const j of jobs) for (const l of j.lines) for (const m of l.matchAll(REF)) {
+    for (const j of jobs) for (const l of j.lines) for (const m of plainRefs(l).matchAll(REF)) {
       const u = used[m[2]] ||= { kind: m[1] === 'secrets' ? 'secret' : 'variable', inEnvJob: false, outsideEnvJob: false, dependabot: false };
       if (j.env) u.inEnvJob = true; else u.outsideEnvJob = true;
     }
@@ -64,7 +73,7 @@ function plan({ rows = [], others = {}, refs = {}, env = 'prod' } = {}) {
     return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, referenced: !!ref, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
   });
   const have = new Set(rows.map(r => r.key));
-  const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !/^(CORRAL_RUNS_ON)$/.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
+  const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !/^(CORRAL_(RUNS_ON|PAGES_BRANCH|REGISTRY)|REGISTRY_(USER|TOKEN))$/.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
   return { entries, missing };
 }
 
@@ -74,4 +83,4 @@ function orgLevelAllowed({ visibility, plan: orgPlan } = {}) {
   return !!orgPlan && orgPlan !== 'free';
 }
 
-module.exports = { refsOf, plan, orgLevelAllowed, ENV_OF };
+module.exports = { scopedKey, unscoped, refsOf, plan, orgLevelAllowed, ENV_OF };

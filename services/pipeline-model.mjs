@@ -13,8 +13,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KINDS } from './release-kinds.mjs';
 import { libMeta } from './ci-lib.mjs';
-import { STEPS, deliverSummary, flatten, renderStep, renderStepGitlab, trackContract, trackNames } from './ci-contract.mjs';
-import { gitlabIncludes, hasSecurity, renderBuild, renderBuildGitlab, hasDocs, renderDeliver, renderDocsStep, deliverEnvironment, renderInstall, renderInstallGitlab, renderSecurityJobsGitlab, renderSecuritySteps, renderVerifySteps, renderVerifyStepsGitlab } from './ci-contract.mjs';
+import { CHANNELS } from './ci/steps.mjs';
+import { WORKFLOW_FILE, enterprisePipeline, giteaPipeline, isGithubCom, kindOverrides } from './pipeline-forges.mjs';
+import { STEPS, deliverSummary, flatten, renderStep, trackContract, trackNames } from './ci-contract.mjs';
+import { renderDeliverGitlab, renderDocsStepGitlab, renderProtectGitlab, gitlabIncludes, hasSecurity, renderBuild, renderBuildGitlab, hasDocs, renderDeliver, renderDocsStep, deliverEnvironment, renderInstall, renderInstallGitlab, renderSecurityJobsGitlab, renderSecuritySteps, renderVerifySteps, renderVerifyStepsGitlab } from './ci-contract.mjs';
 export const PIPELINE_VERSION = 4;
 export const PIPELINE_FILE = '.github/workflows/release.yml';
 export const PIPELINE_NAME = 'release.yml';
@@ -40,18 +42,19 @@ function sections(text) {
 }
 const lines_ = (...parts) => parts.filter(Boolean).join('\n');
 /** `contract` (parsed ci/ci.yml) replaces the built-in install / verify / build steps of the kind; null keeps the built-in model. */
-function body(kind0, contract0 = null) {
+function body(kind0, contract0 = null, where = {}) {
     // a declared kind wins over the detected one; a single track is the plain pipeline
     const kind = contract0?.kind ?? kind0;
     // version 3 with several tracks: one verify and one deliver job per track, each after the previous one
     if (contract0?.stages && contract0.stages.length > 1)
-        return composeStages(kind0, contract0);
+        return composeStages(kind0, contract0, where);
     const v2 = (contract0?.version ?? 0) >= 2;
     const nothingToDeliver = v2 && deliverSummary(contract0).skipped;
     const contract = flatten(contract0);
     if (!Object.hasOwn(KINDS, kind))
         throw new Error(`unknown pipeline kind: ${kind}`);
-    const k = sections(read(`${kind}.yml`));
+    // anywhere but on github.com, the delivery of the kind is the one of data/pipeline-forge/kinds.yml
+    const k = { ...sections(read(`${kind}.yml`)), ...(where.elsewhere ? kindOverrides(kind, where) : {}) };
     const lang = KINDS[kind].codeql;
     const legacy = {
         setup: k.setup ?? lines_(k.toolchain, k.install),
@@ -201,9 +204,9 @@ const setNeeds = (lines, needs) => lines.map((l) => (/^ {4}needs: /.test(l) ? ` 
  * order: verify-<track> after the previous verify, deliver-<track> after the previous delivery (the first after the security job and
  * every verify), each with the GitHub release step (created once, files attached by each). The security and docs jobs (from the first track) run once.
  */
-function composeStages(kind, c) {
+function composeStages(kind, c, where) {
     const stages = c.stages;
-    const parts = stages.map((st) => splitJobs(body(kind, { ...c, stages: undefined, steps: st.steps, tracks: st.lanes })));
+    const parts = stages.map((st) => splitJobs(body(kind, { ...c, stages: undefined, steps: st.steps, tracks: st.lanes }, where)));
     const [head, first] = parts[0];
     const job = (i, name) => parts[i][1].find(([n]) => n === name)?.[1] ?? [];
     const has = (name) => first.some(([n]) => n === name);
@@ -284,9 +287,17 @@ function skipVerified(text) {
     }
     return out.join('\n');
 }
-export const renderPipeline = (kind = 'node', contract = null) => {
-    const b = routed(skipVerified(body(kind, contract)));
-    return `# corral-pipeline v${PIPELINE_VERSION} kind:${contract?.kind ?? kind}${contract ? ` ci:${contract.fp}` : ''} sha256:${fingerprint(b)}\n${b}`;
+const stamped = (b, kind, contract) => `# corral-pipeline v${PIPELINE_VERSION} kind:${contract?.kind ?? kind}${contract ? ` ci:${contract.fp}` : ''} sha256:${fingerprint(b)}\n${b}`;
+/** `where`: { host } of the repository; a host that is not github.com is a GitHub Enterprise Server. */
+export const renderPipeline = (kind = 'node', contract = null, where = {}) => {
+    if (isGithubCom(where.host))
+        return stamped(routed(skipVerified(body(kind, contract))), kind, contract);
+    return stamped(enterprisePipeline(routed(skipVerified(body(kind, contract, { elsewhere: true, host: `containers.${where.host}` }))), where.host), kind, contract);
+};
+/** Gitea and Forgejo: the same jobs, written with what these forges have (services/pipeline-forges.mjs). */
+export const renderGiteaPipeline = (forge) => (kind = 'node', contract = null, where = {}) => {
+    const text = skipVerified(body(kind, contract, { elsewhere: true, host: where.host }));
+    return stamped(giteaPipeline(text, forge, { env: deliverEnvironment(contract) }), kind, contract);
 };
 // --- GitLab CI -----------------------------------------------------------------------------------------------------------
 // The same model for GitLab: ONE .gitlab-ci.yml per kind, stamped with its own fingerprint, with the same jobs in the same
@@ -294,6 +305,15 @@ export const renderPipeline = (kind = 'node', contract = null) => {
 export const GITLAB_PIPELINE_FILE = '.gitlab-ci.yml';
 const GL_DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'pipeline-gitlab');
 const glRead = (f) => readFileSync(join(GL_DATA, f), 'utf8').replace(/\r\n/g, '\n');
+/** The keys of a job from two sources: `variables:` and `services:` are merged, a key is never written twice. */
+function jobKeys(a, b) {
+    const read = (t) => { const m = new Map(); let cur; for (const l of String(t ?? '').split('\n').filter(Boolean)) { const k = /^ {2}(\w+):(.*)$/.exec(l); if (k) m.set(cur = k[1], k[2].trim() ? [`    ${k[2].trim()}`] : []); else m.get(cur).push(l); } return m; };
+    const one = read(a);
+    const two = read(b);
+    const list = (ls) => ls.flatMap((l) => (/^ {4}\[.*\]$/.test(l) ? l.trim().slice(1, -1).split(',').map((x) => `    - ${x.trim()}`) : [l]));
+    for (const [k, v] of two) one.set(k, one.has(k) ? [...list(one.get(k)), ...list(v)] : v);
+    return [...one].map(([k, v]) => (v.length === 1 && /^ {4}[[{]/.test(v[0]) ? `  ${k}: ${v[0].trim()}` : [`  ${k}:`, ...v].join('\n'))).join('\n');
+}
 function gitlabBody(kind0, contract = null) {
     const kind = contract?.kind ?? kind0;
     if (!Object.hasOwn(KINDS, kind))
@@ -303,8 +323,13 @@ function gitlabBody(kind0, contract = null) {
         return composeGitlab(kind, contract);
     contract = flatten(contract);
     const k = sections(glRead(`${kind}.yml`));
-    const deliver = contract?.steps.deliver;
-    const pagesDelivery = deliver?.use?.replace(/^ci\/lib\//, '') === 'cloudflare-pages';
+    // a delivery that publishes built files (Cloudflare, a site): installed and built first, whatever the kind
+    const pagesDelivery = !!(contract && libMeta(contract.steps.deliver?.use?.replace(/^ci\/lib\//, ''))?.prebuilt);
+    const delivery = contract ? renderDeliverGitlab(contract) : '';
+    const denv = deliverEnvironment(contract);
+    const channelEnvs = denv.expression ? CHANNELS.filter((x) => x !== 'latest').map((ch) => [ch, contract.environments[ch] ?? contract.environments.latest ?? 'production']) : [];
+    const docs = contract && hasDocs(contract);
+    const runtime = contract?.runtimes?.length ? { node: ['NODE', 'node'], python: ['PYTHON', 'python'], go: ['GO', 'golang'], rust: ['RUST', 'rust'] }[kind] : null;
     const sec = contract ? renderSecurityJobsGitlab(contract) : { jobs: '', names: [] };
     const includes = contract ? gitlabIncludes(contract) : [];
     const legacy = {
@@ -318,13 +343,18 @@ function gitlabBody(kind0, contract = null) {
         stamp: k.stamp === undefined ? '' : lines_(k.stamp, k.stamp_build === undefined ? '' : renderBuildGitlab(contract)),
     } : { setup: k.setup ?? '', verify: k.verify ?? '', ...legacy };
     const vals = {
-        KIND: kind, VERIFY_HINT: k.verify_hint ?? '', DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitLab release are the delivery' : pagesDelivery ? 'Cloudflare Pages (ci/ci.yml)' : (k.deliver_hint ?? ''), IMAGE: contract?.image?.verify ?? k.image ?? 'ubuntu:24.04',
+        KIND: kind, VERIFY_HINT: k.verify_hint ?? '', DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitLab release are the delivery' : delivery ? 'the `deliver` step of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.deliver_hint ?? ''), IMAGE: contract?.image?.verify ?? (runtime ? `${runtime[1]}:$${runtime[0]}` : k.image) ?? 'ubuntu:24.04',
         DELIVER_IMAGE: contract?.image?.deliver ?? (pagesDelivery && kind === 'generic' ? 'node:22' : k.deliver_image ?? k.image ?? 'ubuntu:24.04'),
-        VERIFY_EXTRA: lines_(k.verify_extra, gitlabJobBlock(contract, 'verify')), SETUP: use.setup, VERIFY: use.verify,
-        DELIVER_EXTRA: lines_(pagesDelivery ? '' : k.deliver_extra, gitlabJobBlock(contract, 'deliver')),
+        VERIFY_EXTRA: jobKeys(runtime ? lines_(String(k.verify_extra ?? '').replace(/^ {2}parallel:\n(?: {4}.*\n?)*/m, ''), `  parallel:\n    matrix:\n      - ${runtime[0]}: [${contract.runtimes.map((v) => JSON.stringify(String(v))).join(', ')}]`) : k.verify_extra, gitlabJobBlock(contract, 'verify')), SETUP: use.setup, VERIFY: use.verify,
+        VERIFY_RULES: contract?.dependencies ? `  rules:\n    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == ${JSON.stringify(contract.dependencies.branch)}\n      allow_failure: true\n    - when: on_success` : '',
+        // the environment follows the channel of the tag: its CI/CD variables (scope of the environment) are the ones the delivery reads
+        TAG_ENVIRONMENTS: channelEnvs.length ? [...channelEnvs.map(([ch, e]) => `    - if: $CI_COMMIT_TAG =~ /-${ch}/\n      variables:\n        CORRAL_ENVIRONMENT: ${e}`), `    - if: $CI_COMMIT_TAG\n      variables:\n        CORRAL_ENVIRONMENT: ${contract.environments.latest ?? 'production'}`].join('\n') : '    - if: $CI_COMMIT_TAG',
+        ENVIRONMENT: channelEnvs.length ? '$CORRAL_ENVIRONMENT' : denv.value,
+        DOCS_JOBS: docs ? glRead('docs.yml').replace('@DOCS_STEP@', renderDocsStepGitlab(contract)).replace(/\n+$/, '') : '',
+        DELIVER_EXTRA: jobKeys(pagesDelivery ? '' : k.deliver_extra, gitlabJobBlock(contract, 'deliver')),
         DELIVER_SETUP: pagesDelivery ? renderInstallGitlab(contract) : use.deliverSetup,
         STAMP: pagesDelivery && k.stamp_build === undefined ? lines_(use.stamp, renderBuildGitlab(contract)) : use.stamp,
-        DELIVER: pagesDelivery ? renderStepGitlab('deliver', deliver).join('\n') : notPublishedGitlab(contract) || (k.deliver ?? ''),
+        DELIVER: lines_(contract ? renderProtectGitlab(contract) : '', delivery || notPublishedGitlab(contract) || (k.deliver ?? '')),
         INCLUDES: includes.length ? `include:\n${includes.join('\n')}` : '', INTEGRITY_CI: contract ? glRead('integrity-ci.yml').replace(/\n+$/, '') : '',
         STAGES: sec.names.length ? '[integrity, verify, security, deliver, release]' : '[integrity, verify, deliver, release]',
         SECURITY_JOBS: sec.jobs, DELIVER_NEEDS: `[${['verify', ...sec.names].join(', ')}]`,
@@ -389,8 +419,11 @@ function composeGitlab(kind, c) {
             legs.forEach((ls, i) => ls.forEach((_l, j) => out.push(...glNeeds(glRename(block(parts[i][j], 'deliver'), delivers[i][j]), i ? delivers[i - 1] : [...verifies.flat(), ...security]))));
         else if (key.startsWith('security-'))
             out.push(...glNeeds(lines, verifies.flat()));
+        else if (key === 'pages')
+            out.push(...glNeeds(lines, ['docs', ...delivers.flat()]));
         else if (key === 'release')
-            out.push(...glNeeds(lines, delivers[delivers.length - 1]));
+            // every delivery: the release attaches the files of each
+            out.push(...glNeeds(lines, delivers.flat()));
         else
             out.push(...lines);
     }
@@ -450,11 +483,14 @@ export const PIPELINE_ADVICE = {
 };
 /**
  * The pipeline of a forge: where the file lives, what it is called, how it is rendered and inspected.
- * GitHub and the forges that run GitHub Actions workflows (Gitea / Forgejo Actions read .github/workflows too) share the
- * GitHub model; GitLab has its own .gitlab-ci.yml model.
+ * Gitea and Forgejo run the GitHub model with their own release, tokens and registry (services/pipeline-forges.mjs);
+ * GitLab has its own .gitlab-ci.yml model.
  */
 export const PIPELINES = {
-    github: { id: 'github', file: PIPELINE_FILE, name: PIPELINE_NAME, label: 'GitHub Actions workflow', render: renderPipeline, inspect: (t, k, contract = null) => inspectPipeline(t, k, renderPipeline, contract) },
-    gitlab: { id: 'gitlab', file: GITLAB_PIPELINE_FILE, name: GITLAB_PIPELINE_FILE, label: 'GitLab CI pipeline', render: renderGitlabPipeline, inspect: (t, k, contract = null) => inspectPipeline(t, k, renderGitlabPipeline, contract) },
+    github: { id: 'github', file: PIPELINE_FILE, name: PIPELINE_NAME, label: 'GitHub Actions workflow', render: renderPipeline },
+    gitea: { id: 'gitea', file: WORKFLOW_FILE.gitea, name: PIPELINE_NAME, label: 'Gitea Actions workflow', render: renderGiteaPipeline('gitea') },
+    forgejo: { id: 'forgejo', file: WORKFLOW_FILE.forgejo, name: PIPELINE_NAME, label: 'Forgejo Actions workflow', render: renderGiteaPipeline('forgejo') },
+    gitlab: { id: 'gitlab', file: GITLAB_PIPELINE_FILE, name: GITLAB_PIPELINE_FILE, label: 'GitLab CI pipeline', render: renderGitlabPipeline },
 };
+for (const p of Object.values(PIPELINES)) p.inspect = (t, k, contract = null, where = {}) => inspectPipeline(t, k, (kind, c) => p.render(kind, c, where), contract);
 export const pipelineOf = (forgeId) => PIPELINES[forgeId] ?? PIPELINES.github;

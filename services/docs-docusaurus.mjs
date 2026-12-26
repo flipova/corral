@@ -222,7 +222,7 @@ const config: Config = {
       title: {{brandJson}},
 {{logoLine}}      items: [
         ...(i18n.locales.length > 1 ? [{ type: 'localeDropdown' as const, position: 'right' as const }] : []),
-        { href: 'https://github.com/{{org}}/{{repo}}', label: 'GitHub', position: 'right' as const },
+        { href: '{{repoUrl}}', label: '{{forgeName}}', position: 'right' as const },
       ],
     },
     footer: { style: 'dark', copyright: {{footerJson}} },
@@ -252,7 +252,7 @@ build
 `,
     'README.md': `# Documentation site
 
-[Docusaurus](https://docusaurus.io) site of {{name}}, published on GitHub Pages: {{url}}{{baseUrl}}
+[Docusaurus](https://docusaurus.io) site of {{name}}, published by the pipeline at {{url}}{{baseUrl}}
 
 It is **generated** from the public documents of \`documentation/\` :
 
@@ -307,7 +307,7 @@ export function docusaurusFiles(o) {
     }
     generated['src/css/brand.css'] = brandCss({ fontsCss: o.fontsCss, colors: o.colors, fonts: o.fonts, lang: srcLang });
     const vars = {
-        name: o.name, repo: o.repo, org: o.org, url, baseUrl, siteDir, branch: o.branch ?? 'main', slug: o.repo.replace(/[^a-z0-9]+/gi, '-').toLowerCase(),
+        name: o.name, repo: o.repo, org: o.org, repoUrl: o.repoUrl || `https://github.com/${o.org}/${o.repo}`, forgeName: !o.repoUrl || /^https:\/\/github\./.test(o.repoUrl) ? 'GitHub' : /gitlab/.test(o.repoUrl) ? 'GitLab' : /^https:\/\/codeberg\.org/.test(o.repoUrl) ? 'Codeberg' : 'Source', url, baseUrl, siteDir, branch: o.branch ?? 'main', slug: o.repo.replace(/[^a-z0-9]+/gi, '-').toLowerCase(),
         titleJson: q(`${o.name}: documentation`), taglineJson: q(o.description ?? ''), brandJson: q(o.name),
         footerJson: q(`${o.org} · ${o.name} · documentation ${o.version ?? ''}`.trim()),
         logoLine: o.logo ? `      logo: { alt: ${q(o.name)}, src: 'img/${o.logo}' },\n` : '',
