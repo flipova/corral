@@ -273,7 +273,6 @@
     if (sc.id === 'outputs') post('out:list');
     if (sc.id === 'plugins') post('plugin:list');
     if (sc.id === 'style') post('look:catalog');
-    if (sc.id === 'fleet') post('public:state');
     if (sc.id === 'plugins') post('plugin:repo');
     if (sc.id === 'assistant') post('ai:state');
     if (sc.repo) repo?.enter(sc.id);
@@ -457,20 +456,6 @@
     return parts.length ? state(parts.join('  '), r.behind ? 'warn' : 'info') : state(t('fleet.clean'), 'ok');
   }
 
-  /** The public version of Corral, kept in step from the starter: its state and the button that writes it. */
-  function publicCard() {
-    const p = S.publicState;
-    if (!p?.source?.present) return null;
-    const forgeState = p.forge.exists === null ? state(T('forge not checked', 'forge non vérifiée'), 'off') : p.forge.exists ? state(T('on ', 'sur ') + p.forge.label + (p.forge.private ? T(' (private)', ' (privé)') : ''), p.forge.private ? 'warn' : 'ok') : state(T('missing on ', 'absent sur ') + (p.forge.label || T('the forge', 'la forge')), 'warn');
-    const cloneState = state(p.target.cloned ? T('cloned', 'cloné') : p.target.listed ? T('listed, not cloned', 'listé, non cloné') : T('not in repos.txt', 'absent de repos.txt'), p.target.cloned ? 'ok' : 'warn');
-    const a = p.align;
-    const upState = a ? state(p.upToDate ? T('level at ', 'au même niveau : ') + a.version : [a.sourceVersion !== a.publicVersion ? p.source.prefix + '/ ' + a.sourceVersion + ' · ' + T('public ', 'public ') + a.publicVersion : a.version, a.toSource ? a.toSource + T(' to bring back', ' à ramener') : '', a.toPublic ? a.toPublic + T(' to publish', ' à publier') : '', a.conflicts.length ? a.conflicts.length + T(' in conflict', ' en conflit') : ''].filter(Boolean).join(' · '), p.upToDate ? 'ok' : a.conflicts.length ? 'bad' : 'warn') : state(p.upToDate ? T('up to date', 'à jour') : p.target.exported ? T('exported ', 'exporté ') + p.target.exported + T(': to update', ' : à mettre à jour') : T('never exported', 'jamais exporté'), p.upToDate ? 'ok' : 'warn');
-    const label = p.forge.exists !== false && a ? (p.upToDate ? T('Check again', 'Revérifier') : T('Align both versions', 'Aligner les deux versions')) : p.forge.exists === false ? T('Create on the forge and write', 'Créer sur la forge et écrire') : p.upToDate ? T('Write again', 'Réécrire') : p.target.exported ? T('Update the public version', 'Mettre à jour la version publique') : T('Write the public version', 'Écrire la version publique');
-    return panel({ title: T('Public version of Corral', 'Version publique de Corral'), sub: p.source.prefix + '/ · ' + (p.source.version || '?') + (p.source.commit ? ' · ' + p.source.commit : '') + ' → ' + p.target.name,
-      actions: [btn('', () => post('public:state'), { icon: 'refresh', kind: 'quiet', small: true, title: T('Check on the forge', 'Vérifier sur la forge') }), p.forge.url ? btn('', () => post('open:url', { url: p.forge.url }), { icon: 'external', kind: 'quiet', small: true, title: p.forge.url }) : null, p.target.cloned ? btn(T('Open', 'Ouvrir'), () => repo?.openByName(p.target.name, 'source'), { small: true }) : null, btn(label, () => post('fleet:public', { name: p.target.name }), { icon: 'upload', kind: p.upToDate ? '' : 'primary', small: true })] },
-      h('div', { class: 'panel-b row' }, forgeState, cloneState, upState, p.forge.error ? h('span', { class: 'faint small ellipsis' }, p.forge.error) : null, h('span', { class: 'grow' }), h('span', { class: 'faint small' }, a ? T('Compared from the commits, both ways; nothing is committed.', 'Comparés d’après les commits, dans les deux sens ; rien n’est commité.') : T('From the last commit of ', 'Depuis le dernier commit de ') + p.source.prefix + T('/; nothing is committed in the public repository.', '/ ; rien n’est commité dans le dépôt public.'))));
-  }
-
   // the starter folder's own git state and operations (fetch, sync, publish, its changes in the Changes screen)
   function starterGitPanel() {
     if (S.starterGit === undefined) { S.starterGit = null; post('starter:git', { op: 'status' }); }
@@ -554,9 +539,8 @@
         btn(t('fleet.pullAll'), () => post('fleet:pull'), { icon: 'sync' }),
         btn(T('All on main', 'Tout sur main') + (awayCount ? ' (' + awayCount + ')' : ''), () => post('fleet:main'), { icon: 'branch', title: T('Every enabled clone back on its default branch, forward to origin; a clone with local changes is left as it is', 'Chaque clone activé revient sur sa branche par défaut, avancé jusqu’à origin ; un clone avec des modifications locales reste tel quel') }),
         ...slotButtons('fleet', { names: [...(S.fleetPick || [])] }, { placement: 'toolbar', small: false }),
-        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Write the public version of Corral', 'Écrire la version publique de Corral'), 'globe', () => post('fleet:public')], [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
+        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
       isSimple() ? note(T('Simple mode: the repositories are the git folders open in VS Code', 'Mode simple : les dépôts sont les dossiers git ouverts dans VS Code') + ' (' + s.where.workspace + ')' + T('; nothing of Corral is written in them.', ' ; rien de Corral n’y est écrit.') + (s.where.outside?.length ? T(' Left out (other parent folder): ', ' Laissés de côté (autre dossier parent) : ') + s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') : '')) : null,
-      isSimple() ? null : publicCard(),
       waitingPanel(s),
       bulkBar,
       panel({ actions: [selecting ? allBox : null, btn(T('Select', 'Sélectionner'), toggleSelect, { icon: 'check', small: true, kind: selecting ? 'primary' : '', title: T('Show the boxes to act on several repositories', 'Afficher les cases pour agir sur plusieurs dépôts') }),
@@ -1689,7 +1673,6 @@
       case 'outputs': S.outputs = m; if (S.screen === 'outputs') render(); break;
       case 'look:catalog': S.look = m.data; if (!S.lookDraft || m.data?.saved || S.lookPack !== m.data?.dir) S.lookDraft = null; S.lookPack = m.data?.dir; if (S.screen === 'style') render(); break;
       case 'plugins:repo': S.pluginsRepo = m.data; if (S.screen === 'plugins') render(); break;
-      case 'public:state': S.publicState = m.data; if (S.screen === 'fleet') render(); break;
       case 'connectors': S.connectors = m; if (S.screen === 'plugins') render(); break;
       case 'plugins': {
         // a plugin just enabled: a short tour of the places where it adds something

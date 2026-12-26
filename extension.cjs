@@ -300,7 +300,7 @@ function activate(context) {
       if (!m || typeof m.type !== 'string') return;
       const solo = soloPending.get(view);
       if (solo) { soloPending.delete(view); setTimeout(() => send(view, solo), 50); }
-      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public|lang|mode|bots):/.test(m.type)) {
+      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) {
         if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
         if (m.type === 'fleet:refresh' && pendingScreen && view === panel?.webview) { const screen = pendingScreen; pendingScreen = undefined; await send(view, { type: 'navigate', screen }); }
         try { await host.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); }
@@ -1437,7 +1437,6 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('corral.newWorkspace', () => host.newWorkspace().catch(e => vscode.window.showErrorMessage(e.message))),
     vscode.commands.registerCommand('corral.initWorkspace', () => host.initWorkspace().catch(e => vscode.window.showErrorMessage(e.message))),
-    vscode.commands.registerCommand('corral.public', () => run('public')),
     vscode.commands.registerCommand('corral.forge', () => run('forge login')),
     vscode.commands.registerCommand('corral.docs', async () => {
       const fr = require('./core/lang.cjs').isFr();

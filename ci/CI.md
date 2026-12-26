@@ -724,8 +724,8 @@ Permissions asked for its job: `id-token: write`.
 |  |  |
 | --- | --- |
 | Kind | `generic` (declared by the contract) |
-| Tracks, in order | `github` → `marketplace` → `source` |
-| Steps | 8 active steps |
+| Tracks, in order | `github` → `marketplace` |
+| Steps | 7 active steps |
 | Sub-workflows | `secrets`, `docs-site`, `vscode-marketplace` |
 
 ### Where it delivers
@@ -741,17 +741,14 @@ Permissions asked for its job: `id-token: write`.
 
 | Name | Kind | Used by |
 | --- | --- | --- |
-| `CORRAL_SOURCE_TOKEN` | secret | deliver · source: deliver |
 | `OVSX_PAT` | secret | deliver · marketplace: deliver |
-| `CORRAL_SOURCE_MODE` | variable | deliver · source: deliver |
-| `CORRAL_SOURCE_REPO` | variable | deliver · source: deliver |
 | `CORRAL_VSCODE_REGISTRIES` | variable | deliver · marketplace: deliver |
 
 Secrets and variables are set on the forge (organization, repository or environment), from the vault of Corral. One that is missing reads as an empty text.
 
 ### Step by step
 
-#### Track `github` (1 of 3)
+#### Track `github` (1 of 2)
 
 1. the GitHub release: tests, the .vsix, the sources and SHA256SUMS attached; nothing to set up
 
@@ -801,7 +798,7 @@ the documentation site, https://flipova.github.io/corral/: website/ (Docusaurus)
 | `output` | `build` | build output, relative to the directory (default build) |
 | `node-version` | `22` | Node version (default 22, empty keeps the runner’s) |
 
-#### Track `marketplace` (2 of 3)
+#### Track `marketplace` (2 of 2)
 
 2. the registries, after the release: the repository variable CORRAL_VSCODE_REGISTRIES says which ones (marketplace,openvsx) once they are set up (Trusted Publishing policy of the publisher, secret OVSX_PAT); not set: nothing is published and the track passes
 
@@ -819,25 +816,6 @@ the documentation site, https://flipova.github.io/corral/: website/ (Docusaurus)
 | `registries` | `${{ vars.CORRAL_VSCODE_REGISTRIES }}` | marketplace, openvsx (comma separated); empty or none: nothing published, the step passes (a repository variable not set yet) |
 | `assets` | `false` | true (default): the .vsix and the sources attached to the GitHub release; false: another track does it |
 | `ovsx-token` | `${{ secrets.OVSX_PAT }}` | pass it as ${{ secrets.OVSX_PAT }} (Open VSX, https://open-vsx.org/user-settings/tokens) |
-
-#### Track `source` (3 of 3)
-
-3. the repository Corral is developed in follows: the files and the version of this release are brought back into its folder corral/ (scripts/align-source.mjs). Variable CORRAL_SOURCE_REPO and secret CORRAL_SOURCE_TOKEN; without them nothing is done and the track passes
-
-| Step | Runs | Blocks | Repairs itself |
-| --- | --- | --- | --- |
-| `install` | skipped: no runtime dependency: the extension is plain CommonJS | - | - |
-| `test` | skipped: tested by the github track | - | - |
-| `build` | skipped: nothing to build | - | - |
-| `deliver` | `node scripts/align-source.mjs` | yes | - |
-
-##### `deliver`
-
-| Environment | Value |
-| --- | --- |
-| `CORRAL_SOURCE_REPO` | `${{ vars.CORRAL_SOURCE_REPO }}` |
-| `CORRAL_SOURCE_MODE` | `${{ vars.CORRAL_SOURCE_MODE }}` |
-| `CORRAL_SOURCE_TOKEN` | `${{ secrets.CORRAL_SOURCE_TOKEN }}` |
 
 ## Part 3 · The graph
 
@@ -865,13 +843,6 @@ flowchart TB
     verify_marketplace_build_2["<b>build</b><br/>skipped"]
     verify_marketplace_install_0 --> verify_marketplace_test_1 --> verify_marketplace_build_2
   end
-  subgraph verify_source["verify · source"]
-    direction LR
-    verify_source_install_0["<b>install</b><br/>skipped"]
-    verify_source_test_1["<b>test</b><br/>skipped"]
-    verify_source_build_2["<b>build</b><br/>skipped"]
-    verify_source_install_0 --> verify_source_test_1 --> verify_source_build_2
-  end
   subgraph security["security"]
     direction LR
     security_secrets_0["<b>secrets</b><br/>secrets"]
@@ -883,10 +854,6 @@ flowchart TB
   subgraph deliver_marketplace["deliver · marketplace (tag only)"]
     direction LR
     deliver_marketplace_deliver_0["<b>deliver</b><br/>vscode-marketplace"]
-  end
-  subgraph deliver_source["deliver · source (tag only)"]
-    direction LR
-    deliver_source_deliver_0["<b>deliver</b><br/>command"]
   end
   subgraph docs["documentation site"]
     direction LR
@@ -900,27 +867,25 @@ flowchart TB
   start --> integrity
   integrity --> verify_github
   verify_github --> verify_marketplace
-  verify_marketplace --> verify_source
-  verify_source --> security
+  verify_marketplace --> security
   security --> deliver_github
   deliver_github --> deliver_marketplace
-  deliver_marketplace --> deliver_source
   integrity --> docs
   docs --> pages
-  deliver_source --> pages
-  deliver_source --> done
+  deliver_marketplace --> pages
+  deliver_marketplace --> done
   classDef verify fill:#e6edff,stroke:#4a63d8,color:#17205c
   class verify_github_codegen_1,verify_github_test_2,verify_github_build_3 verify
   classDef security fill:#fff0dc,stroke:#c77d1a,color:#4d2f05
   class security_secrets_0 security
   classDef deliver fill:#dff5e6,stroke:#2f9a5a,color:#0d3d21
-  class deliver_github_deliver_0,deliver_marketplace_deliver_0,deliver_source_deliver_0 deliver
+  class deliver_github_deliver_0,deliver_marketplace_deliver_0 deliver
   classDef docs fill:#f1e6ff,stroke:#8453c9,color:#331657
   class docs_docs_0,pages___0 docs
   classDef integrity fill:#eef0f4,stroke:#8a8fa3,color:#1f2333
   class integrity___0 integrity
   classDef skip fill:#f7f7f8,stroke:#b5b8c2,color:#70747f,stroke-dasharray:4 3
-  class verify_github_install_0,verify_marketplace_install_0,verify_marketplace_test_1,verify_marketplace_build_2,verify_source_install_0,verify_source_test_1,verify_source_build_2 skip
+  class verify_github_install_0,verify_marketplace_install_0,verify_marketplace_test_1,verify_marketplace_build_2 skip
 ```
 
 Blue: checks · orange: security · green: deliveries · purple: documentation.

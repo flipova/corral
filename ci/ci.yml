@@ -57,20 +57,3 @@ tracks:
           registries: ${{ vars.CORRAL_VSCODE_REGISTRIES }}
           assets: "false"
           ovsx-token: ${{ secrets.OVSX_PAT }}
-  # 3. the repository Corral is developed in follows: the files and the version of this release are brought back into its
-  #    folder corral/ (scripts/align-source.mjs). Variable CORRAL_SOURCE_REPO and secret CORRAL_SOURCE_TOKEN; without
-  #    them nothing is done and the track passes
-  source:
-    steps:
-      install:
-        skip: "no runtime dependency: the extension is plain CommonJS"
-      test:
-        skip: tested by the github track
-      build:
-        skip: nothing to build
-      deliver:
-        run: node scripts/align-source.mjs
-        env:
-          CORRAL_SOURCE_REPO: ${{ vars.CORRAL_SOURCE_REPO }}
-          CORRAL_SOURCE_MODE: ${{ vars.CORRAL_SOURCE_MODE }}
-          CORRAL_SOURCE_TOKEN: ${{ secrets.CORRAL_SOURCE_TOKEN }}

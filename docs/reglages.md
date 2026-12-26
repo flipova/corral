@@ -80,7 +80,6 @@ A key of the vault that no workflow names is not sent by **Publish**, which says
 | `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | routing of the jobs, services of the runners on this computer | `corral`, `ubuntu-latest`, empty |
 | `corral.docsAssets`, `corral.docsLanguage` | look and source language of the documentation | automatic, `fr` |
 | `corral.auditEndpoint` | https address that receives the audit log | empty |
-| `corral.publicAlign` | public version of Corral kept level by itself | `auto` |
 
 ## 6. Check
 
