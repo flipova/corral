@@ -519,6 +519,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .gv-problems { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); color: var(--warn); background: var(--panel); }
 .gv-problems.faint { color: var(--muted); }
 .gv-foot { padding: 6px 12px; border-top: 1px solid var(--line); }
+.gv-foot > summary { cursor: pointer; } .gv-foot[open] { max-height: 40vh; overflow: auto; }
 .gv-inputs { display: grid; gap: 6px; padding: 8px; background: var(--panel); border-radius: var(--r); }
 .gv-side .field small { line-height: 1.35; }
 .gv-svg:focus { outline: none; }
@@ -588,12 +589,43 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 /* table view of a plugin (workflow runs...) */
 .tv-body { flex: 1; overflow: auto; padding: 0 0 12px; }
 .tv-search { width: 180px; height: 26px; }
-.tv-filter { width: auto; max-width: 190px; height: 26px; padding-top: 0; padding-bottom: 0; }
+.tv-filter { font-size: 12px; width: auto; max-width: 190px; height: 26px; padding-top: 0; padding-bottom: 0; }
 .tv-table tr.on td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .tv-table tbody tr { cursor: default; }
 .tv-check { width: 28px; padding-right: 0 !important; }
 .tv-actions { white-space: nowrap; text-align: right; width: 1%; padding-top: 4px !important; padding-bottom: 4px !important; }
 .tv-actions > .row { display: inline-flex; flex-wrap: nowrap; gap: 2px; }
+/* never sideways: a text wraps in its column, a long name breaks where it must (a diff keeps its lines whole) */
+.tv-body { container-type: inline-size; }
+.tv-table:not(.tv-diff) { font-size: 12.5px; }
+.tv-table:not(.tv-diff) td { overflow-wrap: anywhere; min-width: 10ch; }
+.tv-table:not(.tv-diff) td:is(.tv-check, .tv-actions) { min-width: 0; }
+.tv-table:not(.tv-diff) th { white-space: normal; }
+.tv-table:not(.tv-diff) .state { white-space: normal; align-items: baseline; }
+.tv-table:not(.tv-diff) .state::before { position: relative; top: -1px; }
+.tv-table:not(.tv-diff, .tv-fit) .state { overflow-wrap: break-word; }
+.tv-fit { table-layout: fixed; }
+.tv-fit .mono { font-size: 12px; }
+.tv-fit td, .tv-fit th { padding: 6px 10px; }
+.tv-fit td { min-width: 0 !important; }
+.tv-fit .state { color: var(--fg); }
+.tv-sub { font-size: 11.5px; line-height: 1.35; color: var(--muted); font-family: var(--font); }
+.tv-sub.in { padding-left: 13px; }
+.tv-group th { padding: 10px 12px 5px; font-size: 12.5px; color: var(--fg); background: var(--sunken); border-top: 1px solid var(--line-strong); border-bottom: 0; }
+/* narrow (the width of the view, not of the screen): a row is a card, the first column its title */
+@container (max-width: 700px) {
+  .tv-table:not(.tv-diff), .tv-table:not(.tv-diff) tbody { display: block; width: 100%; }
+  .tv-table:not(.tv-diff) :is(thead, colgroup) { display: none; }
+  .tv-table:not(.tv-diff) tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 12px; padding: 10px 12px; border-top: 1px solid var(--line); position: relative; }
+  .tv-table:not(.tv-diff) td { display: block; width: auto; border: 0; padding: 0 !important; min-width: 0; }
+  .tv-table:not(.tv-diff) td::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); padding: 0; }
+  .tv-table:not(.tv-diff) td.tv-check { position: absolute; top: 10px; left: 12px; }
+  .tv-table:not(.tv-diff) td.tv-check + td { padding-left: 26px !important; }
+  .tv-table:not(.tv-diff) td:is(.tv-check, .tv-actions)::before, .tv-table:not(.tv-diff) td.tv-check + td::before { content: none; }
+  .tv-table:not(.tv-diff) td:is(.tv-check + td, .tv-actions) { grid-column: 1 / -1; }
+  .tv-table:not(.tv-diff) td.tv-actions { text-align: left; }
+  .tv-table:not(.tv-diff) tr.tv-group { display: block; padding: 0; } .tv-table:not(.tv-diff) tr.tv-group th { display: block; }
+}
 .tv-table td { vertical-align: middle; }
 .tv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .tv-dot.ok { background: var(--ok); } .tv-dot.bad { background: var(--bad); } .tv-dot.warn { background: var(--warn); } .tv-dot.run { background: var(--accent); }
