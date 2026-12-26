@@ -523,6 +523,37 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .gv-inputs { display: grid; gap: 6px; padding: 8px; background: var(--panel); border-radius: var(--r); }
 .gv-side .field small { line-height: 1.35; }
 .gv-svg:focus { outline: none; }
+/* what is looked at is lit, the rest fades */
+.gv-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.gv-zone { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.gv-zone:hover { background: var(--hover); } .gv-zone.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.gv-search { width: 190px; height: 26px; font-size: 12px; }
+.gv-check { gap: 6px; cursor: pointer; }
+.gv-stage-area { position: relative; flex: 1; min-width: 0; display: flex; }
+.gv-tools { display: inline-flex; gap: 4px; }
+.gv-tools .btn { width: 28px; justify-content: center; }
+.gv-map { position: absolute; right: 12px; bottom: 12px; background: color-mix(in srgb, var(--bg) 92%, transparent); border: 1px solid var(--line-strong); border-radius: 6px; cursor: pointer; touch-action: none; }
+.gv-map.off { display: none; }
+.gv-map-box { fill: color-mix(in srgb, var(--fg) 7%, transparent); } .gv-map-node { fill: color-mix(in srgb, var(--fg) 35%, transparent); }
+.gv-map-node.security { fill: var(--warn); } .gv-map-node.deliver { fill: var(--accent); } .gv-map-node.docs { fill: var(--ok); }
+.gv-eye { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); }
+.gv-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.gv-link { cursor: pointer; } .gv-link.on .gv-wire { stroke: var(--accent); stroke-width: 2.5; }
+.gv-node, .gv-group, .gv-link { transition: opacity .12s; }
+.gv-node.dim { opacity: .22; } .gv-group.dim { opacity: .4; } .gv-link.dim { opacity: .15; }
+.gv-node.near rect { stroke: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
+.gv-node.on rect { stroke: var(--accent); stroke-width: 2; }
+.gv-node.hit rect { stroke-width: 3; fill: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+.gv-node.fold rect { fill: var(--panel); }
+.gv-group text { font-size: 11.5px; font-weight: 600; }
+.gv-fold { cursor: pointer; } .gv-fold rect { fill: var(--bg); stroke: var(--line-strong); } .gv-fold path { stroke: var(--fg); stroke-width: 1.4; fill: none; } .gv-fold:hover rect { stroke: var(--accent); }
+.gv-svg:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.gv-side-title { overflow-wrap: anywhere; }
+.gv-jump, .gv-item { font: inherit; font-size: 12px; color: var(--fg); background: none; border: 1px solid var(--line); border-radius: var(--r); padding: 2px 8px; cursor: pointer; text-align: left; }
+.gv-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border-color: transparent; }
+.gv-jump:hover, .gv-item:hover { background: var(--hover); border-color: var(--line-strong); }
+@media (max-width: 700px) { .gv-body { flex-direction: column; } .gv-side { width: 100%; max-height: 45%; border-left: 0; border-top: 1px solid var(--line); } }
+@media (prefers-reduced-motion: reduce) { .gv-node, .gv-group, .gv-link { transition: none; } }
 .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .mode-card .panel-b { padding: 16px; }
 .mode-points { margin: 0; padding-left: 18px; color: var(--muted); display: grid; gap: 3px; font-size: 12.5px; }
