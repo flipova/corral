@@ -82,13 +82,6 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 |---|---|---|
 | `corral out` | Ce que contient le dossier des sorties (.corral/out). | outputs |
 
-### public
-
-| Commande | Rôle | Écran |
-|---|---|---|
-| `corral public state` | Où en est la version publique de Corral : source, clone, forge, à jour ou non. | fleet |
-| `corral public [--repo <name>]` | Écrire la version publique de Corral (dernier commit de corral/) dans le clone du dépôt public (CORRAL_PUBLIC_REPO, corral par défaut). | fleet |
-
 ### new-workspace
 
 | Commande | Rôle | Écran |

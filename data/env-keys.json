@@ -133,10 +133,10 @@
   },
   {
     "key": "CORRAL_PUBLIC_REPO",
-    "default": "corral",
-    "description": "repository of the fleet that receives the public version of Corral (corral public); default corral",
-    "help": "",
-    "group": "workspace",
+    "retired": {
+      "en": "Corral is a repository of the fleet like the others",
+      "fr": "Corral est un dépôt de la flotte comme les autres"
+    },
     "secret": false
   },
   {
@@ -165,10 +165,10 @@
   },
   {
     "key": "CORRAL_PUBLIC_SOURCE",
-    "default": "corral",
-    "description": "folder of the starter holding the extension to publish; default corral",
-    "help": "",
-    "group": "workspace",
+    "retired": {
+      "en": "Corral is a repository of the fleet like the others",
+      "fr": "Corral est un dépôt de la flotte comme les autres"
+    },
     "secret": false
   },
   {

@@ -41,7 +41,6 @@ const { adoptFolder, assertPlainFolder } = require('./core/adopt.cjs');
 const documents = require('./core/documents.cjs');
 const config = require('./core/config.cjs');
 const migration = require('./core/migration.cjs');
-const publicExport = require('./core/public.cjs');
 const outputs = require('./core/consolidate.cjs');
 const { commandEnvironment } = require('./core/git.cjs');
 const textdiff = require('./core/textdiff.cjs');
@@ -238,7 +237,6 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const env = { ...commandEnvironment(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
       await pool(fleet.filter(r => r.enabled && r.cloned), 3, r => runProcess(gitPath(), ['fetch', '--prune', '--force', '--quiet'], { cwd: r.dir, env, timeout: 120000 }).catch(() => ''));
       lastFetch = Date.now();
-      await publicAlignQuietly().catch(() => {});
       await push();
     } finally { fetching = false; }
   }
@@ -1073,80 +1071,6 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return { name, listed: !!row, cloned: !!row?.cloned, forge: await forgeLookup(name), plugins: list.map(p => ({ id: p.id, version: p.manifest.version, origin: p.origin, published: published[p.id] || '' })), changes: plan ? plan.add.length + plan.update.length + plan.remove.length : null, stale: plan?.stale || [], updated: plan?.previous?.updated || '' };
   }
 
-  // ---- the public version of Corral -------------------------------------------------------------------------------------
-  let publicCompared = { key: '' };
-  /** The extension folder of the starter (its last commit) against the default branch of the public repository on origin; null before its first export. */
-  async function publicCompare(w, prefix, dir, { prefer = '' } = {}) {
-    const git = (cwd, ...args) => runProcess(gitPath(), args, { cwd, timeout: 15000 }).then(x => x.trim(), () => '');
-    const ref = (await git(dir, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD')) || 'refs/remotes/origin/main';
-    if (!await git(dir, 'ls-tree', '--name-only', ref, 'package.json')) return null;
-    const key = [w.starter, prefix, dir, prefer, await git(w.starter, 'rev-parse', 'HEAD'), await git(dir, 'rev-parse', ref)].join('|');
-    if (publicCompared.key !== key) publicCompared = { key, value: { ...(await publicExport.compare({ dir: w.starter, prefix }, { dir, ref }, { prefer })), ref } };
-    return publicCompared.value;
-  }
-  /** Writes what a comparison found, each side in its working tree; what could not be written is returned, never forced. */
-  async function publicWrite(w, prefix, dir, cmp) {
-    const left = [];
-    const why = e => (e.code === 'DIRTY' ? t('local changes in the same files: ', 'modifications locales dans les mêmes fichiers : ') + e.dirty.slice(0, 5).join(', ') : e.code === 'BRANCH' ? t('go back to the default branch, in step with origin, first', 'revenez d’abord sur la branche par défaut, au niveau d’origin') : e.message);
-    const wrote = { source: 0, public: 0 };
-    try { wrote.source = (await publicExport.applySide(w.starter, prefix, cmp.toSource)).length; } catch (e) { left.push(prefix + '/ : ' + why(e)); }
-    try { wrote.public = (await publicExport.applySide(dir, '', cmp.toPublic, { ref: cmp.ref, manifest: { version: cmp.version, commit: cmp.commit } })).length; } catch (e) { left.push(path.basename(dir) + ' : ' + why(e)); }
-    return { ...wrote, left };
-  }
-  let alignTold = '';
-  /** After a fetch (corral.publicAlign: auto): both sides brought level when nothing has to be decided. Writes files, never commits. */
-  async function publicAlignQuietly() {
-    if (vscode.workspace.getConfiguration('corral').get('publicAlign', 'auto') !== 'auto' || !where || where.simple) return;
-    const env = settings();
-    const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral', name = env.CORRAL_PUBLIC_REPO || 'corral';
-    const dir = path.join(where.workspace, name);
-    if (!await starter.exists(path.join(where.starter, prefix, 'package.json')) || !await starter.exists(path.join(dir, '.git'))) return;
-    // a starter behind its own origin may already have these files there
-    await runProcess(gitPath(), ['fetch', '--quiet'], { cwd: where.starter, env: { ...commandEnvironment(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeout: 120000 }).catch(() => '');
-    const behind = (await runProcess(gitPath(), ['rev-list', '--count', 'HEAD..@{upstream}'], { cwd: where.starter, timeout: 15000 }).catch(() => '0')).trim();
-    if (behind !== '0') return;
-    const cmp = await publicCompare(where, prefix, dir);
-    if (!cmp || cmp.conflicts.length || (!cmp.toSource.size && !cmp.toPublic.size)) return;
-    const r = await publicWrite(where, prefix, dir, cmp);
-    const told = [r.source && r.source + t(' file(s) in ', ' fichier(s) dans ') + prefix + '/', r.public && r.public + t(' file(s) in ', ' fichier(s) dans ') + name].filter(Boolean).join(' · ');
-    if (!told || told === alignTold) return;
-    alignTold = told;
-    await record?.('Public version aligned at ' + cmp.version + ': ' + told);
-    post({ type: 'toast', tone: 'ok', text: 'Corral ' + cmp.version + t(': the two versions aligned, to commit: ', ' : les deux versions alignées, à commiter : ') + told });
-  }
-  /** Where the public version stands: its source in the starter, its clone, the forge, and whether it is up to date. */
-  async function publicState() {
-    const w = needStarter();
-    const env = settings();
-    const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
-    const name = env.CORRAL_PUBLIC_REPO || 'corral';
-    const pkg = await fs.readFile(path.join(w.starter, prefix, 'package.json'), 'utf8').then(JSON.parse).catch(() => null);
-    const commit = pkg ? (await runProcess(gitPath(), ['log', '-1', '--format=%h', '--', prefix], { cwd: w.starter, timeout: 15000 }).catch(() => '')).trim() : '';
-    await scanFleet();
-    const row = fleet.find(r => r.name === name);
-    const dir = path.join(w.workspace, name);
-    const manifest = await fs.readFile(path.join(dir, publicExport.MANIFEST), 'utf8').then(JSON.parse).catch(() => null);
-    const origin = row?.cloned ? (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() : '';
-    const out = { source: { prefix, present: !!pkg, version: pkg?.version || '', commit }, target: { name, listed: !!row, enabled: !!row?.enabled, cloned: !!row?.cloned, origin, exported: manifest ? manifest.version + ' (' + manifest.commit + ')' : '', exportedCommit: manifest?.commit || '' }, forge: { exists: null, url: '', label: '', org: '' } };
-    out.upToDate = !!(commit && manifest?.commit && commit.startsWith(String(manifest.commit).slice(0, 7)));
-    // which side is ahead is read from the files and their history: the public repository also moves on its own
-    const cmp = pkg && row?.cloned ? await publicCompare(w, prefix, dir).catch(e => ({ error: e.message })) : null;
-    if (cmp && !cmp.error) {
-      out.align = { toSource: cmp.toSource.size, toPublic: cmp.toPublic.size, merged: cmp.merged.length, conflicts: cmp.conflicts, sourceVersion: cmp.sourceVersion, publicVersion: cmp.publicVersion, version: cmp.version, publicCommit: cmp.publicCommit };
-      out.upToDate = !cmp.toSource.size && !cmp.toPublic.size && !cmp.conflicts.length;
-    }
-    try {
-      const fw = await forge.describe();
-      out.forge.label = fw.label; out.forge.org = fw.org;
-      if (forgeCache.value?.state === 'connected' && fw.org) {
-        const list = await forge.listRepos(fw);
-        const hit = list.find(r => r.name.toLowerCase() === name.toLowerCase());
-        out.forge.exists = !!hit; out.forge.url = hit?.url || ''; out.forge.private = !!hit?.private;
-      }
-    } catch (e) { out.forge.error = e.message; }
-    return out;
-  }
-
   // ---- where to get a key ---------------------------------------------------------------------------------------------
   const lang = () => (fr() ? 'fr' : 'en');
   /** The keys of corral.env with the place where to get each one (data/where-to-get.json). */
@@ -1600,77 +1524,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(w.out, 'head');
       for (const k of await outputs.listOutputs(w.out)) out('  ' + k.kind.padEnd(10) + ' ' + k.entries.length + '  ' + k.about, k.entries.length ? 'info' : 'dim');
     },
-    /** Writes the public version of Corral (from the last commit of the starter) into the clone of the public repository. */
     async initWorkspace() { await initWorkspace(); },
     async newWorkspace(a, ctx) { await newWorkspace(a, ctx); },
     async starterPublish(a, ctx) { await starterPublish(a, ctx); },
-    async publicSync(a, { out }) {
-      const w = needStarter();
-      const env = settings();
-      const prefix = env.CORRAL_PUBLIC_SOURCE || 'corral';
-      if (!await starter.exists(path.join(w.starter, prefix, 'package.json'))) throw Error(t('No extension folder ', 'Pas de dossier d’extension ') + prefix + t('/ in the starter (CORRAL_PUBLIC_SOURCE).', '/ dans le dossier de départ (CORRAL_PUBLIC_SOURCE).'));
-      const name = a.flags.repo || a._[0] || env.CORRAL_PUBLIC_REPO || 'corral';
-      starter.assertName(name);
-      // the public repository on the forge: found, or created (public) after confirmation
-      const st = await publicState();
-      if (st.forge.exists === false) {
-        if (!await confirm(t('The public repository ', 'Le dépôt public ') + name + t(' does not exist on ', ' n’existe pas sur ') + st.forge.label + ' (' + st.forge.org + ')', t('Create it as a public repository, then add it to repos.txt and clone it?', 'Le créer comme dépôt public, puis l’ajouter à repos.txt et le cloner ?'), t('Create the public repository', 'Créer le dépôt public'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
-        const fw = await forge.describe();
-        const url = await forge.createRepo(fw, name, { isPrivate: false, description: 'Corral: fleet management for VS Code' });
-        out(t('Created on the forge: ', 'Créé sur la forge : ') + url, 'ok');
-      } else if (st.target.cloned && st.forge.url && st.target.origin && forge.parseRemote(st.target.origin)?.repo !== name) out(t('The clone of ', 'Le clone de ') + name + t(' points to another repository: ', ' pointe vers un autre dépôt : ') + st.target.origin, 'warn');
-      let target = repoDir(name);
-      if (!await starter.exists(path.join(target, '.git'))) {
-        if (!await confirm(t('The public repository ', 'Le dépôt public ') + name + t(' is not cloned. Add it to repos.txt and clone it?', ' n’est pas cloné. L’ajouter à repos.txt et le cloner ?'), t('It is then managed like the other repositories of the fleet.', 'Il est ensuite géré comme les autres dépôts de la flotte.'), t('Add and clone', 'Ajouter et cloner'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
-        await api.reposAdd({ _: [name], flags: {} }, { out, api });
-        target = repoDir(name);
-        if (!await starter.exists(path.join(target, '.git'))) throw Error(t('Clone failed: ', 'Le clonage a échoué : ') + name);
-      }
-      // once exported, the two repositories are brought level, whichever is ahead: nothing newer is ever overwritten
-      await runProcess(gitPath(), ['fetch', '--prune', '--force', '--quiet'], { cwd: target, timeout: 120000 }).catch(e => out(name + t(': fetch failed, compared with what is known here: ', ' : fetch impossible, comparé avec ce qui est connu ici : ') + e.message, 'warn'));
-      let cmp = await publicCompare(w, prefix, target);
-      if (cmp) {
-        if (cmp.conflicts.length) {
-          const mine = t('Keep the public ones', 'Garder ceux du public'), theirs = t('Keep those of ', 'Garder ceux de ') + prefix + '/', none = t('Leave them', 'Les laisser');
-          const pick = await vscode.window.showWarningMessage(cmp.conflicts.length + t(' file(s) changed on both sides', ' fichier(s) modifié(s) des deux côtés'), { modal: true, detail: cmp.conflicts.slice(0, 12).map(c => c.file + ' : ' + c.why).join('\n') }, mine, theirs, none);
-          if (!pick) return out(t('Cancelled.', 'Annulé.'), 'dim');
-          if (pick !== none) cmp = await publicCompare(w, prefix, target, { prefer: pick === mine ? 'public' : 'source' });
-        }
-        for (const c of cmp.conflicts) out(c.file + ' : ' + c.why, 'warn');
-        if (!cmp.toSource.size && !cmp.toPublic.size) return out(cmp.conflicts.length ? t('Nothing else to align.', 'Rien d’autre à aligner.') : name + t(' and ', ' et ') + prefix + t('/ are level: ', '/ sont au même niveau : ') + cmp.version + '.', cmp.conflicts.length ? 'warn' : 'ok');
-        const gone = m => [...m.values()].filter(x => x === null).length;
-        const line = (m, into) => (m.size ? m.size + t(' file(s) into ', ' fichier(s) vers ') + into + (gone(m) ? t(', of which removed: ', ', dont retirés : ') + gone(m) : '') : '');
-        if (!await confirm(t('Align both versions at ', 'Aligner les deux versions en ') + cmp.version + ' ?', [prefix + '/ ' + cmp.sourceVersion + ' · ' + name + ' ' + cmp.publicVersion, line(cmp.toSource, prefix + '/'), line(cmp.toPublic, name), cmp.merged.length ? cmp.merged.length + t(' merged (changed on both sides, on different lines)', ' fusionné(s) (modifiés des deux côtés, sur des lignes différentes)') : ''].filter(Boolean).join('\n') + t('\n\nNothing is committed.', '\n\nRien n’est commité.'), t('Align', 'Aligner'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
-        const r = await publicWrite(w, prefix, target, cmp);
-        for (const l of r.left) out(t('Not written: ', 'Non écrit : ') + l, 'warn');
-        if (r.source) out(prefix + '/ · ' + r.source + t(' file(s) written', ' fichier(s) écrit(s)'), 'ok');
-        if (r.public) out(name + ' · ' + r.public + t(' file(s) written', ' fichier(s) écrit(s)'), 'ok');
-        if (r.source || r.public) { out(t('Review and commit from Changes.', 'Relisez et commitez depuis Modifications.'), 'info'); await record?.('Public version aligned at ' + cmp.version); }
-        return void await push();
-      }
-      const dirty = (await runProcess(gitPath(), ['status', '--porcelain', '--', prefix], { cwd: w.starter }).catch(() => '')).trim();
-      if (dirty && !await confirm(t('Uncommitted changes in ', 'Des modifications non commitées dans ') + prefix + '/', t('The public version is made from the last commit: commit first to include them.', 'La version publique part du dernier commit : commitez d’abord pour les inclure.') + '\n' + dirty.split('\n').slice(0, 8).join('\n'), t('Export the last commit', 'Exporter le dernier commit'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
-      let exported;
-      try { exported = await publicExport.exportTree(w.starter, prefix); }
-      catch (e) {
-        if (e.code !== 'UNCOMMITTED' || !e.present?.length) throw e;
-        // files of the extension never committed: commit them first, or export the working tree (ignored files stay out)
-        const choice = await vscode.window.showWarningMessage(t('Not in the last commit of the starter: ', 'Absents du dernier commit du dossier de départ : ') + e.missing.join(', '), { modal: true, detail: t('The public version is made from the last commit. Commit these files (Changes), or export the files of the working tree: what git ignores (corral.env, the vault, outputs) stays out.', 'La version publique part du dernier commit. Commitez ces fichiers (Modifications), ou exportez les fichiers de travail : ce que git ignore (corral.env, le coffre, les sorties) reste dehors.') }, t('Export the working tree', 'Exporter les fichiers de travail'), t('Open Changes', 'Ouvrir Modifications'));
-        if (choice === t('Open Changes', 'Ouvrir Modifications')) { await openPanel('source'); return out(t('Commit, then write the public version again.', 'Commitez, puis réécrivez la version publique.'), 'info'); }
-        if (choice !== t('Export the working tree', 'Exporter les fichiers de travail')) return out(t('Cancelled.', 'Annulé.'), 'dim');
-        exported = await publicExport.exportTree(w.starter, prefix, { working: true });
-        out(t('Exported from the working tree (not committed): ', 'Exporté depuis les fichiers de travail (non commités) : ') + exported.files.size + t(' files', ' fichiers'), 'warn');
-      }
-      const p = await publicExport.plan(target, exported.files);
-      if (!p.add.length && !p.update.length && !p.remove.length) return out(name + t(' is already the public version ', ' est déjà la version publique ') + exported.version + ' (' + exported.commit + ').', 'ok');
-      if (!await confirm(t('Update ', 'Mettre à jour ') + name + t(' to the public version ', ' vers la version publique ') + exported.version + ' ?', p.add.length + t(' new, ', ' nouveaux, ') + p.update.length + t(' changed, ', ' modifiés, ') + p.remove.length + t(' removed. Files of the repository itself (site, own documents) are not touched. Nothing is committed.', ' retirés. Les fichiers propres au dépôt (site, documents) ne sont pas touchés. Rien n’est commité.'), t('Update', 'Mettre à jour'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
-      const r = await publicExport.syncInto(target, exported);
-      out(name + ' · ' + exported.version + ' (' + exported.commit + ') : ' + r.add.length + t(' new, ', ' nouveaux, ') + r.update.length + t(' changed, ', ' modifiés, ') + r.remove.length + t(' removed', ' retirés'), 'ok');
-      out(t('Review and commit from Changes of ', 'Relisez et commitez depuis Modifications de ') + name + '.', 'info');
-      await record?.('Public version ' + exported.version + ' written into ' + name);
-      await push();
-      post({ type: 'toast', tone: 'ok', text: name + ' · ' + exported.version + t(': public version written, to commit', ' : version publique écrite, à commiter') });
-    },
     /**
      * corral deps registry | git | publish: the packages of the organization from GitHub Packages (git URLs kept as
      * fallback), back to git, or the fields that publish a library there. Shown and confirmed before writing.
@@ -1821,17 +1677,6 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await push();
       await postPlugins();
       post({ type: 'plugins:repo', data: await pluginsRepoState().catch(() => null) });
-    },
-    async publicState(_a, { out }) {
-      const s = await publicState();
-      out(t('Source ', 'Source ') + s.source.prefix + '/ · ' + (s.source.version || '?') + ' · ' + (s.source.commit || '?'), 'info');
-      out(t('Public repository ', 'Dépôt public ') + s.target.name + ' · ' + (s.target.cloned ? t('cloned', 'cloné') : s.target.listed ? t('listed, not cloned', 'listé, non cloné') : t('not in repos.txt', 'absent de repos.txt')) + ' · ' + t('forge: ', 'forge : ') + (s.forge.exists === null ? t('not checked', 'non vérifié') : s.forge.exists ? s.forge.url : t('missing', 'absent')), s.forge.exists === false ? 'warn' : 'ok');
-      if (s.align) {
-        const a = s.align;
-        out(s.source.prefix + '/ ' + a.sourceVersion + ' · ' + s.target.name + ' ' + a.publicVersion + ' : ' + (s.upToDate ? t('level.', 'au même niveau.') : a.toSource + t(' file(s) to bring into ', ' fichier(s) à ramener dans ') + s.source.prefix + '/, ' + a.toPublic + t(' to publish into ', ' à publier dans ') + s.target.name + ', ' + a.conflicts.length + t(' in conflict', ' en conflit')), s.upToDate ? 'ok' : 'warn');
-        return;
-      }
-      out(s.upToDate ? t('Up to date.', 'À jour.') : t('To update: exported ', 'À mettre à jour : exporté ') + (s.target.exported || t('never', 'jamais')), s.upToDate ? 'ok' : 'warn');
     },
     async unlock(a, { out }) {
       const name = a.flags.repo || a._[0];
@@ -2844,7 +2689,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   /** Handles a message of the new screens. Returns true when it was one of them. */
   async function handle(webview, m) {
-    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|public|lang|mode|bots):/.test(m.type)) return false;
+    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) return false;
     if (webview) views.add(webview);
     const say = (text, tone) => post({ type: 'term:out', text, tone });
     const act = (fn, args = { _: [], flags: {}, rest: [] }) => {
@@ -2882,8 +2727,6 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'starter:publish': await act(api.starterPublish); break;
       case 'fleet:pick': await act(api.reposPick); break;
       case 'starter:init': await act(initWorkspace); break;
-      case 'fleet:public': await act(api.publicSync, A(m.name)); post({ type: 'public:state', data: await publicState().catch(() => null) }); break;
-      case 'public:state': post({ type: 'public:state', data: await publicState().catch(e => ({ error: e.message })) }); break;
       // ---- branches
       case 'branch:list': { const dir = await repoOf(m.dir); const [data, graph] = await Promise.all([repotools.branches(dir), repotools.graph(dir, m.count || 150)]); post({ type: 'branches', dir: m.dir, data, graph }); break; }
       case 'branch:fetch': await act(async () => { const dir = await repoOf(m.dir); await repotools.fetch(dir); say(t('Fetched: ', 'Fetch : ') + path.basename(dir), 'ok'); post({ type: 'repo:changed', dir: m.dir }); }); break;

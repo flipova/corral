@@ -33,7 +33,7 @@ test('settings: every key offered is read by the code, every key read is in the 
 test('settings: process, then corral.env, then the git remote, then the default', () => {
   const derived = { CORRAL_ORG: 'acme', CORRAL_HOST: 'gitlab.com' };
   const of = (text, processEnv = {}) => envfile.resolve(text, { processEnv, derived });
-  assert.equal(of('').CORRAL_HOST, 'gitlab.com'); assert.equal(of('').CORRAL_PUBLIC_REPO, 'corral');
+  assert.equal(of('').CORRAL_HOST, 'gitlab.com'); assert.equal(envfile.resolve('', { processEnv: {}, derived: {} }).CORRAL_HOST, 'github.com');
   assert.equal(of('CORRAL_ORG=other\n').CORRAL_ORG, 'other'); assert.equal(of('CORRAL_ORG=\n').CORRAL_ORG, 'acme');
   assert.equal(of('CORRAL_ORG=other\n', { CORRAL_ORG: 'ci' }).CORRAL_ORG, 'ci');
   assert.equal(of('DRIFT_STALE_DAYS=30\n').DRIFT_STALE_DAYS, '30', 'a key of a plugin stays readable');
@@ -43,9 +43,9 @@ test('settings: process, then corral.env, then the git remote, then the default'
 });
 
 test('settings: what is in corral.env for nothing is found, what says something of its own is not', () => {
-  const text = 'CORRAL_ORG=acme\nCORRAL_HOST=git.acme.org\nCORRAL_TEAM=core\nCORRAL_AI_PROVIDER=openai\nCORRAL_AI_MODEL=\nCORRAL_PUBLIC_REPO=corral\nCORRAL_OWNER=@ana\nDRIFT_STALE_DAYS=30\nCORRAL_TOKEN=t\nCORRAL_VAULT_KEY=k\n';
+  const text = 'CORRAL_ORG=acme\nCORRAL_HOST=git.acme.org\nCORRAL_TEAM=core\nCORRAL_AI_PROVIDER=openai\nCORRAL_AI_MODEL=\nCORRAL_PUBLIC_REPO=corral\nCORRAL_GIT_PROTOCOL=https\nCORRAL_OWNER=@ana\nDRIFT_STALE_DAYS=30\nCORRAL_TOKEN=t\nCORRAL_VAULT_KEY=k\n';
   assert.deepEqual(envfile.cleanup(text, { derived: { CORRAL_ORG: 'acme', CORRAL_HOST: 'github.com' } }).map(x => x.key + ':' + x.kind),
-    ['CORRAL_ORG:same', 'CORRAL_TEAM:unused', 'CORRAL_AI_PROVIDER:move', 'CORRAL_AI_MODEL:unused', 'CORRAL_PUBLIC_REPO:same', 'CORRAL_VAULT_KEY:unused']);
+    ['CORRAL_ORG:same', 'CORRAL_TEAM:unused', 'CORRAL_AI_PROVIDER:move', 'CORRAL_AI_MODEL:unused', 'CORRAL_PUBLIC_REPO:unused', 'CORRAL_GIT_PROTOCOL:same', 'CORRAL_VAULT_KEY:unused']);
   assert.deepEqual(envfile.cleanup('CORRAL_HOST=github.com\n', { derived: { CORRAL_HOST: 'gitlab.com' } }), [], 'the default value is an override when the remote says otherwise');
 });
 

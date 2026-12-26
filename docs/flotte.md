@@ -50,7 +50,7 @@ Existing Git repositories are not reinitialised or retargeted. The import action
 
 Removing a repository from `repos.txt` never deletes its clone. The starter folder is never listed as a repository.
 
-The menu of the screen also offers **Write the public version of Corral** (see `docs/concepts.md`) and **Set up another workspace**.
+The menu of the screen also offers **Set up another workspace**.
 
 ## As commands
 
@@ -71,20 +71,6 @@ corral init flipova.labs [--public]
 ```
 
 When the workspace is open, Corral changes its folders one by one, waiting for VS Code to finish each change: two changes at once make VS Code fail ("Unable to write into the file"). When the `.code-workspace` file cannot be read (syntax error), Corral says so with the error.
-
-## Public version of Corral
-
-When the starter folder holds the extension (`corral/`, or `CORRAL_PUBLIC_SOURCE`), the Repositories screen shows at the top the **Public version of Corral** card: the version and the commit of the source, the public repository (`CORRAL_PUBLIC_REPO`, `corral` by default) on the forge (present, missing or private), its clone, and whether both are level. The main button does what is missing: create the public repository on the forge (after confirmation), add it to `repos.txt`, clone it, write the public version from the last commit, then keep both level; nothing is committed. As commands: `corral public state`, `corral public`.
-
-The public repository also moves on its own: its pull requests, its hotfixes, the version its release writes. **Align both versions** compares the last commit of the source with the default branch on origin, file by file, and goes both ways:
-
-- changed on one side only: the other side gets it, the version of `package.json` included (the highest wins);
-- changed on both sides, on different lines: merged into both;
-- changed on both sides, on the same lines: named, and you choose the side to keep.
-
-What stays internal never leaves the source. With `corral.publicAlign` at `auto` (the default), this happens after each quiet fetch (`corral.fetchMinutes`) when nothing has to be decided, and the files wait in Changes. Files that have local changes, a starter folder behind its origin, or a public clone that is not on its default branch are left alone. `manual` leaves only the button.
-
-**Without pressing anything.** At the end of each public release, the track `source` of the public pipeline (`scripts/align-source.mjs`) brings the released files and version back into the repository Corral is developed in: a commit when nothing is in conflict, a pull request otherwise. Set the variable `CORRAL_SOURCE_REPO` (owner/name) and the secret `CORRAL_SOURCE_TOKEN` (contents and pull requests: write) on the public repository; `CORRAL_SOURCE_MODE=pr` always asks for a pull request.
 
 ## Actions on several repositories
 

@@ -160,7 +160,6 @@ See `docs/securite.md`.
 | `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | routing of the jobs, services of the runners on this computer | `corral`, `ubuntu-latest`, empty |
 | `corral.docsAssets`, `corral.docsLanguage` | look and source language of the documentation | automatic, `fr` |
 | `corral.auditEndpoint` | https address that receives the audit log | empty |
-| `corral.publicAlign` | public version of Corral kept level by itself | `auto` |
 
 What to set elsewhere (tokens, starter folder, variables and secrets of the forge): `docs/reglages.md`.
 
@@ -170,7 +169,7 @@ The guides ship with the extension, in the `docs/` folder. The **Corral: Documen
 
 - `docs/demarrage.md`: Getting started
 - `docs/reglages.md`: Settings checklist (computer, starter folder, forge, VS Code)
-- `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs, public version)
+- `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs)
 - `docs/plugins.md`: Plugins (system, API, work environments)
 - `docs/assistant.md`: Assistant and skills
 - `docs/forges.md`: The forges (GitHub, GitLab, Gitea, Forgejo)
@@ -195,8 +194,8 @@ In this folder: `npm test`, then `npm run package`. Install the resulting VSIX i
 
 From **[Open VSX](https://open-vsx.org/extension/Flipova/corral)** (VSCodium, Cursor, Windsurf: search for `Flipova.corral` in the Extensions view), or download `corral-<version>.vsix` from that page or from the Releases, then **Extensions: Install from VSIX** or `code --install-extension corral-<version>.vsix`. The source archive and the SHA-256 sums are attached to the same version.
 
-## Publish a public version
+## Publish a version
 
-Run **Corral release** from GitHub Actions on the default branch. The workflow tests the public tree and produces a VSIX, a source archive and `SHA256SUMS`. The archive holds only the extension and its workflow; it can be the first commit of a separate public repository, where the same workflow creates a draft Release (version read from `package.json`).
+From Corral (Releases), or from GitHub Actions on the default branch: **Run workflow**, then the version. The pipeline tests, writes the version into `package.json`, and publishes the VSIX, the source archive and `SHA256SUMS`, then the registries that are set up.
 
 Corral is distributed under the MIT license. See the LICENSE file.

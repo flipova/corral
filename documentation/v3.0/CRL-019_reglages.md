@@ -89,7 +89,6 @@ Une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée par **Publier**
 | `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | routage des tâches, services des runners de cet ordinateur | `corral`, `ubuntu-latest`, vide |
 | `corral.docsAssets`, `corral.docsLanguage` | apparence et langue source de la documentation | automatique, `fr` |
 | `corral.auditEndpoint` | adresse https qui reçoit le journal d'audit | vide |
-| `corral.publicAlign` | version publique de Corral tenue à jour d'elle-même | `auto` |
 <!-- corral:section:end id="s06" -->
 
 <!-- corral:section:start id="s07" type="section" title="6. Vérifier" order="7" after="s06" -->
