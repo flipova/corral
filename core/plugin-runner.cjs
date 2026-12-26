@@ -39,6 +39,7 @@ process.on('message', async msg => {
       fetchJson: url => call('fetchJson', { url }),
       readFile: file => call('readFile', { file }),
       list: dir => call('list', { dir }),
+      code: { usage: keys => call('codeUsage', { keys }) },
       ci: repo => call('ciContract', { repo }),
       ciRender: (repo, model) => call('ciRender', { repo, model }),
       ciWrite: (repo, model) => call('ciWrite', { repo, model }),

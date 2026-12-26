@@ -5,6 +5,7 @@
 <!-- corral:section:start id="s02" type="section" title="Depuis 3.4.1" order="2" after="s01" -->
 ## Depuis 3.4.1
 
+- `corral env scan` : les clés que lit le code, dans tous les langages, et où ; les plugins ont la même recherche (`corral.code.usage`). *Coffre et forge* 2.5 s'en sert pour dire où sert une clé de la forge.
 - Corral est un dépôt de la flotte comme les autres : la carte **Version publique de Corral**, l'alignement avec un dossier `corral/` du dossier de départ, `corral public` et `corral.publicAlign` sont retirés. `CORRAL_PUBLIC_REPO` et `CORRAL_PUBLIC_SOURCE` ne font plus rien (`corral env clean` les retire).
 <!-- corral:section:end id="s02" -->
 

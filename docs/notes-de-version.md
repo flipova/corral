@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 3.4.1
 
+- `corral env scan`: the keys the code reads, in every language, and where; plugins have the same search (`corral.code.usage`). *Vault and forge* 2.5 uses it to say where a key of the forge serves.
 - Corral is a repository of the fleet like the others: the card **Public version of Corral**, the alignment with a `corral/` folder of the starter folder, `corral public` and `corral.publicAlign` are gone. `CORRAL_PUBLIC_REPO` and `CORRAL_PUBLIC_SOURCE` no longer do anything (`corral env clean` takes them out).
 
 ## 3.4.1
