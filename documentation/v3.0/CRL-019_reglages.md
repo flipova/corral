@@ -66,7 +66,7 @@ Variables facultatives du pipeline, posées sur la forge quand on les veut et ja
 | Un réglage qui change pendant que l'application est en ligne (maintenance, fonction activée) | l'application ou sa base, pas une variable de pipeline |
 | Une adresse publique, le nom d'un projet | le dépôt, ou une valeur en clair du coffre quand elle change selon l'environnement |
 
-Une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée par **Publier**, qui le dit. Sur GitHub, les versions de Corral d'avant 3.2.16 envoyaient tout le coffre : **Coffre et forge** montre ces copies comme *lues par aucun pipeline* ; elles peuvent être supprimées, le coffre garde la valeur.
+Une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée par **Publier**, qui le dit. Sur GitHub, les versions de Corral d'avant 3.2.16 envoyaient tout le coffre : **Coffre et forge** montre ces copies comme *not read by the pipelines*. Elles sont gardées : le code ou un service peut en dépendre, et vous seul pouvez le dire.
 <!-- corral:section:end id="s05" -->
 
 <!-- corral:section:start id="s06" type="section" title="5. Dans VS Code" order="6" after="s05" -->
