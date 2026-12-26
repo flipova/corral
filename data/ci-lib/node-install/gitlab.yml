@@ -9,7 +9,10 @@
       say_warning() { echo "WARNING: $1"; }
       NI_SYNC_LOCK="${INPUT_SYNC_LOCK:-true}"; NI_SCOPE="${INPUT_REGISTRY_SCOPE:-}"; NI_FALLBACK="${INPUT_GIT_FALLBACK:-true}"
       if [ -n "$NI_SCOPE" ]; then
-        { echo "$NI_SCOPE:registry=https://npm.pkg.github.com"; echo "//npm.pkg.github.com/:_authToken=${INPUT_PACKAGES_TOKEN:-${CORRAL_PACKAGES_TOKEN:-}}"; } >> "$HOME/.npmrc"
+        # the packages of this GitLab, with the token of the job; with a token given (packages-token), the ones of GitHub Packages
+        NI_TOKEN="${INPUT_PACKAGES_TOKEN:-${CORRAL_PACKAGES_TOKEN:-}}"; NI_REGISTRY="https://npm.pkg.github.com"
+        if [ -z "$NI_TOKEN" ]; then NI_TOKEN="${CI_JOB_TOKEN:-}"; NI_REGISTRY="${CI_API_V4_URL:-https://gitlab.com/api/v4}/packages/npm/"; fi
+        { echo "$NI_SCOPE:registry=$NI_REGISTRY"; echo "//${NI_REGISTRY#*://}/:_authToken=$NI_TOKEN" | sed 's|//:_auth|/:_auth|'; } >> "$HOME/.npmrc"
       fi
       # the installed environment is kept in CORRAL_ENV_STORE: a folder that stays on your runner (a mounted volume)
       if [ "${INPUT_KEEP_ENVIRONMENT:-true}" = "false" ]; then unset CORRAL_ENV_STORE; fi

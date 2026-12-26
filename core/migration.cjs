@@ -22,7 +22,15 @@ async function nameOf(root) {
   const url = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(config)?.[1] || '';
   return /([^/:]+?)(?:\.git)?\/?$/.exec(url)?.[1] || path.basename(root);
 }
-async function workflowPlan(root, forge, { routeRunners = false } = {}) {
+/** The web host of the origin ('' without one, or when it is a folder). */
+async function hostOf(root) {
+  const config = await fs.readFile(path.join(root, '.git', 'config'), 'utf8').catch(() => '');
+  const url = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(config)?.[1] || '';
+  const web = /^https?:\/\/(?:[^/@]*@)?([^/]+)/i.exec(url);
+  const ssh = web ? null : /^(?:ssh:\/\/)?(?:[^/@:]+@)([^/:]+)/i.exec(url);
+  return (web?.[1] || ssh?.[1] || '').toLowerCase();
+}
+async function workflowPlan(root, forge, { routeRunners = false, host = '' } = {}) {
   const [contracts, workflows, libs, ecosystem] = await Promise.all([
     import('../services/ci-contract.mjs'),
     import('../services/pipeline-model.mjs'),
@@ -35,9 +43,11 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
   const contract = contracts.parseContract(contractText);
   const { kind } = ecosystem.detectKind(await fs.readdir(root), contract.kind);
   const pipeline = workflows.PIPELINES[forge];
+  // where the repository lives: a GitHub Enterprise Server and Gitea / Forgejo have their own registry
+  const where = { host: host || await hostOf(root) };
   const current = await readFile(root, pipeline.file);
   const render = (kind, contract) => {
-    const raw = pipeline.render(kind, contract);
+    const raw = pipeline.render(kind, contract, where);
     if (!routeRunners || forge !== 'github') return raw;
     const newline = raw.indexOf('\n');
     const body = adoptRunnerRouting(raw.slice(newline + 1));
@@ -61,8 +71,8 @@ async function workflowPlan(root, forge, { routeRunners = false } = {}) {
     files.push({
       path: name,
       current,
-      content: libs.renderLib(id, forge),
-      state: libs.inspectLib(current, id, forge).state,
+      content: libs.renderLib(id, forge, where),
+      state: libs.inspectLib(current, id, forge, where).state,
     });
   }
   // the script the `new version` job runs to write the version into the manifests (every forge)

@@ -1,0 +1,168 @@
+##@ dispatch
+      - name: commit the manifests, tag, and run the pipeline on the tag
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+          TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ secrets.CORRAL_PUSH_TOKEN }}
+        run: |
+          sha="$GITHUB_SHA"
+          # with CORRAL_PUSH_TOKEN (a token of a person or of a bot, write access to the repository) the tag is pushed as
+          # that person and starts the pipeline by itself; a push made with the token of the job starts nothing, so the
+          # pipeline of the tag is then asked for
+          remote=origin
+          if [ -n "$PUSH_TOKEN" ]; then
+            echo "::add-mask::$PUSH_TOKEN"
+            remote="${GITHUB_SERVER_URL%%://*}://corral:$PUSH_TOKEN@${GITHUB_SERVER_URL#*://}/$GITHUB_REPOSITORY.git"
+            git config --local --unset-all "http.$GITHUB_SERVER_URL/.extraheader" || true
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            git config user.name "Corral release"
+            git config user.email "release@corral.invalid"
+            git commit -q -a -m "chore(release): $TAG [skip ci]"
+            if git push -q "$remote" "HEAD:refs/heads/$GITHUB_REF_NAME" 2>push.err; then
+              sha=$(git rev-parse HEAD)
+              echo "manifests at $TAG committed on $GITHUB_REF_NAME (${sha:0:7})"
+            else
+              echo "::warning title=new version::$GITHUB_REF_NAME refused the commit of the manifests: the tag is made on ${GITHUB_SHA:0:7} and deliver stamps the version in the build; let the release push to $GITHUB_REF_NAME (branch protection, push allowed to the owner of CORRAL_PUSH_TOKEN) for the manifests to follow"
+              git reset -q --hard "$GITHUB_SHA"
+            fi
+            rm -f push.err
+          fi
+          git tag "$TAG" "$sha"
+          git push -q "$remote" "refs/tags/$TAG"
+          echo "new version $TAG, tagged on ${sha:0:7} of $GITHUB_REF_NAME"
+          [ -n "$PUSH_TOKEN" ] || node - <<'JS'
+          (async () => {
+            const { GITHUB_SERVER_URL: web, GITHUB_REPOSITORY: repo, TOKEN, TAG } = process.env;
+            const r = await fetch(`${web}/api/v1/repos/${repo}/actions/workflows/release.yml/dispatches`, { method: 'POST', headers: { authorization: `token ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ ref: `refs/tags/${TAG}`, inputs: { release: 'checks only' } }) });
+            if (r.ok) return console.log(`the pipeline of ${TAG} is asked for`);
+            console.log(`::error title=new version::the tag ${TAG} is made, but this forge does not let the token of a job start the pipeline (HTTP ${r.status}). Create the secret CORRAL_PUSH_TOKEN (a token with write access to the repository), or start the pipeline on the tag by hand: Actions, pipeline, Run workflow, ${TAG}`);
+            process.exit(1);
+          })();
+          JS
+##@ prior
+      - name: already verified by its pull request
+        id: prior
+        if: startsWith(github.ref, 'refs/tags/') && vars.CORRAL_REVERIFY_TAGS != 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          node - <<'JS'
+          (async () => {
+            const { GITHUB_SERVER_URL: web, GITHUB_REPOSITORY: repo, GITHUB_SHA: sha, TOKEN, GITHUB_OUTPUT } = process.env;
+            const get = async (p) => { const r = await fetch(`${web}/api/v1/repos/${repo}${p}`, { headers: { authorization: `token ${TOKEN}` } }); return r.ok ? r.json() : null; };
+            let verified = false;
+            try {
+              const tree = (await get(`/git/commits/${sha}`))?.commit?.tree?.sha;
+              const pr = await get(`/commits/${sha}/pull`);
+              const head = pr?.merged ? pr.head?.sha : null;
+              // the same files: the head of the pull request has the tree of the tagged commit (it was up to date when merged)
+              if (tree && head && (await get(`/git/commits/${head}`))?.commit?.tree?.sha === tree) {
+                const runs = (await get(`/actions/runs?event=pull_request&status=success&head_sha=${head}&limit=50`))?.workflow_runs ?? [];
+                verified = runs.some((r) => /release\.yml/.test(r.workflow_id ?? r.path ?? '') && (r.head_sha ?? r.commit_sha) === head);
+                if (verified) console.log(`::notice::verified by pull request #${pr.number} on the same files (${head.slice(0, 7)}): the checks are not run again`);
+              }
+            } catch (e) { console.log(`the pull request of this tag could not be read (${e.message}): the checks run`); }
+            require('fs').appendFileSync(GITHUB_OUTPUT, `verified=${verified}\n`);
+          })();
+          JS
+##@ release
+      - name: release
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          node - <<'JS'
+          (async () => {
+            const fs = require('fs'), path = require('path'), crypto = require('crypto');
+            const { GITHUB_SERVER_URL: web, GITHUB_REPOSITORY: repo, GITHUB_REF_NAME: tag, TOKEN, RUNNER_TEMP } = process.env;
+            const base = `${web}/api/v1/repos/${repo}`;
+            const api = async (p, o = {}) => {
+              const r = await fetch(base + p, { ...o, headers: { authorization: `token ${TOKEN}`, ...(typeof o.body === 'string' ? { 'content-type': 'application/json' } : {}) } });
+              if (!r.ok) throw Object.assign(Error(`${o.method ?? 'GET'} ${p}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`), { status: r.status });
+              return r.status === 204 ? null : r.json();
+            };
+            const read = () => api(`/releases/tags/${encodeURIComponent(tag)}`).catch((e) => { if (e.status === 404) return null; throw e; });
+            let release = await read();
+            if (!release) {
+              // the notes: what was merged since the release before
+              let notes = '';
+              try {
+                const before = (await api('/releases?limit=1'))[0]?.tag_name;
+                if (before) {
+                  const { commits } = await api(`/compare/${encodeURIComponent(before)}...${encodeURIComponent(tag)}`);
+                  notes = (commits ?? []).map((c) => c.commit.message.split('\n')[0]).filter((m) => !/^chore\(release\)/.test(m)).slice(0, 100).map((m) => `- ${m}`).join('\n');
+                  notes = `${notes ? `## What changed\n\n${notes}\n\n` : ''}Compared with [${before}](${web}/${repo}/compare/${encodeURIComponent(before)}...${encodeURIComponent(tag)})`;
+                }
+              } catch (e) { console.log(`no notes: ${e.message}`); }
+              // several deliveries side by side: whichever is first creates the release, the others find it
+              release = await api('/releases', { method: 'POST', body: JSON.stringify({ tag_name: tag, name: tag, body: notes, prerelease: /-(alpha|beta|rc)/.test(tag) }) }).catch(async (e) => { const r = await read(); if (r) return r; throw e; });
+            }
+            // files a step of the delivery left in $RUNNER_TEMP/release-assets (a .vsix, an archive...): attached, with SHA256SUMS
+            const dir = path.join(RUNNER_TEMP, 'release-assets');
+            const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f !== 'SHA256SUMS').sort() : [];
+            if (files.length) {
+              fs.writeFileSync(path.join(dir, 'SHA256SUMS'), files.map((f) => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')}  ${f}\n`).join(''));
+              for (const f of [...files, 'SHA256SUMS']) {
+                for (const old of (release.assets ?? []).filter((a) => a.name === f)) await api(`/releases/${release.id}/assets/${old.id}`, { method: 'DELETE' });
+                const form = new FormData();
+                form.append('attachment', new Blob([fs.readFileSync(path.join(dir, f))]), f);
+                await api(`/releases/${release.id}/assets?name=${encodeURIComponent(f)}`, { method: 'POST', body: form });
+              }
+            }
+            console.log(`release ${tag}: ${release.html_url}${files.length ? ` (${files.join(', ')}, SHA256SUMS)` : ''}`);
+          })().catch((e) => { console.log(`::error title=release::${e.message}. The token of the job must be allowed to write in this repository`); process.exit(1); });
+          JS
+
+##@ summary
+      - name: what this run meant
+        env:
+          TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          # The whole picture of the run, read from the run itself. It never fails the run.
+          node - <<'JS' || true
+          (async () => {
+            const { GITHUB_SERVER_URL: web, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: id, GITHUB_REF_NAME: ref, GITHUB_REF = '', GITHUB_EVENT_NAME: event, GITHUB_SHA = '', TOKEN, NEEDS, GITHUB_STEP_SUMMARY: file } = process.env;
+            const get = async (p) => { try { const r = await fetch(`${web}/api/v1/repos/${repo}${p}`, { headers: { authorization: `token ${TOKEN}` } }); return r.ok ? await r.json() : null; } catch { return null; } };
+            const icon = { success: '✅', failure: '❌', cancelled: '🚫', skipped: '⏭️' };
+            const needs = Object.entries(JSON.parse(NEEDS || '{}'));
+            const bad = needs.filter(([, n]) => n.result === 'failure'), cut = needs.filter(([, n]) => n.result === 'cancelled');
+            const out = [`### ${bad.length ? `❌ failed: ${bad.map(([k]) => k).join(', ')}` : cut.length ? `🚫 cancelled: ${cut.map(([k]) => k).join(', ')}` : '✅ all green'}`, '', `pipeline · \`${ref}\` · ${event} · \`${GITHUB_SHA.slice(0, 7)}\``, ''];
+            const r = await get(`/actions/runs/${id}/jobs`);
+            const jobs = (Array.isArray(r) ? r : r?.jobs ?? []).filter((j) => j.name !== 'summary');
+            const secs = (x) => { const t = (Date.parse(x.completed_at ?? x.stopped) - Date.parse(x.started_at ?? x.started)) / 1000; return t >= 0 ? (t < 60 ? `${Math.round(t)}s` : `${Math.floor(t / 60)}m ${Math.round(t % 60)}s`) : '-'; };
+            const result = (x) => x.conclusion ?? x.status;
+            if (jobs.length) {
+              out.push('| job | result | time |', '| --- | --- | --- |', ...jobs.map((j) => `| ${j.html_url ? `[${j.name}](${j.html_url})` : j.name} | ${icon[result(j)] ?? '⏳'} ${result(j)} | ${secs(j)} |`));
+              const failed = jobs.filter((j) => result(j) === 'failure').flatMap((j) => (j.steps ?? []).filter((s) => result(s) === 'failure').map((s) => `- **${j.name}**: step \`${s.name}\``));
+              if (failed.length) out.push('', '#### What failed', '', ...failed);
+            } else out.push('| job | result |', '| --- | --- |', ...needs.map(([k, n]) => `| ${k} | ${icon[n.result] ?? ''} ${n.result} |`));
+            if (GITHUB_REF.startsWith('refs/tags/')) {
+              const rel = await get(`/releases/tags/${encodeURIComponent(ref)}`);
+              out.push('', '#### Delivery', '', rel ? `[${rel.name}](${rel.html_url})${rel.prerelease ? ' (pre-release)' : ''} · ${(rel.assets ?? []).length} file(s)` : 'no release yet (the deliver job creates it)');
+            }
+            console.log(out.join('\n'));
+            if (file) require('fs').appendFileSync(file, `${out.join('\n')}\n`);
+          })();
+          JS
+##@ pages
+    steps:
+      # the site goes to the branch this forge serves pages from (`pages` on Codeberg, or the variable CORRAL_PAGES_BRANCH)
+      - uses: https://github.com/actions/download-artifact@v3.1.0-node20
+        with:
+          name: corral-docs
+          path: site
+      - name: publish the site
+        env:
+          TOKEN: ${{ secrets.CORRAL_PUSH_TOKEN || github.token }}
+          BRANCH: ${{ vars.CORRAL_PAGES_BRANCH || 'pages' }}
+        run: |
+          echo "::add-mask::$TOKEN"
+          cd site
+          git init -q -b "$BRANCH"
+          git config user.name "Corral release"
+          git config user.email "release@corral.invalid"
+          git add -A
+          git commit -q -m "docs: $GITHUB_REF_NAME"
+          git push -q -f "${GITHUB_SERVER_URL%%://*}://corral:$TOKEN@${GITHUB_SERVER_URL#*://}/$GITHUB_REPOSITORY.git" "$BRANCH"
+          echo "the site of $GITHUB_REF_NAME is on the branch $BRANCH"

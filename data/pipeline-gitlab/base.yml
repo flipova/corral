@@ -13,7 +13,7 @@ workflow:
   name: "pipeline · $CI_COMMIT_REF_NAME"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_TAG
+@TAG_ENVIRONMENTS@
     - if: $CI_PIPELINE_SOURCE == "web"
     - if: $CI_PIPELINE_SOURCE == "api"
 
@@ -105,6 +105,7 @@ verify:
   stage: verify
   needs: [integrity]
   image: @IMAGE@
+@VERIFY_RULES@
 @VERIFY_EXTRA@
   script:
 @SETUP@
@@ -115,7 +116,8 @@ deliver:
   stage: deliver
   needs: @DELIVER_NEEDS@
   image: @DELIVER_IMAGE@
-  environment: production
+  environment:
+    name: @ENVIRONMENT@
   rules:
     - if: $CI_COMMIT_TAG
 @DELIVER_EXTRA@
@@ -129,23 +131,66 @@ deliver:
         *-rc*)    channel=rc ;;
         *)        channel=latest ;;
       esac
-      export RELEASE_VERSION="$version" RELEASE_CHANNEL="$channel" RELEASE_TAG="$CI_COMMIT_TAG"
+      export RELEASE_VERSION="$version" RELEASE_CHANNEL="$channel" RELEASE_TAG="$CI_COMMIT_TAG" RUNNER_TEMP="$(mktemp -d)"
       echo "RELEASE_VERSION=$RELEASE_VERSION RELEASE_CHANNEL=$RELEASE_CHANNEL" > release.env
 @DELIVER_SETUP@
 @STAMP@
 @DELIVER@
+    - |
+      # files a step of the delivery left in $RUNNER_TEMP/release-assets (or release-assets/): the release attaches them
+      cd "$CI_PROJECT_DIR"; mkdir -p release-assets
+      if [ -d "$RUNNER_TEMP/release-assets" ]; then cp -R "$RUNNER_TEMP/release-assets/." release-assets/; fi
   artifacts:
+    paths: [release-assets]
+    expire_in: 1 week
     reports:
       dotenv: release.env
+@DOCS_JOBS@
 
 release:
+  # the release of the tag, with what was merged since the one before and the files of the delivery (SHA256SUMS beside them)
   stage: release
   needs: [deliver]
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: node:22-alpine
+  variables:
+    GIT_DEPTH: "0"
   rules:
     - if: $CI_COMMIT_TAG
   script:
-    - echo "creating the release of $CI_COMMIT_TAG"
-  release:
-    tag_name: $CI_COMMIT_TAG
-    description: "Release $CI_COMMIT_TAG"
+    - apk add --no-cache git >/dev/null
+    - |
+      node - <<'JS'
+      (async () => {
+        const fs = require('fs'), path = require('path'), crypto = require('crypto'), { execFileSync } = require('child_process');
+        const { CI_API_V4_URL: url, CI_PROJECT_ID: id, CI_PROJECT_URL: web, CI_COMMIT_TAG: tag, CI_JOB_TOKEN } = process.env;
+        const git = (...a) => { try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+        const api = async (p, o = {}) => {
+          const r = await fetch(`${url}/projects/${id}${p}`, { ...o, headers: { 'JOB-TOKEN': CI_JOB_TOKEN, ...(typeof o.body === 'string' ? { 'content-type': 'application/json' } : {}) } });
+          if (!r.ok) throw Object.assign(Error(`${o.method ?? 'GET'} ${p}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`), { status: r.status });
+          return r.json().catch(() => null);
+        };
+        const before = git('describe', '--tags', '--abbrev=0', `${tag}^`);
+        const log = git('log', '--no-merges', '--pretty=%s', before ? `${before}..${tag}` : tag).split('\n').filter((m) => m && !/^chore\(release\)/.test(m)).slice(0, 100);
+        const notes = [log.length ? `## What changed\n\n${log.map((m) => `- ${m}`).join('\n')}` : `Release ${tag}`, before && `Compared with [${before}](${web}/-/compare/${encodeURIComponent(before)}...${encodeURIComponent(tag)})`].filter(Boolean).join('\n\n');
+        // the files go to the package registry of the project, and the release links them
+        const files = fs.existsSync('release-assets') ? fs.readdirSync('release-assets').filter((f) => f !== 'SHA256SUMS' && fs.statSync(path.join('release-assets', f)).isFile()).sort() : [];
+        const links = [];
+        if (files.length) {
+          fs.writeFileSync('release-assets/SHA256SUMS', files.map((f) => `${crypto.createHash('sha256').update(fs.readFileSync(path.join('release-assets', f))).digest('hex')}  ${f}\n`).join(''));
+          const version = tag.replace(/[^\w.+-]+/g, '-').replace(/^-+/, '');
+          for (const f of [...files, 'SHA256SUMS']) {
+            const p = `/packages/generic/release-files/${encodeURIComponent(version)}/${encodeURIComponent(f.replace(/[^\w.+~@-]+/g, '-'))}`;
+            await api(p, { method: 'PUT', body: fs.readFileSync(path.join('release-assets', f)) });
+            links.push({ name: f, url: `${url}/projects/${id}${p}` });
+          }
+        }
+        const body = JSON.stringify({ tag_name: tag, name: tag, description: notes, assets: { links } });
+        await api('/releases', { method: 'POST', body }).catch(async (e) => {
+          if (e.status !== 409) throw e;
+          // the pipeline run again: the release is there, its files are linked again
+          const old = await api(`/releases/${encodeURIComponent(tag)}/assets/links`).catch(() => []);
+          for (const l of links) if (!old.some((o) => o.name === l.name)) await api(`/releases/${encodeURIComponent(tag)}/assets/links`, { method: 'POST', body: JSON.stringify(l) });
+        });
+        console.log(`release ${tag}: ${web}/-/releases/${encodeURIComponent(tag)}${files.length ? ` (${files.join(', ')}, SHA256SUMS)` : ''}`);
+      })().catch((e) => { console.log(`ERROR release: ${e.message}`); process.exit(1); });
+      JS
