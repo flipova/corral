@@ -43,4 +43,3 @@ Corral 3 reads and writes **the same files** as the `corral` CLI: `repos.txt`, `
 ## Not taken over yet
 
 - On github.com, the repository screens (Source, Pull requests, Issues, Pipelines, Versions…) still use the GitHub CLI; on GitLab, Gitea, Forgejo and GitHub Enterprise, they go through the API with the token of the forge.
-- The conversational assistant of the former GUI.

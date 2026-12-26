@@ -49,6 +49,13 @@ test('levels: what the checks read goes to the repository, what deliveries read 
   assert.strictEqual(orgLevelAllowed({ visibility: 'private', plan: 'team' }), true);
 });
 
+test('a variable read in an if: is seen; the settings of the pipeline itself are never said to be missing', () => {
+  const wf = "jobs:\n  a:\n    steps:\n      - if: startsWith(github.ref, 'refs/tags/') && vars.CORRAL_REVERIFY_TAGS != 'true'\n        run: x\n      - run: echo vars.NOT_READ\n        if: vars.FEATURE == 'on'\n";
+  const refs = refsOf({ workflows: [wf] });
+  assert.deepEqual(Object.keys(refs).sort(), ['CORRAL_REVERIFY_TAGS', 'FEATURE']);
+  assert.deepEqual(plan({ rows: [], refs, env: 'prod' }).missing.map(m => m.key), ['FEATURE']);
+});
+
 function mock({ picks = [], confirm = true, plan: pl, keys = {} } = {}) {
   const calls = [];
   const queue = [...picks];

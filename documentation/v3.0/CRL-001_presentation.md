@@ -12,7 +12,7 @@ L'extension est autonome : aucune CLI à installer, aucune dépendance npm à l'
 | | |
 |---|---|
 | **Où** | L'icône Corral dans la barre d'activité ouvre Corral au centre, dans un onglet (Ctrl+Alt+C), détachable dans une fenêtre à part. |
-| **Guidé** | L'accueil montre les huit étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas. |
+| **Guidé** | L'accueil montre les dix étapes de mise en place et la prochaine action. La visite guidée *Piloter sa flotte avec Corral* reprend le parcours pas à pas. |
 | **Au clavier** | Ctrl+K cherche un écran, un dépôt ou une commande. Ctrl+\` ouvre le mini terminal en bas de chaque écran. |
 | **En ligne de commande** | Chaque action des écrans existe en commande `corral …`, dans le panneau ou dans un terminal VS Code *Corral* (Ctrl+Alt+T). |
 <!-- corral:section:end id="s02" -->

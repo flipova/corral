@@ -34,7 +34,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 |---|---|---|
 | `corral repos list` | Same as `corral status`. | fleet |
 | `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | One action on several repositories at once. | fleet |
-| `corral repos add <name> [--no-clone]` | Add a repository to repos.txt, then clone it. | fleet |
+| `corral repos add <name> [--no-clone]` | Add a repository to repos.txt, then clone it or import the existing local folder (review first). | fleet |
 | `corral repos rm <name>` | Remove a repository from repos.txt (the folder stays). | fleet |
 | `corral repos on <name>` | Enable a repository. | fleet |
 | `corral repos off <name>` | Disable a repository (kept as a comment). | fleet |
@@ -43,6 +43,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral repos edit` | Open repos.txt in the editor. | fleet |
 | `corral repos strays` | Clones of the workspace that repos.txt does not list. | fleet |
 | `corral repos remote [--all]` | The repositories of the namespace on the forge that repos.txt does not list (--all: archived too). | fleet |
+| `corral repos pick` | Tick the repositories of the forge to add to repos.txt. | fleet |
 
 ### branch
 
@@ -58,6 +59,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 
 | Command | Role | Screen |
 |---|---|---|
+| `corral release prepare --repo <name>` | Commit, publish, review, merge and clean up before a release (confirmation required). | releases |
 | `corral release info --repo <name>` | Latest version, commits since, the advised next version. | releases |
 
 ### docs
@@ -84,6 +86,18 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral public state` | Where the public version of Corral stands: source, clone, forge, up to date or not. | fleet |
 | `corral public [--repo <name>]` | Write the public version of Corral (last commit of corral/) into the clone of the public repository (CORRAL_PUBLIC_REPO, default corral). | fleet |
 
+### new-workspace
+
+| Command | Role | Screen |
+|---|---|---|
+| `corral new-workspace` | Set up a workspace from nothing: folder, forge, organization, starter folder, then its repositories. | home |
+
+### starter
+
+| Command | Role | Screen |
+|---|---|---|
+| `corral starter publish` | Put the starter folder on the forge: private repository, first commit, push (corral.env and the vault stay here). | home |
+
 ### init-workspace
 
 | Command | Role | Screen |
@@ -104,6 +118,12 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral forge login` | Store an access token for the forge (hidden prompt), or sign in with GitHub CLI. | home |
 | `corral forge logout` | Forget the token stored for the forge. | home |
 
+### clone
+
+| Command | Role | Screen |
+|---|---|---|
+| `corral clone <name>` | Clone a repository or attach and publish an existing local folder after review. | fleet |
+
 ### bootstrap
 
 | Command | Role | Screen |
@@ -116,11 +136,16 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 |---|---|---|
 | `corral fetch [--repo <name>]` | git fetch --prune --force, everywhere (a tag moved on the forge replaces the local one). | fleet |
 
-### pull
+### main
 
 | Command | Role | Screen |
 |---|---|---|
 | `corral main [--repo <name>] [--yes]` | Every clone back on its default branch (main), forward to origin; a clone with local changes is left as it is. | fleet |
+
+### pull
+
+| Command | Role | Screen |
+|---|---|---|
 | `corral pull [--repo <name>]` | git pull --ff-only, everywhere (never a merge). | fleet |
 
 ### exec
@@ -160,7 +185,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral env` | corral.env: every key, its value (masked when secret) and where it comes from. | env |
 | `corral env state` | Same as `corral env`. | env |
 | `corral env detect` | Write in corral.env what nothing else holds (the owner, from the forge account); never overwrites a value. | env |
-| `corral env clean` | Take out of corral.env what is there for nothing, shown first; a value whose place is another file goes there. | env |
+| `corral env clean` | Take out of corral.env what is there for nothing: unused keys, values the git remote or the default already give, values whose place is another file (moved there). Shown first. | env |
 | `corral env set <KEY> [value]` | Set a key in corral.env (a secret key is always asked, hidden). | env |
 | `corral env unset <KEY>` | Remove a key from corral.env. | env |
 | `corral env edit` | Open corral.env in the editor. | env |
@@ -213,7 +238,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 
 | Command | Role | Screen |
 |---|---|---|
-| `corral ecosystem [--fix] [--no-open]` | The map of the ecosystem from repos.deps.txt (one repository per line, [deps=a, b] [kind=…]): checked against repos.txt (same repositories, known dependencies, no cycle), --fix puts both files in release order; writes ECOSYSTEM.md (Mermaid, release waves) and ecosystem/index.html (mind map, each repository opens on its forge in a new tab) and opens it. | fleet |
+| `corral ecosystem [--fix] [--no-open]` | The map of the ecosystem from repos.deps.txt (one repository per line, [deps=a, b] [kind=…]): checked against repos.txt (same repositories, known dependencies, no cycle), --fix adds missing repositories without dependencies and puts both files in release order; writes ECOSYSTEM.md (Mermaid, release waves) and ecosystem/index.html (mind map, each repository opens on its forge in a new tab) and opens it. | fleet |
 
 ### theme
 
@@ -242,7 +267,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral vault export [--env <env>] --repo <name>` | Copy `export KEY=…` lines for one repository to the clipboard. | vault |
 | `corral vault run --env <env> --repo <name> -- <command>` | Run a command in the repository with its environment injected (a VS Code terminal). | vault |
 | `corral vault doc --repo <name>` | Write the ENVIRONMENT.md of a repository from the vault (names only). | vault |
-| `corral vault publish --repo <name> [--env <env>]` | Send the resolved entries to the CI of the forge (GitHub, GitLab, Gitea, Forgejo: secrets and variables), after a review. | vault |
+| `corral vault publish --repo <name> [--env <env>] [--only KEY,KEY]` | Send the resolved entries to the CI of the forge (GitHub, GitLab, Gitea, Forgejo: secrets and variables), after a review. | vault |
 | `corral vault export-file [<file>]` | Export the whole vault to a file protected by a password chosen now (to carry it to another computer). | vault |
 | `corral vault import-file [<file>] [--mode keep\|theirs\|replace]` | Import a vault export (its password is asked): keep (a value already here stays, default), theirs (the file wins) or replace. | vault |
 | `corral vault backup` | Copy the vault to .corral/out/backups/vault. | vault |

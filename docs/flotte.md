@@ -61,6 +61,7 @@ corral repos off flipova.labs
 corral repos up flipova.api
 corral repos strays
 corral repos remote [--all] # the repositories of the forge missing from repos.txt
+corral repos pick         # tick the repositories of the forge to add
 corral bootstrap          # clones what is missing and writes the workspace file
 corral fetch [--repo …]
 corral pull [--repo …]
