@@ -496,7 +496,7 @@ export function contractSchema() {
         ],
         rules: [
             'A step name must be one of the steps above; any other key is refused. `access`, `workflows`, `db`, `codegen`, `codeql`, `deps`, `vulns`, `deliver` and `docs` are optional: they are never proposed, and exist only when declared (corral ci add <name>).',
-            '`deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It is generated for GitHub (and Gitea / Forgejo) workflows. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.',
+            '`deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It works on every forge. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.',
             'Untrusted GitHub expressions (event data, branch name, actor, inputs) are refused in run and args: pass them through env.',
             'The commands are written into .github/workflows/release.yml (or .gitlab-ci.yml); after editing, run corral ci sync, otherwise the pipeline’s integrity check and `corral release doctor` report the difference.',
         ],

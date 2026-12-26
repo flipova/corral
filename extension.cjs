@@ -938,10 +938,12 @@ function activate(context) {
           if (!sources?.length) return;
           const repository = remote.parseOrigin(await engine.origin(dir));
           repository.url = 'https://' + repository.host + '/' + repository.org + '/' + repository.repo;
-          const githubPages = repository.host === 'github.com' && !repository.org.includes('/')
-            ? 'https://' + repository.org + '.github.io/' + (repository.repo === repository.org + '.github.io' ? '' : repository.repo + '/')
-            : undefined;
-          const siteUrl = await vscode.window.showInputBox({ prompt: 'Public documentation site URL', value: githubPages });
+          // where each forge serves the site of a repository; elsewhere (a self-hosted one), its address is asked for
+          const PAGES = { 'github.com': 'github.io', 'gitlab.com': 'gitlab.io', 'codeberg.org': 'codeberg.page' };
+          const [space, ...groups] = repository.org.split('/');
+          const zone = PAGES[repository.host];
+          const pages = zone && 'https://' + space + '.' + zone + '/' + [...groups, ...(repository.repo === space + '.' + zone ? [] : [repository.repo])].map(part => part + '/').join('');
+          const siteUrl = await vscode.window.showInputBox({ prompt: 'Public documentation site URL', value: pages });
           if (!siteUrl) return;
           const configured = cfg().get('docsLanguage') || 'fr';
           const language = await vscode.window.showQuickPick([...new Set([configured, 'fr', 'en'])], { placeHolder: 'Source language' });

@@ -1674,6 +1674,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
       if (!/^@[\w.-]+$/.test(scope)) throw Error(t('Scope unknown: --scope @org (or CORRAL_ORG in corral.env).', 'Scope inconnu : --scope @org (ou CORRAL_ORG dans corral.env).'));
       await scanFleet();
+      const fw = await forge.describe();
+      const at = deps.placeOf(fw), registryName = fw.kind === 'github' ? 'GitHub Packages' : fw.label;
       const names = a.flags.repo ? [a.flags.repo] : fleet.filter(r => r.cloned).map(r => r.name);
       const versions = {};
       for (const r of fleet.filter(x => x.cloned)) { const pk = await deps.readJson(path.join(r.dir, 'package.json')).catch(() => null); if (pk?.name && pk.version) versions[r.name] = { name: pk.name, version: pk.version }; }
@@ -1685,18 +1687,18 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (mode === 'publish') {
           if (!pkg.name?.startsWith(scope + '/') || pkg.private) { out(n + t(': not a package of ', ' : pas un paquet de ') + scope + (pkg.private ? t(' (private: true)', ' (private: true)') : ''), 'dim'); continue; }
           const org = (env.CORRAL_ORG || scope.slice(1));
-          const next = deps.publishConfig(pkg, { owner: org, repo: n });
-          if (JSON.stringify(next) !== JSON.stringify(pkg)) plans.push({ n, file, text, next, lines: ['publishConfig.registry = ' + deps.REGISTRY, 'repository = ' + next.repository.url] });
+          const next = deps.publishConfig(pkg, { owner: org, repo: n, at });
+          if (JSON.stringify(next) !== JSON.stringify(pkg)) plans.push({ n, file, text, next, lines: [...(at.publish ? ['publishConfig.registry = ' + at.publish] : []), 'repository = ' + next.repository.url] });
           continue;
         }
-        const r = mode === 'registry' ? deps.toRegistry(pkg, { scope, versionOf: (_name, g) => versions[g.repo]?.version || null }) : deps.toGit(pkg);
+        const r = mode === 'registry' ? deps.toRegistry(pkg, { scope, at, versionOf: (_name, g) => versions[g.repo]?.version || null }) : deps.toGit(pkg);
         if (r.changed.length) plans.push({ n, file, text, next: r.pkg, lines: r.changed.map(c => c.name + ' : ' + c.from + ' → ' + c.to), npmrc: mode === 'registry' ? path.join(dir, '.npmrc') : null });
       }
       if (!plans.length) return out(t('Nothing to change.', 'Rien à changer.'), 'ok');
-      if (!await confirm({ registry: t('Dependencies from GitHub Packages', 'Dépendances depuis GitHub Packages'), git: t('Dependencies back to git', 'Dépendances de retour sur git'), publish: t('Publication to GitHub Packages', 'Publication sur GitHub Packages') }[mode] + ' (' + plans.length + ')', plans.map(p => p.n + '\n  ' + p.lines.join('\n  ')).join('\n').slice(0, 3000) + (mode === 'registry' ? t('\n\n.npmrc gets the scope ', '\n\n.npmrc reçoit le scope ') + scope + t(' and reads the token from NODE_AUTH_TOKEN (never written). Run npm install after, then commit package.json, package-lock.json and .npmrc.', ' et lit le jeton dans NODE_AUTH_TOKEN (jamais écrit). Lancez npm install ensuite, puis commitez package.json, package-lock.json et .npmrc.') : ''), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      if (!await confirm({ registry: t('Dependencies from ', 'Dépendances depuis ') + registryName, git: t('Dependencies back to git', 'Dépendances de retour sur git'), publish: t('Publication to ', 'Publication sur ') + registryName }[mode] + ' (' + plans.length + ')', plans.map(p => p.n + '\n  ' + p.lines.join('\n  ')).join('\n').slice(0, 3000) + (mode === 'registry' ? t('\n\n.npmrc gets the scope ', '\n\n.npmrc reçoit le scope ') + scope + t(' and reads the token from NODE_AUTH_TOKEN (never written). Run npm install after, then commit package.json, package-lock.json and .npmrc.', ' et lit le jeton dans NODE_AUTH_TOKEN (jamais écrit). Lancez npm install ensuite, puis commitez package.json, package-lock.json et .npmrc.') : ''), t('Write', 'Écrire'))) return out(t('Cancelled.', 'Annulé.'), 'dim');
       for (const p of plans) {
         await deps.writeJson(p.file, p.next, p.text);
-        if (p.npmrc) await fs.writeFile(p.npmrc, deps.npmrcWith(await fs.readFile(p.npmrc, 'utf8').catch(() => ''), scope));
+        if (p.npmrc) await fs.writeFile(p.npmrc, deps.npmrcWith(await fs.readFile(p.npmrc, 'utf8').catch(() => ''), scope, at));
         out(p.n + ' : ' + p.lines.length + t(' change(s)', ' changement(s)'), 'ok');
       }
       await record?.('Dependencies ' + mode + ' in ' + plans.map(p => p.n).join(', '));
@@ -1706,6 +1708,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     depsPublish(a, ctx) { return api.deps({ ...a, _: ['publish'] }, ctx); },
     async depsBots(a, { out }) {
       await scanFleet();
+      const fw = await forge.describe();
+      if (fw.kind !== 'github') return out(t('Dependabot only exists on GitHub. On ', 'Dependabot n’existe que sur GitHub. Sur ') + fw.label + t(', Renovate does it: corral fix writes its renovate.json (Conformity, dependency updates).', ', c’est Renovate : corral fix écrit son renovate.json (Conformité, mises à jour des dépendances).'), 'warn');
       const env = settings();
       const scope = a.flags.scope || env.CORRAL_PACKAGES_SCOPE || (env.CORRAL_ORG ? '@' + env.CORRAL_ORG : '');
       const names = a.flags.repo ? [a.flags.repo] : fleet.filter(r => r.cloned).map(r => r.name);
@@ -2696,9 +2700,15 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   async function vaultPlanOf(repo, env) {
     const payload = await unlock();
     const dir = repoDir(repo);
-    const wf = path.join(dir, '.github', 'workflows');
+    const kind = await gitFor(dir).forge().catch(() => 'github');
     const workflows = [];
-    for (const n of await fs.readdir(wf).catch(() => [])) if (/\.ya?ml$/.test(n)) workflows.push(await fs.readFile(path.join(wf, n), 'utf8').catch(() => ''));
+    for (const wf of kind === 'github' ? ['.github'] : kind === 'gitlab' ? [] : ['.' + kind, '.gitea', '.github']) {
+      const names = (await fs.readdir(path.join(dir, wf, 'workflows')).catch(() => [])).filter(n => /\.ya?ml$/.test(n));
+      for (const n of names) workflows.push(await fs.readFile(path.join(dir, wf, 'workflows', n), 'utf8').catch(() => ''));
+      if (names.length) break;
+    }
+    // GitLab writes $NAME in its pipeline: what the contract reads says it
+    if (kind === 'gitlab') workflows.push(await fs.readFile(path.join(dir, 'ci', 'ci.yml'), 'utf8').catch(() => ''));
     const dependabot = await fs.readFile(path.join(dir, '.github', 'dependabot.yml'), 'utf8').catch(() => '');
     const others = {};
     for (const e of ['dev', 'staging', 'prod']) if (e !== env) others[e] = vaultfile.resolve(payload, repo, e);

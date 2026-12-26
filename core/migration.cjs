@@ -91,7 +91,7 @@ async function workflowPlan(root, forge, { routeRunners = false, host = '' } = {
     for (const id of libs.libsUsed(contract).filter(id => !libs.hasLib(id))) {
       try { own[id] = Object.fromEntries(Object.entries(parse(await readFile(root, libs.libPath(id, forge)) || '').inputs || {}).map(([k, v]) => [k, v?.description || ''])); } catch { /* a file only the runner understands */ }
     }
-    const content = docs.renderCiDocs(contract, { repo: await nameOf(root), kind, own });
+    const content = docs.renderCiDocs(contract, { repo: await nameOf(root), kind, own, forge });
     files.push({ path: docs.DOCS_FILE, current, content, state: docs.inspectCiDocs(current, content) });
   }
   return files;

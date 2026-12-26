@@ -3,6 +3,8 @@
   script:
     - |
       set -e
+      # a project .npmrc with :_authToken=${NODE_AUTH_TOKEN}: the same token, for this step and the next ones
+      if [ -n "${INPUT_REGISTRY_SCOPE:-}" ]; then export NODE_AUTH_TOKEN="${INPUT_PACKAGES_TOKEN:-${CORRAL_PACKAGES_TOKEN:-${CI_JOB_TOKEN:-}}}"; fi
       (
       set -o pipefail
       cd "${INPUT_WORKING_DIRECTORY:-.}"
