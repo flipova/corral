@@ -23,12 +23,13 @@ test('the texts: a known host needs no CORRAL_FORGE, an own server does; the ign
   assert.ok(N.ORG.test('group/sub')); assert.ok(!N.ORG.test('../x'));
 });
 
+// taken once, before any test: a test that makes several worlds gives back the state of the start, not of the previous one
+const saved = { fetch: global.fetch, env: { ...process.env }, w: { ...vscode.window }, exec: vscode.commands.executeCommand };
 /** A person who answers the questions in order, a forge in memory, and bare repositories instead of its git server. */
 async function world(t, { answers, existing = {}, remotes = ['web', 'api'], folders = [], host = 'github.com' }) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-zero-'));
   const ws = path.join(root, 'work'), served = path.join(root, 'served', 'acme');
   await fs.mkdir(ws); await fs.mkdir(served, { recursive: true });
-  const saved = { fetch: global.fetch, env: { ...process.env }, w: { ...vscode.window }, exec: vscode.commands.executeCommand };
   t.after(async () => { global.fetch = saved.fetch; for (const k of Object.keys(process.env)) if (!(k in saved.env)) delete process.env[k]; Object.assign(process.env, saved.env); Object.assign(vscode.window, saved.w); vscode.commands.executeCommand = saved.exec; settings.mode = ''; vscode.workspace.workspaceFolders = []; await fs.rm(root, { recursive: true, force: true }); });
   for (const k of ['GITHUB_TOKEN', 'GH_TOKEN', 'CORRAL_ORG', 'CORRAL_HOST']) delete process.env[k];
   Object.assign(process.env, { CORRAL_TOKEN: 'tok', GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@b.c', GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'url.' + path.join(root, 'served') + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://' + host + '/', GIT_CONFIG_KEY_1: 'user.name', GIT_CONFIG_VALUE_1: 'A', GIT_CONFIG_KEY_2: 'user.email', GIT_CONFIG_VALUE_2: 'a@b.c' });
