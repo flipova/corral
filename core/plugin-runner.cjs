@@ -27,6 +27,7 @@ process.on('message', async msg => {
     if (typeof fn !== 'function') throw new Error('The plugin does not export the command ' + msg.command);
     const corral = {
       plugin: msg.plugin,
+      version: require('../package.json').version,
       os: { platform: process.platform, arch: process.arch, release: os.release() },
       out: (text, tone) => call('out', { text: String(text), tone }),
       fleet: () => call('fleet'),

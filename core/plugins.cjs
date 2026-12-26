@@ -233,7 +233,7 @@ async function scaffold(starter, { id, name, description = '' }) {
  *   corral.out(text, tone)             a line in the output (tone: ok, info, warn, bad, dim)
  *   corral.fleet()                     the repositories of repos.txt: [{ name, dir, cloned, enabled }]
  *   corral.env(key)                    a setting of corral.env (never a secret)
- *   corral.os                          { platform, arch, release }
+ *   corral.os                          { platform, arch, release }; corral.version: the version of Corral
  *   corral.pick(items, options)        a choice in VS Code; corral.input(prompt), corral.confirm(message)
  *   corral.exec(program, args, opts)   runs a program (permission "process"); corral.terminal(name, lines) shows commands in a terminal
  *   corral.fetchJson(url)              (permission "network")
