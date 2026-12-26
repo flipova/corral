@@ -100,6 +100,36 @@ export class GitHubForge extends Forge {
     call(send, path, init) { return send(path, init); }
 }
 // ============================================================================ Gitea / Forgejo
+/** A status of Gitea / Forgejo Actions, in GitHub's two words. */
+const GT_DONE = { success: 'success', failure: 'failure', error: 'failure', cancelled: 'cancelled', canceled: 'cancelled', skipped: 'skipped', warning: 'success' };
+const gtState = (status) => (status in GT_DONE ? { status: 'completed', conclusion: GT_DONE[status] } : { status: ['running', 'in_progress'].includes(status) ? 'in_progress' : status === 'completed' ? 'completed' : 'queued', conclusion: null });
+/** A Forgejo run (its own shape) or a Gitea one (GitHub's, a few fields apart), as a GitHub run. */
+const gtRun = (x) => {
+    const path = x.path ?? x.workflow_id ?? '';
+    const file = String(path).split('@')[0].split('/').pop();
+    const own = x.commit_sha !== undefined || x.prettyref !== undefined;
+    const state = own || !x.conclusion ? gtState(x.status) : { status: x.status, conclusion: GT_DONE[x.conclusion] ?? x.conclusion };
+    // a date that never happened is written 1970 or 0001
+    const date = (d) => (d && !/^(1970|0001)/.test(d) ? d : null);
+    return {
+        ...(own ? {} : x),
+        id: x.id, name: file.replace(/\.ya?ml$/, '') || 'pipeline', path, display_title: x.display_title ?? x.title ?? '',
+        ...state,
+        event: x.event ?? x.trigger_event, head_branch: x.head_branch ?? x.prettyref, head_sha: x.head_sha ?? x.commit_sha,
+        run_number: x.run_number ?? x.index_in_repo, html_url: x.html_url ?? x.url,
+        created_at: date(x.created_at ?? x.created ?? x.started_at), run_started_at: date(x.run_started_at ?? x.started_at ?? x.started),
+        updated_at: date(x.updated_at ?? x.updated ?? x.completed_at) ?? date(x.created ?? x.started_at),
+        triggering_actor: { login: (x.triggering_actor ?? x.trigger_actor ?? x.trigger_user ?? x.actor)?.login },
+    };
+};
+const gtJob = (x) => ({ ...x, ...(x.conclusion ? { status: x.status, conclusion: GT_DONE[x.conclusion] ?? x.conclusion } : gtState(x.status)), steps: (x.steps ?? []).map((t) => ({ ...t, ...(t.conclusion ? {} : gtState(t.status)) })) });
+const gtRunner = (x) => ({ ...x, status: x.status === 'offline' ? 'offline' : 'online', busy: x.busy ?? x.status === 'active', paused: Boolean(x.disabled), labels: (x.labels ?? []).map((l) => (typeof l === 'string' ? { name: l } : l)) });
+/** The statuses of a commit as GitHub check runs: what a pull request waits for, on the forges without check runs. */
+const checksOf = (list) => (list ?? []).map((x) => {
+    const st = x.status ?? x.state;
+    const done = { success: 'success', failure: 'failure', failed: 'failure', error: 'failure', canceled: 'cancelled', skipped: 'skipped', manual: 'neutral', warning: 'neutral' }[st];
+    return { id: x.id, name: x.context ?? x.name, status: done ? 'completed' : st === 'running' ? 'in_progress' : 'queued', conclusion: done ?? null, html_url: x.target_url ?? null, started_at: x.created_at ?? null, completed_at: x.updated_at ?? x.finished_at ?? null };
+});
 export class GiteaForge extends Forge {
     id;
     label;
@@ -107,7 +137,7 @@ export class GiteaForge extends Forge {
     extraHeaders = {};
     caps = without('rulesets', 'refUpdate', 'gitData', 'securityAlerts', 'dependencyUpdates', 'autolinks', 'pages', 'environments', 'billing');
     metaDir = '.gitea';
-    workflowsDir = '.github/workflows'; // Gitea / Forgejo read it too: the same files keep working on GitHub
+    workflowsDir;
     registry;
     tokenEnv = ['GITEA_TOKEN', 'FORGEJO_TOKEN'];
     cli = 'tea';
@@ -115,14 +145,25 @@ export class GiteaForge extends Forge {
         super(host, org, `https://${host}/api/v1`);
         this.id = kind;
         this.label = kind === 'forgejo' ? 'Forgejo' : 'Gitea';
+        this.workflowsDir = kind === 'forgejo' ? '.forgejo/workflows' : '.gitea/workflows';
         this.registry = host;
     }
     auth(t) { return { Authorization: `token ${t}` }; }
     async call(send, path, init = {}) {
         const unsupported = (what, hint) => { throw new ForgeUnsupported(this.label, what, hint); };
         const method = (init.method ?? 'GET').toUpperCase();
-        const [pathname] = path.split('?');
+        const [pathname, query = ''] = path.split('?');
         const body = init.body ? JSON.parse(init.body) : undefined;
+        const J = (o) => JSON.stringify(o);
+        const forgejo = this.id === 'forgejo';
+        // a page has at most 50 entries, asked with `limit`: GitHub's `per_page` is not read
+        const q = new URLSearchParams(query);
+        if (q.has('per_page')) {
+            q.set('limit', String(Math.min(50, Number(q.get('per_page')) || 30)));
+            q.delete('per_page');
+        }
+        const qs = queryString(q);
+        path = pathname + qs;
         const repo = pathname.match(/^(\/repos\/.+?\/[^/]+)(\/.*)?$/);
         const base = repo?.[1];
         const tail = repo?.[2] ?? '';
@@ -157,16 +198,30 @@ export class GiteaForge extends Forge {
             return send(path, { ...init, method: 'POST' });
         // reviews: Gitea's event is APPROVED; merging: Gitea names the method `Do`
         if (/^\/pulls\/\d+\/reviews$/.test(tail) && method === 'POST' && body?.event === 'APPROVE')
-            return send(path, { method: 'POST', body: JSON.stringify({ ...body, event: 'APPROVED' }) });
+            return send(pathname, { method: 'POST', body: J({ ...body, event: 'APPROVED' }) });
         if (/^\/pulls\/\d+\/merge$/.test(tail) && method === 'PUT') {
-            await send(path, { method: 'POST', body: JSON.stringify({ Do: body?.merge_method ?? 'merge', MergeTitleField: body?.commit_title, MergeMessageField: body?.commit_message }) });
+            const merge = () => send(pathname, { method: 'POST', body: JSON.stringify({ Do: body?.merge_method ?? 'merge', MergeTitleField: body?.commit_title, MergeMessageField: body?.commit_message }) });
+            // the forge checks for conflicts after each push, and answers “try again later” meanwhile
+            for (let n = 0;; n++) {
+                try {
+                    await merge();
+                    break;
+                }
+                catch (e) {
+                    if (e.status !== 405 || n >= 4 || !/again later/i.test(`${e.detail ?? ''} ${e.message}`))
+                        throw e;
+                    await new Promise((ok) => setTimeout(ok, 700));
+                }
+            }
             return { merged: true, message: 'merged' };
         }
         // protected tags: Gitea's tag protections (`v*` cannot be pushed over or deleted)
         if (tail === '/protected-tags') {
             if (method === 'GET')
                 return (await send(`${base}/tag_protections`, {}) ?? []).map((x) => ({ name: x.name_pattern }));
-            return send(`${base}/tag_protections`, { method: 'POST', body: JSON.stringify({ name_pattern: body?.name }) });
+            // somebody must be allowed to make these tags: whoever protects them, unless named
+            const users = body?.users ?? [(await send('/user', {})).login];
+            return send(`${base}/tag_protections`, { method: 'POST', body: J({ name_pattern: body?.name, whitelist_usernames: users }) });
         }
         // Actions variables: Gitea names the variable in the path, and stores the value in `data`
         let v;
@@ -181,8 +236,132 @@ export class GiteaForge extends Forge {
                 return Array.isArray(r) ? { total_count: r.length, variables: r.map(norm) } : norm(r);
             }
         }
-        if (/\/actions\/runners\/registration-token$/.test(pathname))
-            return send(path, { method: 'GET' });
+        // Gitea creates a registration token (POST), as GitHub does; Forgejo, and Gitea before 1.24, read it
+        if (/\/actions\/runners\/registration-token$/.test(pathname)) {
+            if (forgejo)
+                return send(pathname, { method: 'GET' });
+            return send(pathname, { method: 'POST' }).catch((e) => {
+                if (![404, 405].includes(e.status))
+                    throw e;
+                return send(pathname, { method: 'GET' });
+            });
+        }
+        if (/\/actions\/runners$/.test(pathname) && method === 'GET') {
+            const r = await send(path, {});
+            const list = Array.isArray(r) ? r : r?.runners ?? [];
+            return { total_count: r?.total_count ?? list.length, runners: list.map(gtRunner) };
+        }
+        // ---- runs, jobs, workflows
+        const listed = (r) => ({ total_count: r?.total_count ?? 0, workflow_runs: (r?.workflow_runs ?? []).map(gtRun) });
+        if (tail === '/actions/runs' || (m = tail.match(/^\/actions\/workflows\/([^/]+)\/runs$/))) {
+            const workflow = tail === '/actions/runs' ? '' : decodeURIComponent(m[1]);
+            const o = new URLSearchParams(q);
+            const status = o.get('status');
+            if (forgejo) {
+                if (workflow)
+                    o.set('workflow_id', workflow);
+                if (o.has('branch')) {
+                    const b = o.get('branch');
+                    o.set('ref', /^refs\//.test(b) ? b : `refs/heads/${b}`);
+                    o.delete('branch');
+                }
+                if (status)
+                    o.set('status', { in_progress: 'running', queued: 'waiting', pending: 'waiting' }[status] ?? status);
+                if (status === 'completed')
+                    o.delete('status');
+                o.delete('created');
+                return send(`${base}/actions/runs${queryString(o)}`, {}).then(listed, async (e) => {
+                    // before Forgejo 12 the runs are only visible through their tasks
+                    if (e.status !== 404)
+                        throw e;
+                    return listed(await send(`${base}/actions/tasks${queryString(pick(q, ['page', 'limit']))}`, {}));
+                });
+            }
+            return listed(await send(`${base}/actions/${workflow ? `workflows/${enc(workflow)}/` : ''}runs${queryString(o)}`, {}));
+        }
+        if ((m = tail.match(/^\/actions\/runs\/(\d+)$/)) && method === 'GET')
+            return gtRun(await send(path, {}));
+        if ((m = tail.match(/^\/actions\/runs\/(\d+)\/jobs$/))) {
+            const r = await send(path, {});
+            const jobs = Array.isArray(r) ? r : r?.jobs ?? r?.entries ?? [];
+            return { total_count: r?.total_count ?? jobs.length, jobs: jobs.map(gtJob) };
+        }
+        if ((m = tail.match(/^\/actions\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/)) && method === 'POST') {
+            if (m[2] === 'cancel' && !forgejo)
+                unsupported('cancelling a run through the API', `open it: ${this.web}${base.replace('/repos', '')}/actions`);
+            if (m[2] === 'rerun-failed-jobs' && forgejo) {
+                // a job started again takes with it the jobs that need it
+                const { jobs } = await this.call(send, `${base}/actions/runs/${m[1]}/jobs`);
+                const failed = jobs.filter((j) => ['failure', 'cancelled'].includes(j.conclusion));
+                for (const j of failed.filter((x) => !(x.needs ?? []).some((n) => failed.some((y) => y.name === n))))
+                    await send(`${base}/actions/jobs/${j.id}/rerun`, { method: 'POST' });
+                return null;
+            }
+            return send(pathname, { method: 'POST' });
+        }
+        if (tail === '/actions/workflows' && method === 'GET' && forgejo) {
+            // no route for them: the files of the first folder that exists, as the forge does
+            for (const dir of ['.forgejo/workflows', '.gitea/workflows', '.github/workflows']) {
+                const files = await send(`${base}/contents/${dir}`, {}).catch((e) => { if (e.status !== 404)
+                    throw e; return null; });
+                if (Array.isArray(files)) {
+                    const workflows = files.filter((f) => /\.ya?ml$/.test(f.name)).map((f) => ({ id: f.name, name: f.name.replace(/\.ya?ml$/, ''), path: f.path, state: 'active', html_url: f.html_url }));
+                    return { total_count: workflows.length, workflows };
+                }
+            }
+            return { total_count: 0, workflows: [] };
+        }
+        if (/^\/actions\/workflows\/[^/]+\/(enable|disable)$/.test(tail) && forgejo)
+            unsupported('enabling or disabling a workflow through the API', 'do it on the Actions page of the repository');
+        if ((m = tail.match(/^\/actions\/workflows\/([^/]+)\/dispatches$/)) && method === 'POST')
+            return send(pathname, { method: 'POST', body: J({ ref: body.ref, inputs: Object.fromEntries(Object.entries(body.inputs ?? {}).map(([k, x]) => [k, String(x)])) }) });
+        if ((m = tail.match(/^\/compare\/(.+?)\.\.\.(.+)$/))) {
+            const count = async (x, y) => send(`${base}/compare/${x}...${y}`, {});
+            const fwd = await count(m[1], m[2]);
+            const behind = (await count(m[2], m[1]).catch(() => null))?.total_commits ?? 0;
+            const ahead = fwd.total_commits ?? 0;
+            return { ...fwd, status: ahead && behind ? 'diverged' : ahead ? 'ahead' : behind ? 'behind' : 'identical', ahead_by: ahead, behind_by: behind };
+        }
+        if ((m = tail.match(/^\/commits\/([^/]+)$/)))
+            return send(`${base}/git/commits/${m[1]}`, {});
+        // ---- what a pull request waits for
+        if ((m = tail.match(/^\/commits\/([^/]+)\/check-runs$/))) {
+            const checks = checksOf((await send(`${base}/commits/${m[1]}/status`, {}))?.statuses);
+            return { total_count: checks.length, check_runs: checks };
+        }
+        // ---- an issue: its labels are named by GitHub, numbered here
+        if (tail === '/issues' && method === 'GET' && !q.has('type'))
+            return send(`${base}/issues${queryString(new URLSearchParams([...q, ['type', 'issues']]))}`, {});
+        if (tail === '/issues' && method === 'POST' && body?.labels?.some((l) => typeof l === 'string')) {
+            const known = await send(`${base}/labels?limit=50`, {});
+            return send(pathname, { method: 'POST', body: J({ ...body, labels: body.labels.map((l) => (typeof l === 'string' ? known.find((k) => k.name === l)?.id : l)).filter(Boolean) }) });
+        }
+        if (tail === '/labels' && method === 'POST')
+            return send(pathname, { method: 'POST', body: J({ ...body, color: `#${String(body.color ?? 'ededed').replace(/^#/, '')}` }) });
+        // ---- access: read, write, admin
+        if (/^\/collaborators\/[^/]+$/.test(tail) && method === 'PUT')
+            return send(pathname, { method: 'PUT', body: J({ permission: { pull: 'read', triage: 'read', push: 'write', maintain: 'write' }[body?.permission] ?? body?.permission ?? 'write' }) });
+        if (tail === '/topics' && method === 'GET')
+            return { names: (await send(path, {}))?.topics ?? [] };
+        if (tail === '/topics' && method === 'PUT')
+            return send(pathname, { method: 'PUT', body: J({ topics: body.names }) });
+        // ---- branch protection: GitHub's body, as a rule of the forge
+        if ((m = tail.match(/^\/branches\/([^/]+)\/protection$/))) {
+            const name = decodeURIComponent(m[1]);
+            const rule = `${base}/branch_protections/${enc(name)}`;
+            if (method === 'DELETE')
+                return send(rule, { method: 'DELETE' });
+            if (method === 'GET') {
+                const b = await send(rule, {});
+                return { url: null, required_pull_request_reviews: { required_approving_review_count: b.required_approvals ?? 0 }, allow_force_pushes: { enabled: Boolean(b.enable_force_push) }, enforce_admins: { enabled: Boolean(b.block_admin_merge_override ?? b.apply_to_admins) }, restrictions: null };
+            }
+            const checks = body?.required_status_checks?.contexts ?? [];
+            const out = { enable_push: !body?.required_pull_request_reviews, enable_force_push: Boolean(body?.allow_force_pushes), required_approvals: body?.required_pull_request_reviews?.required_approving_review_count ?? 0, dismiss_stale_approvals: Boolean(body?.required_pull_request_reviews?.dismiss_stale_reviews), enable_status_check: checks.length > 0, status_check_contexts: checks };
+            const exists = await send(rule, {}).then(() => true, (e) => { if (e.status !== 404)
+                throw e; return false; });
+            await (exists ? send(rule, { method: 'PATCH', body: J(out) }) : send(`${base}/branch_protections`, { method: 'POST', body: J({ rule_name: name, ...out }) }));
+            return { protected: true };
+        }
         // features Gitea does not have
         if (/^\/(rulesets|autolinks|pages|environments|code-scanning|secret-scanning|dependabot|vulnerability-alerts|automated-security-fixes)\b/.test(tail))
             unsupported(tail.split('/')[1].replace(/-/g, ' '));
@@ -557,6 +736,18 @@ export class GitLabForge extends Forge {
             const behind = back.commits?.length ?? 0;
             return { status: ahead && behind ? 'diverged' : ahead ? 'ahead' : behind ? 'behind' : 'identical', ahead_by: ahead, behind_by: behind, total_commits: ahead, commits: (fwd.commits ?? []).map((x) => ({ sha: x.id, commit: { message: x.message } })), files: (fwd.diffs ?? []).map((d) => ({ filename: d.new_path })) };
         }
+        // ---- the combined state of a commit (its pipeline jobs and external statuses)
+        if ((m = tail.match(/^\/commits\/([^/]+)\/status$/))) {
+            const list = await send(`${P}/repository/commits/${m[1]}/statuses?per_page=100`, {});
+            const states = (Array.isArray(list) ? list : []).map((s) => s.status);
+            const state = !states.length ? 'pending' : states.some((s) => ['failed', 'canceled'].includes(s)) ? 'failure' : states.every((s) => ['success', 'skipped', 'manual'].includes(s)) ? 'success' : 'pending';
+            return { state, total_count: states.length, statuses: (list ?? []).map((s) => ({ context: s.name, state: s.status === 'failed' ? 'failure' : s.status })) };
+        }
+        if ((m = tail.match(/^\/commits\/([^/]+)\/check-runs$/)))
+            {
+            const checks = checksOf(await send(`${P}/repository/commits/${m[1]}/statuses?per_page=100`, {}));
+            return { total_count: checks.length, check_runs: checks };
+        }
         if ((m = tail.match(/^\/commits\/(.+)$/))) {
             const c = await send(`${P}/repository/commits/${enc(decodeURIComponent(m[1]))}`, {});
             return { sha: c.id, html_url: c.web_url, commit: { message: c.message, author: { name: c.author_name, email: c.author_email, date: c.authored_date }, committer: { date: c.committed_date } }, stats: c.stats };
@@ -744,15 +935,6 @@ export class GitLabForge extends Forge {
             }
             return send(`${P}/merge_requests/${m[1]}/notes`, { method: 'POST', body: J({ body: body?.body ?? '' }) });
         }
-        // ---- the combined state of a commit (its pipeline jobs and external statuses)
-        if ((m = tail.match(/^\/commits\/([^/]+)\/status$/))) {
-            const list = await send(`${P}/repository/commits/${m[1]}/statuses?per_page=100`, {});
-            const states = (Array.isArray(list) ? list : []).map((s) => s.status);
-            const state = !states.length ? 'pending' : states.some((s) => ['failed', 'canceled'].includes(s)) ? 'failure' : states.every((s) => ['success', 'skipped', 'manual'].includes(s)) ? 'success' : 'pending';
-            return { state, total_count: states.length, statuses: (list ?? []).map((s) => ({ context: s.name, state: s.status === 'failed' ? 'failure' : s.status })) };
-        }
-        if ((m = tail.match(/^\/commits\/([^/]+)\/check-runs$/)))
-            return { total_count: 0, check_runs: [] };
         // ---- protected tags: what a GitHub tag ruleset does (`v*` cannot be moved or deleted)
         if (tail === '/protected-tags') {
             if (method === 'GET')
