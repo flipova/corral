@@ -42,11 +42,40 @@ The token is for the API. Git authenticates on its own: credential manager for h
 | Clone | yes | yes | yes |
 | Create a repository (organization or user) | yes | yes (group or personal namespace) | yes |
 | List the repositories missing from repos.txt | yes | yes | yes |
-| Publish the vault per environment | `staging`, `production` environments | `environment_scope` | repository level (no environments) |
+| Publish the vault per environment | `staging`, `production` environments | `environment_scope` | the name of the environment after the key: `NPM_TOKEN__STAGING`, `NPM_TOKEN__PRODUCTION` |
 | Dependency updates offered | Dependabot | Renovate | Renovate |
-| Expected pipeline file | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/`, `.forgejo/` or `.github/workflows/release.yml` |
+| Pipeline generated from `ci/ci.yml` | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/workflows/release.yml`, `.forgejo/workflows/release.yml` |
+| Start a workflow, rerun, cancel, read the log | yes | yes (one pipeline per project) | yes; cancelling a run through the API exists on Forgejo 16 and later, not on Gitea |
+| Releases | drafts | no drafts: a release is public as soon as it exists | drafts |
+| Prepare a delivery (pull request, checks, merge, cleanup) | yes | yes | yes |
+| Protect the branches and the release tags | rulesets | protected branches and tags; required approvals need a paid plan | branch and tag protections, required approvals |
+| Runners: install, register, remove | yes | yes | yes; Forgejo 15 and later: registered by Corral, nothing to copy |
+| Runner routing and monitoring | `CORRAL_RUNS_ON` | shared runners on or off | `CORRAL_RUNS_ON` |
 
-The repository screens (Source, Pull requests, Issues, Pipelines, Versions, Security) work on the four forges, according to what each one exposes. On github.com, they still use the GitHub CLI.
+The repository screens (Source, Pull requests, Issues, Pipelines, Versions, Security) work on the four forges, GitHub Enterprise Server included. On github.com they go through the GitHub CLI, elsewhere through the API with the token of the forge. What a forge cannot do is said in words, with the page where to do it.
+
+## What a pipeline does on each forge
+
+One contract, `ci/ci.yml`, and one pipeline per forge with the same jobs in the same order: model integrity, checks, security, deliveries, documentation, release, summary. **Workflow preview** offers the forge of the repository first.
+
+| | GitHub | GitLab | Gitea / Forgejo |
+|---|---|---|---|
+| New version | *Run workflow* | *New pipeline* with the variable `release`; needs `CORRAL_PUSH_TOKEN` (project access token, `write_repository`) | *Run workflow*; `CORRAL_PUSH_TOKEN` optional |
+| Secrets of an environment | `environment:` | scope of the CI/CD variable | `NAME__STAGING` read first, then `NAME` |
+| npm, PyPI | trusted publishing, no token | trusted publishing, no token | secrets `NPM_TOKEN`, `PYPI_TOKEN` (npm and PyPI trust no other forge) |
+| Container image | `ghcr.io`; Enterprise: `containers.<host>` | the registry of the project | the registry of the forge (another one: `CORRAL_REGISTRY`, `REGISTRY_USER`, `REGISTRY_TOKEN`) |
+| npm packages of the organization | GitHub Packages | the package registry of GitLab | the package registry of the forge |
+| Documentation site | GitHub Pages | GitLab Pages | the branch `pages` (served by Codeberg Pages; `CORRAL_PAGES_BRANCH` for another) |
+| Files of the release, `SHA256SUMS`, notes | yes | yes (files kept in the package registry of the project) | yes |
+| A step repaired by its `fix` | pull request | merge request; needs `CORRAL_PUSH_TOKEN` | pull request |
+| A tag already verified by its pull request | checks skipped | checks run again | checks skipped |
+| Runner of the jobs | `CORRAL_RUNS_ON`, else `ubuntu-latest` | the runners of the project; a project runner must accept untagged jobs | `CORRAL_RUNS_ON`, else `ubuntu-latest` (Gitea) or `docker` (Forgejo) |
+
+Every sub-workflow of the registry exists on every forge, except the two that need a service only GitHub has: `codeql` (use `semgrep`) and `dependency-review` (use `trivy`). Generating a pipeline that uses them elsewhere says so.
+
+**Codeberg.** Turn Actions on in the settings of the repository, then set `CORRAL_RUNS_ON` to the label of your runner (`"docker"` when it is not set) or of the runners Codeberg gives you access to.
+
+**A repository that changes forge.** Generate its pipeline again, delete the file of the former forge, and publish the vault again.
 
 ## As commands
 

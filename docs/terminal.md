@@ -183,11 +183,11 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 
 | Command | Role | Screen |
 |---|---|---|
-| `corral deps registry [--repo <name>] [--scope @org]` | Packages of the organization from GitHub Packages: git dependencies become versions, their git URLs kept in corral.gitFallback (the pipeline falls back to them), .npmrc reads NODE_AUTH_TOKEN. | fleet |
+| `corral deps registry [--repo <name>] [--scope @org]` | Packages of the organization from the npm registry of the forge (GitHub Packages, GitLab, Gitea, Forgejo): git dependencies become versions, their git URLs kept in corral.gitFallback (the pipeline falls back to them), .npmrc reads NODE_AUTH_TOKEN. | fleet |
 | `corral deps git [--repo <name>]` | The dependencies of corral.gitFallback back on their git URL. | fleet |
 | `corral deps bots [--repo <name>] [--scope @org]` | A .github/dependabot.yml that does not pile up: weekly, minor and patch grouped, 3 open pull requests, a cooldown, the private registries. | fleet |
 | `corral deps tidy [--repo <name>] [--days 7]` | The update bot pull requests: superseded ones closed, ones failing for more than N days closed (the next version comes back), branches of merged or closed ones deleted. | fleet |
-| `corral deps publish [--repo <name>] [--scope @org]` | The fields that publish a library of the scope to GitHub Packages (publishConfig, repository). | fleet |
+| `corral deps publish [--repo <name>] [--scope @org]` | The fields that publish a library of the scope to the npm registry of the forge (publishConfig, repository). | fleet |
 
 ### ci
 

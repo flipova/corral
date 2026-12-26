@@ -47,7 +47,7 @@ La forge est celle de l'origine du clone.
 |---|---|---|---|---|
 | GitHub | niveau dépôt | par niveau (ci-dessous) : dépôt ou environnement `staging` | par niveau : dépôt ou environnement `production` | chiffrés avec la clé publique du niveau visé (sealed box libsodium) avant l'envoi |
 | GitLab | `environment_scope` `*` | `staging` | `production` | variables masquées ; une valeur que GitLab refuse de masquer (moins de 8 caractères, espaces) est publiée non masquée, avec un avertissement |
-| Gitea, Forgejo | niveau dépôt | niveau dépôt | niveau dépôt | secrets Actions ; ces forges n'ont pas d'environnements, ce qui est signalé |
+| Gitea, Forgejo | niveau dépôt | par niveau : `CLE` ou `CLE__STAGING` | par niveau : `CLE` ou `CLE__PRODUCTION` | secrets Actions. Ces forges n'ont pas d'environnements : le pipeline généré lit d'abord la clé de l'environnement, puis la clé seule |
 
 Une variable qui existe déjà est mise à jour. Les environnements GitHub manquants sont créés.
 

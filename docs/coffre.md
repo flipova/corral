@@ -40,7 +40,7 @@ The forge is the one of the origin of the clone.
 |---|---|---|---|---|
 | GitHub | repository level | by level (below): repository or `staging` environment | by level: repository or `production` environment | encrypted with the public key of the target level (libsodium sealed box) before sending |
 | GitLab | `environment_scope` `*` | `staging` | `production` | masked variables; a value GitLab refuses to mask (fewer than 8 characters, spaces) is published unmasked, with a warning |
-| Gitea, Forgejo | repository level | repository level | repository level | Actions secrets; these forges have no environments, which is reported |
+| Gitea, Forgejo | repository level | by level: `KEY` or `KEY__STAGING` | by level: `KEY` or `KEY__PRODUCTION` | Actions secrets. These forges have no environments: the generated pipeline reads the key of the environment first, then the key alone |
 
 A variable that already exists is updated. Missing GitHub environments are created.
 

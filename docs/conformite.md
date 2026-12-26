@@ -18,7 +18,7 @@ Conformity compares each repository with the Corral baseline. **Check the whole 
 | Dependency updates | GitHub: `.github/dependabot.yml` or a Renovate configuration; other forges: a Renovate configuration | GitHub: Dependabot per detected ecosystem (npm, pip, cargo, gomod, composer, bundler, docker); GitLab, Gitea, Forgejo: `renovate.json` (a Renovate bot must run for the repository) |
 | CODEOWNERS | `CODEOWNERS` at the root, in `docs/`, `.github/`, `.gitlab/` or `.gitea/` | `* <CORRAL_OWNER>` in `.github/`, `.gitlab/` or `.gitea/` depending on the forge |
 | CI contract | `ci/ci.yml` exists | from the Pipelines screen |
-| Pipeline | the file of the forge carries the `# corral-pipeline` marker: `.github/workflows/release.yml` (GitHub, Gitea, Forgejo), `.gitea/workflows/` or `.forgejo/workflows/`, `.gitlab-ci.yml` (GitLab) | from the Pipelines screen (`corral ci sync`) |
+| Pipeline | the file of the forge carries the `# corral-pipeline` marker: `.github/workflows/release.yml` (GitHub), `.gitea/workflows/release.yml` (Gitea), `.forgejo/workflows/release.yml` (Forgejo), `.gitlab-ci.yml` (GitLab) | from the Pipelines screen (`corral ci sync`) |
 | One workflow | `.github/workflows/` holds only the pipeline generated from `ci/ci.yml` (header `# corral-pipeline`): another workflow (former Corral, hand-written, former release workflow) runs alongside on the same events | the other workflows are deleted; what they did is declared in `ci/ci.yml`; to commit afterwards |
 | Guard | the `# corral-guard` pre-commit hook is installed | a hook that refuses commits on the default branch (`CORRAL_ALLOW_DEFAULT=1` to force), `.env` files (except `.env.example`) and private keys |
 | Up to date | neither behind the upstream nor in conflict | Pull |
