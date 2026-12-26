@@ -195,6 +195,7 @@ function specific(L, contract, { repo, kind, own = {} }) {
   L.push(`## Part 2 · The pipeline of ${repo}`, '',
     ...table(['', ''], [
       ['Kind', `${code(contract.kind || kind)} (${contract.kind ? 'declared by the contract' : 'detected from the files'})`],
+      ...(contract.gather ? [['Jobs', 'gathered (`gather: true`): the integrity opens the first verify job, the tracks checked one after the other share it, the security steps close it; the summary has its job on a tag only']] : []),
       ...(contract.runtimes ? [['Runtimes', contract.runtimes.map(code).join(', ')]] : []),
       ...(contract.image ? [['Image', code(JSON.stringify(contract.image))]] : []),
       ['Tracks, in order', stages.map((st) => code(st.name) + (st.lanes && Object.keys(st.lanes).length ? ` (${Object.keys(st.lanes).map(code).join(', ')} side by side)` : '')).join(' → ')],

@@ -15,6 +15,7 @@ import { KINDS } from './release-kinds.mjs';
 import { libMeta } from './ci-lib.mjs';
 import { CHANNELS } from './ci/steps.mjs';
 import { WORKFLOW_FILE, enterprisePipeline, giteaPipeline, isGithubCom, kindOverrides } from './pipeline-forges.mjs';
+import { gather } from './pipeline-gather.mjs';
 import { STEPS, deliverSummary, flatten, renderStep, trackContract, trackNames } from './ci-contract.mjs';
 import { renderDeliverGitlab, renderDocsStepGitlab, renderProtectGitlab, gitlabIncludes, hasSecurity, renderBuild, renderBuildGitlab, hasDocs, renderDeliver, renderDocsStep, deliverEnvironment, renderInstall, renderInstallGitlab, renderSecurityJobsGitlab, renderSecuritySteps, renderVerifySteps, renderVerifyStepsGitlab } from './ci-contract.mjs';
 export const PIPELINE_VERSION = 4;
@@ -288,11 +289,12 @@ function skipVerified(text) {
     return out.join('\n');
 }
 const stamped = (b, kind, contract) => `# corral-pipeline v${PIPELINE_VERSION} kind:${contract?.kind ?? kind}${contract ? ` ci:${contract.fp}` : ''} sha256:${fingerprint(b)}\n${b}`;
+const gathered = (text, contract) => (contract?.gather ? gather(text) : text);
 /** `where`: { host } of the repository; a host that is not github.com is a GitHub Enterprise Server. */
 export const renderPipeline = (kind = 'node', contract = null, where = {}) => {
     if (isGithubCom(where.host))
-        return stamped(routed(skipVerified(body(kind, contract))), kind, contract);
-    return stamped(enterprisePipeline(routed(skipVerified(body(kind, contract, { elsewhere: true, host: `containers.${where.host}` }))), where.host), kind, contract);
+        return stamped(gathered(routed(skipVerified(body(kind, contract))), contract), kind, contract);
+    return stamped(gathered(enterprisePipeline(routed(skipVerified(body(kind, contract, { elsewhere: true, host: `containers.${where.host}` }))), where.host), contract), kind, contract);
 };
 /** Gitea and Forgejo: the same jobs, written with what these forges have (services/pipeline-forges.mjs). */
 export const renderGiteaPipeline = (forge) => (kind = 'node', contract = null, where = {}) => {
