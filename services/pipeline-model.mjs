@@ -15,7 +15,7 @@ import { KINDS } from './release-kinds.mjs';
 import { libMeta } from './ci-lib.mjs';
 import { CHANNELS } from './ci/steps.mjs';
 import { WORKFLOW_FILE, enterprisePipeline, giteaPipeline, isGithubCom, kindOverrides } from './pipeline-forges.mjs';
-import { STEPS, deliverSummary, flatten, renderStep, renderStepGitlab, trackContract, trackNames } from './ci-contract.mjs';
+import { STEPS, deliverSummary, flatten, renderStep, trackContract, trackNames } from './ci-contract.mjs';
 import { renderDeliverGitlab, renderDocsStepGitlab, renderProtectGitlab, gitlabIncludes, hasSecurity, renderBuild, renderBuildGitlab, hasDocs, renderDeliver, renderDocsStep, deliverEnvironment, renderInstall, renderInstallGitlab, renderSecurityJobsGitlab, renderSecuritySteps, renderVerifySteps, renderVerifyStepsGitlab } from './ci-contract.mjs';
 export const PIPELINE_VERSION = 4;
 export const PIPELINE_FILE = '.github/workflows/release.yml';
