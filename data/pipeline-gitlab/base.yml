@@ -132,13 +132,14 @@ deliver:
         *)        channel=latest ;;
       esac
       export RELEASE_VERSION="$version" RELEASE_CHANNEL="$channel" RELEASE_TAG="$CI_COMMIT_TAG" RUNNER_TEMP="$(mktemp -d)"
+      corral_root="$PWD"
       echo "RELEASE_VERSION=$RELEASE_VERSION RELEASE_CHANNEL=$RELEASE_CHANNEL" > release.env
 @DELIVER_SETUP@
 @STAMP@
 @DELIVER@
     - |
       # files a step of the delivery left in $RUNNER_TEMP/release-assets (or release-assets/): the release attaches them
-      cd "$CI_PROJECT_DIR"; mkdir -p release-assets
+      cd "$corral_root"; mkdir -p release-assets
       if [ -d "$RUNNER_TEMP/release-assets" ]; then cp -R "$RUNNER_TEMP/release-assets/." release-assets/; fi
   artifacts:
     paths: [release-assets]

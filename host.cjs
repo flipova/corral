@@ -944,7 +944,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const { remote, fw } = await forgeOf(String(repo));
         const info = await forge.repoInfo?.(fw, remote).catch(() => null);
         const settings = fw.kind === 'gitlab' ? fw.web + '/' + remote.org + '/' + remote.repo + '/-/settings/ci_cd' : fw.kind === 'github' ? fw.web + '/' + remote.org + '/' + remote.repo + '/settings/secrets/actions' : fw.web + '/' + remote.org + '/' + remote.repo + '/settings/actions/secrets';
-        return { kind: fw.kind, label: fw.label, host: remote.host, org: remote.org, repo: remote.repo, web: fw.web + '/' + remote.org + '/' + remote.repo, settings, environments: fw.forge.supports('environments'), orgLevel: fw.kind === 'github' ? vaultplan.orgLevelAllowed(info || {}) : true, caps: [...fw.forge.caps] };
+        return { kind: fw.kind, label: fw.label, host: remote.host, org: remote.org, repo: remote.repo, web: fw.web + '/' + remote.org + '/' + remote.repo, settings, environments: fw.forge.supports('environments') || ['gitea', 'forgejo'].includes(fw.kind), orgLevel: fw.kind === 'github' ? vaultplan.orgLevelAllowed(info || {}) : true, caps: [...fw.forge.caps] };
       },
       forgeKeys: async ({ repo }) => { const { remote, fw } = await forgeOf(String(repo)); return { kind: fw.kind, label: fw.label, ...(await forge.ciKeys(remote)) }; },
       forgePublish: async ({ repo, env, keys, purpose }) => {
@@ -1983,7 +1983,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       }
       if (ids.includes('pipeline')) {
         try {
-          const plan = await migration.workflowPlan(dir, kind === 'gitlab' ? 'gitlab' : 'github');
+          const plan = await migration.workflowPlan(dir, kind);
           const files = plan.filter(f => !['current', 'modified', 'unmanaged'].includes(f.state));
           for (const f of files) await write(f.path, f.content);
           if (!files.length) skipped.push(t('pipeline: nothing to generate (hand-edited files are left as they are)', 'pipeline : rien à générer (les fichiers modifiés à la main sont laissés tels quels)'));
@@ -2405,7 +2405,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
       for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
       if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
-      const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : t('repository', 'dépôt'))
+      const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : vaultplan.ENV_OF[env] && l === 'environment' ? t('environment ', 'environnement ') + vaultplan.ENV_OF[env] + ' (…__' + vaultplan.ENV_OF[env].toUpperCase() + ')' : t('repository', 'dépôt'))
         : { repository: t('repository', 'dépôt'), environment: t('environment ', 'environnement ') + (vaultplan.ENV_OF[env] || ''), organization: t('organization', 'organisation') }[l];
       const picks = await vscode.window.showQuickPick(entries.map(e => ({ label: e.key, description: (e.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' → ' + where(e.level) + (e.dependabot ? ' + Dependabot' : ''), detail: fw.kind === 'github' ? e.why : undefined, picked: true, e })), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + env, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
       if (!picks?.length) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
@@ -3547,6 +3547,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       finally { post({ type: 'plugin:done', id, command }); }
     },
     where: () => where,
+    /** The forges of the fleet: which one a host is, its token, publishing to its CI (core/fleetforge.cjs). */
+    fleet: forge,
     dispose() { watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },
   };
 }

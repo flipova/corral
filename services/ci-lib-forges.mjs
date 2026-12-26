@@ -160,7 +160,7 @@ export function gitlabLib(id, text) {
         const d = i.default === undefined ? '' : String(i.default);
         out.push(`${v}="\${${v}-${d.includes('${{') ? word(d).slice(1, -1) : d.replace(/(["\\`$}])/g, '\\$1')}}"`);
     }
-    out.push('corral_lib=$(mktemp -d); corral_rc=0; export RUNNER_TEMP="${RUNNER_TEMP:-$corral_lib}" GITHUB_ENV="$corral_lib/env" GITHUB_OUTPUT="$corral_lib/output" GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"', ': > "$GITHUB_ENV"');
+    out.push('corral_lib=$(mktemp -d); corral_rc=0; export CORRAL_ROOT="$PWD" RUNNER_TEMP="${RUNNER_TEMP:-$corral_lib}" GITHUB_ENV="$corral_lib/env" GITHUB_OUTPUT="$corral_lib/output" GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"', ': > "$GITHUB_ENV"');
     let n = 0;
     for (const s of action.runs.steps) {
         const always = s.if === 'always()';
@@ -171,7 +171,7 @@ export function gitlabLib(id, text) {
         const env = Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${word(v)}`);
         const where = s['working-directory'] ? `cd ${word(s['working-directory'])} && ` : '';
         const mark = `CORRAL_STEP_${++n}`;
-        const run = s.uses ? 'rm -rf "$CI_PROJECT_DIR/public" && cp -R . "$CI_PROJECT_DIR/public"' : plain(s.run);
+        const run = s.uses ? 'rm -rf "$CORRAL_ROOT/public" && cp -R . "$CORRAL_ROOT/public"' : plain(s.run);
         const cond = always || s.uses ? '' : test(s.if);
         out.push(`# ${s.name}`, `cat > "$corral_lib/${n}.sh" <<'${mark}'`, ...run.replace(/\n+$/, '').split('\n'), mark);
         const go = `(${s.uses ? `cd "$${inputName('directory')}/$${inputName('output')}"` : where.replace(/ && $/, '') || ':'} && ${env.length ? `export ${env.join(' ')} && ` : ''}bash "$corral_lib/${n}.sh") || corral_rc=$?`;

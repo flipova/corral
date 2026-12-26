@@ -755,7 +755,8 @@ export function renderStepGitlab(id, s) {
         cmd = s.run ?? '';
     const exports = Object.entries(s.env ?? {}).map(([k, v]) => `export ${k}=${JSON.stringify(glExpr(v))}`);
     const body = [...exports, ...(s.fix !== undefined ? repairScript(id, cmd, s.fix, s['fix-first'] === true, 'gitlab') : glExpr(cmd).replace(/\n+$/, '')).split('\n')];
-    const lines = s.blocking === false ? ['(', ...body, `) || echo "WARNING: ${id} failed, and it is not blocking"`] : body;
+    // each step in its own shell, as on the other forges: a `cd` or a `set` stays in it
+    const lines = s.blocking === false ? ['set +e', '(', 'set -e', ...body, ')', `corral_rc=$?; set -e; if [ "$corral_rc" -ne 0 ]; then echo "WARNING: ${id} failed, and it is not blocking"; fi`] : ['(', 'set -e', ...body, ')'];
     return ['    - |', ...lines.map((l) => `      ${l}`)];
 }
 export const renderInstallGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('install', contract.steps.install), ...(active(contract, 'update') ? renderStepGitlab('update', contract.steps.update) : [])].join('\n');

@@ -96,7 +96,7 @@ test('runner commands use local state and Forgejo credentials stay in a private 
   const { runnerCommands, configureForgejoRunner } = require('../core/runner-install.cjs');
   const origin = { host: 'forge.example:8443', org: 'group', repo: 'project' };
   assert.equal(runnerCommands('github', origin, 'win32').register,
-    '.\\config.cmd --url https://github.com/group/project');
+    '.\\config.cmd --url https://forge.example:8443/group/project');
   assert.equal(runnerCommands('gitlab', origin, 'win32').register,
     '.\\gitlab-runner.exe register --config config.toml --url https://forge.example:8443');
   assert.equal(runnerCommands('gitea', origin, 'linux').start, './gitea-runner daemon');

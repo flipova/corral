@@ -200,7 +200,7 @@ export class GiteaForge extends Forge {
         if (/^\/pulls\/\d+\/reviews$/.test(tail) && method === 'POST' && body?.event === 'APPROVE')
             return send(pathname, { method: 'POST', body: J({ ...body, event: 'APPROVED' }) });
         if (/^\/pulls\/\d+\/merge$/.test(tail) && method === 'PUT') {
-            const merge = () => send(pathname, { method: 'POST', body: JSON.stringify({ Do: body?.merge_method ?? 'merge', MergeTitleField: body?.commit_title, MergeMessageField: body?.commit_message }) });
+            const merge = () => send(pathname, { method: 'POST', body: JSON.stringify({ Do: body?.merge_method ?? 'merge', MergeTitleField: body?.commit_title, MergeMessageField: body?.commit_message, ...(body?.sha ? { head_commit_id: body.sha } : {}) }) });
             // the forge checks for conflicts after each push, and answers “try again later” meanwhile
             for (let n = 0;; n++) {
                 try {
@@ -245,6 +245,12 @@ export class GiteaForge extends Forge {
                     throw e;
                 return send(pathname, { method: 'GET' });
             });
+        }
+        // Forgejo registers a runner by itself (15 and later): { id, uuid, token }, written in the configuration of the runner
+        if (/\/actions\/runners$/.test(pathname) && method === 'POST') {
+            if (!forgejo)
+                throw new ForgeUnsupported(this.label, 'registering a runner by its name', 'use a registration token');
+            return send(pathname, { method: 'POST', body: J({ name: body?.name, description: body?.description ?? '', ephemeral: Boolean(body?.ephemeral) }) });
         }
         if (/\/actions\/runners$/.test(pathname) && method === 'GET') {
             const r = await send(path, {});
@@ -540,7 +546,7 @@ export class GitLabForge extends Forge {
         }
         if ((m = pathname.match(/^\/orgs\/(.+?)\/actions\/runners\/registration-token$/))) {
             const g = await send(`/groups/${enc(m[1])}`, {});
-            const r = await send('/user/runners', { method: 'POST', body: J({ runner_type: 'group_type', group_id: g.id, description: body?.name, tag_list: body?.labels ?? [], run_untagged: false }) });
+            const r = await send('/user/runners', { method: 'POST', body: J({ runner_type: 'group_type', group_id: g.id, description: body?.name, tag_list: body?.labels ?? [], run_untagged: !body?.labels?.length }) });
             return { token: r.token, runner_id: r.id, expires_at: r.token_expires_at ?? null };
         }
         if ((m = pathname.match(/^\/orgs\/(.+?)\/actions\/runners(?:\/(\d+))?$/))) {
@@ -600,7 +606,7 @@ export class GitLabForge extends Forge {
             return glMr(await send(`${P}/merge_requests`, { method: 'POST', body: J({ source_branch: body.head, target_branch: body.base, title: body.title, description: body.body, draft: body.draft }) }));
         }
         if ((m = tail.match(/^\/pulls\/(\d+)\/merge$/))) {
-            const r = await send(`${P}/merge_requests/${m[1]}/merge`, { method: 'PUT', body: J({ squash: body?.merge_method === 'squash', should_remove_source_branch: false, merge_commit_message: body?.commit_message }) });
+            const r = await send(`${P}/merge_requests/${m[1]}/merge`, { method: 'PUT', body: J({ squash: body?.merge_method === 'squash', should_remove_source_branch: false, merge_commit_message: body?.commit_message, sha: body?.sha }) });
             return { merged: r.state === 'merged', sha: r.merge_commit_sha ?? r.squash_commit_sha ?? r.sha, message: 'merged' };
         }
         if ((m = tail.match(/^\/pulls\/(\d+)\/(files|commits)$/))) {

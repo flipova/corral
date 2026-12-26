@@ -23,8 +23,8 @@
       npx --yes "@vscode/vsce@$vsce_v" package "${deps[@]}" "${pre[@]}" --out "$vsix"
       # the files of the release (attached by the release job of the pipeline): the .vsix and the sources
       if [ "${INPUT_ASSETS:-true}" = true ]; then
-        mkdir -p "$CI_PROJECT_DIR/release-assets"; cp "$vsix" "$CI_PROJECT_DIR/release-assets/"
-        git archive --format=tar.gz --prefix="$name-$version/" -o "$CI_PROJECT_DIR/release-assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || true
+        mkdir -p "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets"; cp "$vsix" "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets/"
+        git archive --format=tar.gz --prefix="$name-$version/" -o "${RUNNER_TEMP:-$CI_PROJECT_DIR}/release-assets/$name-$version-source.tar.gz" HEAD . 2>/dev/null || true
       fi
       # GitLab: Marketplace Trusted Publishing is GitHub and Azure Pipelines only, a token (CI/CD variable VSCE_PAT) is needed here
       if [[ ",$registries," == *",marketplace,"* ]]; then

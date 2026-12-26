@@ -87,7 +87,7 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
   const githubRepository = async dir => {
     const origin = await g(dir, 'remote', 'get-url', 'origin');
     const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin);
-    if (!match) throw new Error('This operation requires a GitHub origin. Other forges are not yet supported.');
+    if (!match) throw new Error('This operation goes through the GitHub CLI: it needs a github.com origin.');
     return match[1];
   };
   const h = async (dir, ...args) => run(gh, dir, [...args, '--repo', await githubRepository(dir)]);
@@ -468,8 +468,8 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     /** Prepare a release from local work; only merge the reviewed GitHub head, never bypass protection.
      * Pending checks, review requirements and conflicts leave the branch and PR intact for a retry.
      */
-    prepareDelivery: (dir, { message, expected, authorize = async () => {}, report = () => {}, wait = async () => false } = {}) => exclusive(dir, async () => {
-      await githubRepository(dir); // fail before changing anything on unsupported providers
+    prepareDelivery: (dir, { message, expected, forge = null, authorize = async () => {}, report = () => {}, wait = async () => false } = {}) => exclusive(dir, async () => {
+      if (!forge) await githubRepository(dir); // fail before changing anything
       let s = await status(dir); guard(s);
       if (expected && (s.branch !== expected.branch || JSON.stringify(s.files) !== JSON.stringify(expected.files)))
         throw Error('Local changes changed since confirmation. Review and retry.');
@@ -497,7 +497,14 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       const branch = s.branch;
       const sha = await g(dir, 'rev-parse', 'HEAD');
       const fields = 'number,url,state,headRefOid,headRefName,baseRefName,isCrossRepository,mergeStateStatus,reviewDecision,statusCheckRollup';
-      const list = async state => JSON.parse(await h(dir, 'pr', 'list', '--head', branch, '--base', base, '--state', state, '--json', fields));
+      // the pull requests through `gh` on github.com, through the API of the forge elsewhere: the same fields
+      const reviews = forge ? forge.delivery(branch, base) : {
+        list: async state => JSON.parse(await h(dir, 'pr', 'list', '--head', branch, '--base', base, '--state', state, '--json', fields)),
+        create: () => h(dir, 'pr', 'create', '--head', branch, '--base', base, '--fill'),
+        view: async number => JSON.parse(await h(dir, 'pr', 'view', numeric(number), '--json', fields)),
+        merge: (number, sha) => h(dir, 'pr', 'merge', numeric(number), '--merge', '--match-head-commit', sha),
+      };
+      const list = reviews.list;
       const matches = prs => prs.filter(p => !p.isCrossRepository && p.headRefName === branch && p.baseRefName === base);
       let pr = matches(await list('merged')).find(p => p.headRefOid === sha);
       if (!pr) {
@@ -512,13 +519,13 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
         pr = matches(await list('open'))[0];
         if (!pr) {
           await authorize('review', [branch, base, sha]);
-          await h(dir, 'pr', 'create', '--head', branch, '--base', base, '--fill');
+          await reviews.create(await g(dir, 'log', '-1', '--pretty=%s'));
           pr = matches(await list('open'))[0];
         }
         if (!pr || pr.headRefOid !== sha) throw Error('Pull request head differs from the local commit; no merge performed.');
         report({ name: 'Pull request #' + pr.number, ok: true, url: pr.url, detail: branch + ' → ' + base });
         for (;;) {
-          pr = JSON.parse(await h(dir, 'pr', 'view', numeric(pr.number), '--json', fields));
+          pr = await reviews.view(pr.number);
           if (pr.headRefOid !== sha || pr.headRefName !== branch || pr.baseRefName !== base || pr.isCrossRepository)
             throw Error('Pull request changed during preparation.');
           if (pr.state === 'MERGED') break;
@@ -526,14 +533,15 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
           const checks = pr.statusCheckRollup || [];
           const failed = checks.some(c => c.state === 'FAILURE' || c.state === 'ERROR' || (c.status === 'COMPLETED' && !['SUCCESS','NEUTRAL','SKIPPED'].includes(c.conclusion)));
           const pending = checks.some(c => c.status && c.status !== 'COMPLETED' || c.state && c.state !== 'SUCCESS');
-          const workflowDir = path.join(dir, '.github', 'workflows');
-          const expectsChecks = (await fs.readdir(workflowDir).catch(e => { if (e.code === 'ENOENT') return []; throw e; })).some(n => /\.ya?ml$/i.test(n));
+          const names = async where => (await fs.readdir(path.join(dir, where)).catch(e => { if (e.code === 'ENOENT') return []; throw e; }));
+          const expectsChecks = forge?.id === 'gitlab' ? (await names('.')).includes('.gitlab-ci.yml')
+            : (await Promise.all((forge ? forge.workflowDirs : ['.github/workflows']).map(names))).flat().some(n => /\.ya?ml$/i.test(n));
           if (failed || ['DIRTY','BEHIND','DRAFT'].includes(pr.mergeStateStatus) || ['CHANGES_REQUESTED','REVIEW_REQUIRED'].includes(pr.reviewDecision))
             return { ready: false, url: pr.url, detail: 'Checks, required review or branch update blocking PR #' + pr.number + ' (' + pr.mergeStateStatus + '). Resolve and retry.' };
           if (pr.mergeStateStatus === 'CLEAN' && !pending && (!expectsChecks || checks.length)) {
             await authorize('mergeDelivery', [pr.number, branch, base, sha]);
-            await h(dir, 'pr', 'merge', numeric(pr.number), '--merge', '--match-head-commit', sha);
-            pr = JSON.parse(await h(dir, 'pr', 'view', numeric(pr.number), '--json', fields));
+            await reviews.merge(pr.number, sha);
+            pr = await reviews.view(pr.number);
             if (pr.state !== 'MERGED' || pr.headRefOid !== sha) throw Error('Merge not confirmed; branch retained.');
             break;
           }

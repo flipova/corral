@@ -139,4 +139,4 @@ async function githubRunnerChange(api, id, action, labels) {
   throw Error('Unsupported runner change.');
 }
 
-module.exports = { githubProtection, protectGithubChannels, runnerRouting, routingValue, branchName, adoptRunnerRouting, githubRunnerChange, runnerLabels };
+module.exports = { CHANNELS, githubProtection, protectGithubChannels, runnerRouting, routingValue, branchName, adoptRunnerRouting, githubRunnerChange, runnerLabels };

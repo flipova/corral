@@ -13,6 +13,7 @@
  *    the token is never written in a URL or a remote.
  * Everything goes through the forge's HTTP API: no forge CLI is required.
  */
+const { scopedKey, unscoped } = require('./vaultplan.cjs');
 const { seal } = require('./sealedbox.cjs');
 const { createGitHubRateGuard } = require('./github-rate.cjs');
 
@@ -207,7 +208,7 @@ function createFleetForge(deps) {
    * prod). `remote` is { host, org, repo } (from the clone's origin). Returns [{ key, kind, scope, note }].
    * GitHub: repository level for dev, deployment environments `staging` / `production` otherwise; secrets sealed
    * with the repository key. GitLab: CI/CD variables, environment_scope, secrets masked. Gitea / Forgejo: Actions
-   * secrets and variables at the repository level (they have no environments).
+   * secrets and variables of the repository; they have no environments, so the value of one is KEY__STAGING or KEY__PRODUCTION.
    */
   async function publish(remote, rows, stage) {
     const where = await adapter(remote.host, remote.org);
@@ -281,8 +282,11 @@ function createFleetForge(deps) {
       return results;
     }
     const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo) + '/actions';
-    const note = target ? where.label + ' has no deployment environments: published at the repository level' : '';
-    for (const r of rows) {
+    for (const row of rows) {
+      // no environments here: the value of one is kept beside the others as KEY__STAGING, which the pipeline reads first
+      const scoped = !!target && row.level === 'environment';
+      const r = { ...row, key: scopedKey(row.key, scoped ? target : '') };
+      const note = scoped ? 'kept as ' + r.key + ': ' + where.label + ' has no deployment environments' : target ? where.label + ' has no deployment environments: published at the repository level' : '';
       if (r.secret) await c.send(base + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ data: r.value }) });
       else {
         try { await c.send(base + '/variables/' + enc(r.key), { method: 'POST', body: JSON.stringify({ value: r.value }) }); } catch (e) {
@@ -290,7 +294,7 @@ function createFleetForge(deps) {
           await c.send(base + '/variables/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ value: r.value }) });
         }
       }
-      results.push({ key: r.key, kind: r.secret ? 'secret' : 'variable', scope: 'repository', note });
+      results.push({ key: row.key, kind: r.secret ? 'secret' : 'variable', scope: scoped ? target : 'repository', note });
     }
     return results;
   }
@@ -362,6 +366,8 @@ function createFleetForge(deps) {
       read('/orgs/' + enc(remote.org) + '/actions/secrets?limit=50', '', 'organization', '', 'secret'),
       read('/orgs/' + enc(remote.org) + '/actions/variables?limit=50', '', 'organization', '', 'variable'),
     ]);
+    // KEY__STAGING: the key of the environment `staging` (publish)
+    for (const k of keys.filter(k => k.level === 'repository')) { const u = unscoped(k.key); if (u.environment) Object.assign(k, { level: 'environment', ...u }); }
     return { keys, problems };
   }
 
@@ -378,6 +384,7 @@ function createFleetForge(deps) {
     const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo);
     const what = e.kind === 'variable' ? 'variables' : 'secrets';
     if (e.level === 'dependabot') return c.send(base + '/dependabot/secrets/' + enc(e.key), { method: 'DELETE' });
+    if (e.level === 'environment' && where.kind !== 'github') return c.send(base + '/actions/' + what + '/' + enc(scopedKey(e.key, e.environment)), { method: 'DELETE' });
     if (e.level === 'environment') return c.send(base + '/environments/' + enc(e.environment) + '/' + what + '/' + enc(e.key), { method: 'DELETE' });
     return c.send(base + '/actions/' + what + '/' + enc(e.key), { method: 'DELETE' });
   }
@@ -421,8 +428,8 @@ function createFleetForge(deps) {
   /** Visibility of a repository and plan of its organization (the plan is read only by its administrators: '' otherwise). */
   async function repoInfo(where, remote) {
     const c = await client(where);
-    const r = await c.send('/repos/' + enc(remote.org) + '/' + enc(remote.repo));
-    const o = await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
+    const r = await c.call('/repos/' + remote.org + '/' + remote.repo);
+    const o = where.kind !== 'github' ? null : await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
   return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
