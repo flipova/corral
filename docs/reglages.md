@@ -1,3 +1,5 @@
+[![Translate](https://img.shields.io/badge/translate-this_page-555?style=flat-square&logo=googletranslate&logoColor=white)](https://translate.google.com/translate?sl=auto&u=https%3A%2F%2Fgithub.com%2Fflipova%2Fcorral%2Fblob%2Fmain%2Fdocs%2Freglages.md)
+
 # Settings checklist
 
 What there is to set for Corral to work, in order, and where each thing goes. Nothing here is asked twice: a setting has one place.
