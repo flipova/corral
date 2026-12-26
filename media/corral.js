@@ -1388,6 +1388,9 @@
    * The table view of a plugin ({ view: { kind: 'table', ... } }): rows with columns, a state per row, a search, a
    * selection, and actions. An action of the header with `selection: true` gets the ids of the selected rows (ids,
    * comma-separated); an action of a row gets its id. Like the graph, its answer replaces the view in place.
+   * A table never scrolls sideways: texts wrap, and in a narrow window each row becomes a card. Columns with a `width`
+   * (their share of the row) keep it whatever they hold. A cell { text, sub, tone, mono } has a second, quieter line;
+   * `group` (a facet) puts the rows under a heading per value, when there is more than one.
    */
   /** A pattern sent by a plugin (a string): a RegExp, or nothing when it does not compile. */
   const safeRegex = p => { try { return new RegExp(p); } catch { return undefined; } };
@@ -1429,17 +1432,21 @@
     const facet = (r, f) => { const v = r.facets?.[f.id]; return Array.isArray(v) ? v.map(String) : v == null ? [] : [String(v)]; };
     // a cell is a text, or { text, tone } shown as a coloured state (a matrix of states)
     const cellText = (r, c) => { const v = r.cells?.[c.id]; return v && typeof v === 'object' ? String(v.text ?? '') : String(v ?? ''); };
-    const shown = (tv.rows || []).filter(r => (!q || cols.some(c => cellText(r, c).toLowerCase().includes(q))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
+    const found = (r, c) => (cellText(r, c) + ' ' + (r.cells?.[c.id]?.sub ?? '')).toLowerCase().includes(q);
+    const shown = (tv.rows || []).filter(r => (!q || (tv.group && String(r.facets?.[tv.group] ?? '').toLowerCase().includes(q)) || cols.some(c => found(r, c))) && (tv.filters || []).every(f => !tv.filter[f.id] || facet(r, f).includes(tv.filter[f.id])));
     const ids = tableSelection(tv, shown);
     const all = shown.length && shown.every(r => tv.sel.has(r.id));
     const close = () => { S.table = null; render(); };
+    // a long explanation is folded: the rows keep the height of the window
+    const foot = v => (!v.foot ? null : v.foot.length <= 160 ? h('div', { class: 'gv-foot small faint' }, v.foot) : h('details', { class: 'gv-foot small faint', open: !!v.footOpen, ontoggle: e => { v.footOpen = e.target.open; } }, h('summary', null, T('How to read this table', 'Lire ce tableau')), v.foot));
     const navigation = (tv.actions || []).filter(a => a.navigation === true);
     const commands = (tv.actions || []).filter(a => a.navigation !== true);
     const nav = navigation.length ? h('nav', { class: 'tv-navigation', 'aria-label': T('Sections', 'Sections') },
       ...navigation.map(a => h('button', { type: 'button', class: a.active ? 'on' : '', 'aria-current': a.active ? 'page' : undefined,
         disabled: !!tv.busy, onclick: () => tableAction(tv, a) }, a.icon ? ic(a.icon) : null, a.label))) : null;
     const controls = [
-      ...(tv.filters || []).map(f => h('select', { class: 'input tv-filter', 'aria-label': f.label, title: f.label, onchange: e => { tv.filter[f.id] = e.target.value; render(); } },
+      // a filter with a single value says nothing
+      ...(tv.filters || []).filter(f => tv.filter[f.id] || new Set((tv.rows || []).flatMap(r => facet(r, f))).size > 1).map(f => h('select', { class: 'input tv-filter', 'aria-label': f.label, title: f.label, onchange: e => { tv.filter[f.id] = e.target.value; render(); } },
         h('option', { value: '', selected: !tv.filter[f.id] }, f.label + T(': all', ' : tous')),
         ...(f.options || []).map(o => { const n = (tv.rows || []).filter(r => facet(r, f).includes(String(o.value))).length; return h('option', { value: String(o.value), selected: tv.filter[f.id] === String(o.value) }, (o.label || o.value) + ' (' + n + ')'); }))),
       h('input', { class: 'input tv-search', placeholder: T('Search', 'Rechercher'), value: tv.q || '', oninput: e => { tv.q = e.target.value; render(); const el = document.querySelector('.tv-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } }),
@@ -1457,20 +1464,43 @@
     const check = (on, fn, label) => h('input', { type: 'checkbox', checked: on, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.target.checked); } });
     const patch = tv.layout === 'diff';
     const patchTone = r => ['ok','bad','info'].includes(r.tone) ? ' tv-diff-' + r.tone : '';
-    const table = h('table', { class: 'v-table tv-table' + (patch ? ' tv-diff' : '') },
+    // the shares of the columns, whatever they add up to; the boxes and the actions have a size of their own
+    const share = cols.reduce((n, c) => n + (Number(c.width) || 0), 0);
+    const fit = !patch && share > 0;
+    const most = Math.max(0, ...shown.map(r => (r.actions || []).reduce((n, a) => n + (a.icon && !a.text ? 30 : 42 + 7 * String(a.label || '').length), r.url ? 30 : 0)));
+    const span = cols.length + (tv.select ? 1 : 0) + (patch ? 0 : 1);
+    const colgroup = fit ? h('colgroup', null, tv.select ? h('col', { style: 'width:34px' }) : null, ...cols.map(c => h('col', { style: 'width:' + Math.round((Number(c.width) || 1) / share * 1000) / 10 + '%' })), h('col', { style: 'width:' + Math.max(44, most + 16) + 'px' })) : null;
+    // a long name breaks after _ / or -, not in the middle of a word
+    const soft = text => String(text).split(/(?<=[_/\-])(?=.)/).flatMap((x, n) => (n ? [h('wbr'), x] : [x]));
+    const cell = (r, c, i) => {
+      const v = r.cells?.[c.id];
+      if (patch) return cellText(r, c);
+      if (v && typeof v === 'object') {
+        if (!v.text) return h('span', { class: 'faint' }, '·');
+        const main = v.tone === undefined ? h('span', { class: v.mono ? 'mono' : '' }, ...soft(v.text)) : fit ? h('span', { class: 'state ' + (v.tone || '') }, h('span', null, ...soft(v.text))) : state(String(v.text), v.tone || '');
+        return v.sub ? h('div', { class: 'tv-two' }, main, h('div', { class: 'tv-sub' + (v.tone === undefined ? '' : ' in') }, String(v.sub))) : main;
+      }
+      if (i === 0 && r.tone !== undefined && !cols.some(x => x.state)) return h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c));
+      return c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c);
+    };
+    // a heading per value of the group, when there is something to tell apart
+    const groupOf = r => String(r.facets?.[tv.group] ?? '');
+    const grouped = !!tv.group && !patch && new Set((tv.rows || []).map(groupOf)).size > 1;
+    const listed = grouped ? [...new Set(shown.map(groupOf))].flatMap(g => { const of = shown.filter(r => groupOf(r) === g); return [{ heading: g, count: of.length }, ...of]; }) : shown;
+    const table = h('table', { class: 'v-table tv-table' + (patch ? ' tv-diff' : '') + (fit ? ' tv-fit' : '') }, colgroup,
       h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), patch ? null : h('th', null, ''))),
-      h('tbody', null, ...shown.map(r => h('tr', { class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
+      h('tbody', null, ...listed.map(r => (r.heading !== undefined ? h('tr', { class: 'tv-group' }, h('th', { colspan: span, scope: 'colgroup' }, r.heading, h('span', { class: 'faint' }, ' ' + r.count))) : h('tr', { class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
-        ...cols.map((c, i) => { const v = r.cells?.[c.id]; return h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, patch ? cellText(r,c) : v && typeof v === 'object' ? (v.text ? state(String(v.text), v.tone || '') : h('span', { class: 'faint' }, '·')) : i === 0 && r.tone !== undefined && !cols.some(x => x.state) ? h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c)) : c.state ? state(cellText(r, c), r.tone || '') : cellText(r, c)); }),
-        patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null))))));
+        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, cell(r, c, i))),
+        patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null)))))));
     if (tv.layout === 'vault') return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head, nav, toolbar, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
-      h('div', { class: 'tv-body' }, vaultLayout(tv, shown, cols, check, all)), tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
+      h('div', { class: 'tv-body' }, vaultLayout(tv, shown, cols, check, all)), foot(tv));
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head, nav, toolbar,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
-      tv.foot ? h('div', { class: 'gv-foot small faint' }, tv.foot) : null);
+      foot(tv));
   }
 
   /**

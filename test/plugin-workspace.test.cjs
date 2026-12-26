@@ -38,3 +38,14 @@ test('diff renderer preserves whitespace, text and row tones without rendering m
   assert.ok(row);const patch=find(row,x=>x.attrs.class?.includes('tv-code'));assert.equal(patch.children[0],'  +<script>alert(1)</script>');
   assert.ok(!find(root,x=>x.tag==='script'));assert.equal(row.children.length,2);
 });
+test('a table that fits: shares of the columns, two lines per cell, a heading per group, filters that say something',()=>{
+  const row=(id,repo)=>({id,facets:{repo,kind:'secret'},cells:{key:{text:'STRIPE_API_KEY',sub:'secret',mono:true},forge:{text:'published',tone:'ok',sub:'2026-12-24'},vault:''}});
+  const tv={source:'vault-drift',title:'Vault',group:'repo',filters:[{id:'repo',label:'Repository',options:[{value:'a'},{value:'b'}]},{id:'kind',label:'Kind',options:[{value:'secret'}]}],foot:'x'.repeat(300),
+    columns:[{id:'key',label:'Key',width:30},{id:'forge',label:'Forge',state:true,width:30},{id:'vault',label:'Vault',width:20}],rows:[row('1','a'),row('2','b')],select:true};
+  const root=tableView(tv);const texts=flat(root).flatMap(x=>x.children.filter(c=>typeof c==='string'));
+  const cols=flat(root).filter(x=>x.tag==='col').map(x=>x.attrs.style);assert.deepEqual(cols.slice(1,4),['width:37.5%','width:37.5%','width:25%']);
+  assert.equal(flat(root).filter(x=>x.attrs.class==='tv-group').length,2);assert.ok(texts.includes('2026-12-24'));
+  assert.equal(flat(root).filter(x=>x.tag==='select').length,1,'one kind only: no filter for it');assert.ok(find(root,x=>x.tag==='details'));
+  tv.q='2026-12';assert.equal(flat(tableView(tv)).filter(x=>x.tag==='td'&&x.attrs['data-label']==='Key').length,2,'the second line is searched too');
+  tv.q='';tv.rows=[row('1','a')];assert.equal(flat(tableView(tv)).filter(x=>x.attrs.class==='tv-group').length,0,'one repository: no heading');
+});
