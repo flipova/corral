@@ -908,6 +908,11 @@
    * written: the positions live as long as the view.
    */
   function graphLayout(g) {
+    if (g.layout === 'rows') {
+      // the room there is: the window, less the bars
+      const flow = CorralGraph.flow(g, { folded: g.folded, hideSkipped: g.hideSkipped, width: Math.max(320, innerWidth - 64), height: Math.max(240, innerHeight - 210) });
+      return { pos: flow.pos, W: CorralGraph.FLOW.W, H: CorralGraph.FLOW.H, PAD: CorralGraph.FLOW.PAD, flow };
+    }
     const W = 150, H = 40, GX = 40, GY = 22, PAD = 14;
     const incoming = {}; for (const [a, b] of g.edges) (incoming[b] ||= []).push(a);
     const rank = {}; const seen = new Set();
@@ -933,37 +938,14 @@
       pos[n.id] = g.pos[n.id] || [r * (W + GX), (top[n.group] || 0) + (labelled ? PAD + 12 : 0) + slot[k] * (H + GY)];
       slot[k]++;
     }
-    // rows: one job per row, its steps from left to right, so a long pipeline stays readable; the small jobs of one level
-    // (two deliveries) stand side by side; the trigger is before the first row, the end after the last
-    if (g.layout === 'rows') {
-      const of = Object.fromEntries(g.nodes.map(n => [n.id, n.group]));
-      const jobs = g.groups.filter(x => x.label && g.nodes.some(n => n.group === x.id)).map(x => x.id);
-      const level = {}; const open = new Set();
-      const levelOf = id => { if (level[id] !== undefined) return level[id]; if (open.has(id)) return 0; open.add(id); level[id] = Math.max(-1, ...g.edges.filter(([a, b]) => of[b] === id && of[a] !== id && jobs.includes(of[a])).map(([a]) => levelOf(of[a]))) + 1; return level[id]; };
-      jobs.forEach(levelOf);
-      const count = id => g.nodes.filter(n => n.group === id).length;
-      const widest = Math.max(6, ...jobs.map(count));
-      const full = {}; let ry = 0;
-      for (const l of [...new Set(jobs.map(id => level[id]))].sort((a, b) => a - b)) {
-        const row = jobs.filter(id => level[id] === l);
-        const together = row.reduce((n, id) => n + count(id), 0) + row.length - 1 <= widest;
-        let x = 0;
-        for (const id of row) {
-          g.nodes.filter(n => n.group === id).sort((a, b) => rank[a.id] - rank[b.id]).forEach((n, i) => { full[n.id] = [x + i * (W + GX), ry]; });
-          if (together) x += count(id) * (W + GX) + PAD * 2; else ry += H + GY + PAD * 2 + 22;
-        }
-        if (together) ry += H + GY + PAD * 2 + 22;
-      }
-      const ends = Object.values(full);
-      if (ends.length) { full.trigger = [-(W + GX * 1.5), ends[0][1]]; const ly = Math.max(...ends.map(p => p[1])); full.end = [Math.max(...ends.filter(p => p[1] === ly).map(p => p[0])) + W + GX * 1.5, ly]; }
-      for (const n of g.nodes) pos[n.id] = g.pos[n.id] || full[n.id] || pos[n.id];
-      return { pos, W, H, PAD };
-    }
     // the trigger and the end sit in the middle of the height
     const mid = Math.max(0, (y - H) / 2 - 10);
     for (const id of ['trigger', 'end']) if (pos[id] && !g.pos[id]) pos[id] = [pos[id][0], mid];
     return { pos, W, H, PAD };
   }
+  // another size of window, another way to lay the pipeline out
+  let sized = null;
+  addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(() => { if (S.graph?.layout === 'rows' && !S.table) { S.graph.fitted = false; render(); } }, 150); });
   // the editor of a graph view: a model sent back to its plugin (preview), written by it after a confirmation (apply)
   const clone = x => JSON.parse(JSON.stringify(x));
   // the calls of a view to its plugin run side by side: only the same action (same command, same arguments) waits for
@@ -1094,164 +1076,311 @@
           at.lane ? btn(T('Remove the lane', 'Retirer la voie'), () => graphChange(g, m => { const st = m.stages[at.stage]; delete st.lanes[at.lane]; const rest = Object.keys(st.lanes); if (rest.length === 1) { Object.assign(st.steps, st.lanes[rest[0]].steps); delete st.lanes; } }, null), { icon: 'trash', small: true, kind: 'danger' }) : null,
           at.stage > 0 && !at.lane ? btn(T('Remove the track', 'Retirer la piste'), () => graphChange(g, m => { m.stages.splice(at.stage, 1); }, null), { icon: 'trash', small: true, kind: 'danger' }) : null)) : null);
   }
+  /**
+   * The graph view of a plugin. What is looked at is one thing at a time (g.pick a node, g.pickGroup a frame, g.pickWire
+   * a link, g.zone a kind of step, g.q a search): it is lit with what it touches, the rest fades, and F brings it close.
+   * `layout: 'rows'` (a pipeline) is laid out by CorralGraph.flow: jobs linked to jobs, no wire over another, jobs that
+   * fold, skipped steps that hide. The other layouts keep the places given by their plugin.
+   */
   function graphView(g) {
     const NS = 'http://www.w3.org/2000/svg';
     const el = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v); for (const c of kids.flat()) if (c !== null && c !== undefined) e.append(typeof c === 'string' ? document.createTextNode(c) : c); return e; };
     const L = graphLayout(g);
-    const { W, H, PAD } = L;
+    const { W, H, PAD, flow } = L;
     const P = L.pos;
-    const WORDS = { security: T('security', 'sécurité'), checks: T('checks', 'contrôles'), documentation: 'documentation', released: T('released', 'publiée'), 'push · pull request · tag': 'push · PR · tag' };
-    const say = x => WORDS[x] || x;
+    const WORDS = { security: T('security', 'sécurité'), checks: T('checks', 'contrôles'), documentation: 'documentation', delivery: T('delivery', 'livraison'), released: T('released', 'publiée'), 'push · pull request · tag': 'push · PR · tag' };
+    const say = x => WORDS[x] || String(x).split(' · ').map(w => WORDS[w] || w).join(' · ');
     const STAGE = { verify: T('check', 'contrôle'), security: T('security', 'sécurité'), deliver: T('delivery', 'livraison'), docs: 'docs' };
-    const wire = (a, b) => { const [x1, y1] = [P[a][0] + W, P[a][1] + H / 2], [x2, y2] = [P[b][0], P[b][1] + H / 2]; const d = Math.max(40, Math.abs(x2 - x1) / 2); return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`; };
-    const linked = id => new Set(g.edges.filter(e => e.includes(id)).flat());
-    const hot = g.pick ? linked(g.pick) : null;
     const editable = !!(g.editor && g.model);
+    const byId = Object.fromEntries(g.nodes.map(n => [n.id, n]));
+    // the cards on screen: the steps, and one card for a folded job
+    const cards = [...g.nodes.filter(n => P[n.id]), ...Object.entries(flow?.cards || {}).map(([id, c]) => ({ id, label: c.count + T(' steps', ' étapes'), sub: c.sub, group: c.job, kind: 'fold', fold: c.job }))];
+    const cardOf = Object.fromEntries(cards.map(n => [n.id, n]));
     const groupBoxes = el('g'), wires = el('g'), nodesG = el('g');
-    let boxes = [];
+    let boxes = [], links = [];
+    const stagesOf = id => new Set(g.nodes.filter(n => n.group === id).map(n => n.stage || 'verify'));
     const drawGroups = () => {
       boxes = [];
-      groupBoxes.replaceChildren(...g.groups.filter(x => x.label).map(x => {
-        const ns = g.nodes.filter(n => n.group === x.id); if (!ns.length) return null;
-        const xs = ns.map(n => P[n.id][0]), ys = ns.map(n => P[n.id][1]);
-        const x0 = Math.min(...xs) - PAD, y0 = Math.min(...ys) - PAD - 12, x1 = Math.max(...xs) + W + PAD, y1 = Math.max(...ys) + H + PAD;
-        boxes.push({ id: x.id, x0, y0, x1, y1, at: x.at });
-        return el('g', { class: 'gv-group' + (g.pickGroup === x.id ? ' on' : '') + (g.dropGroup === x.id ? ' drop' : ''), 'data-group': x.id }, el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 8 }), el('text', { x: x0 + 10, y: y0 + 15 }, say(x.label) + (editable && x.at ? '  +' : '')));
-      }));
+      const frame = (x, x0, y0, w, hh, job) => {
+        boxes.push({ id: x.id, x0, y0, x1: x0 + w, y1: y0 + hh, at: x.at });
+        const fold = job && job.count > 1 ? el('g', { class: 'gv-fold', 'data-fold': x.id, transform: `translate(${x0 + w - 20},${y0 + 5})` }, el('rect', { width: 14, height: 14, rx: 3 }), el('path', { d: job.folded ? 'M7,4 V10 M4,7 H10' : 'M4,7 H10' }), el('title', {}, job.folded ? T('Unfold', 'Déplier') : T('Fold', 'Replier'))) : null;
+        // too long for its frame: the end of a name tells jobs apart, so the start goes
+        const max = Math.floor((w - 20 - (fold ? 22 : 0) - (editable && x.at ? 14 : 0)) / 6.1), text = say(x.label);
+        return el('g', { class: 'gv-group' + (g.dropGroup === x.id ? ' drop' : ''), 'data-group': x.id }, el('rect', { x: x0, y: y0, width: w, height: hh, rx: 8 }),
+          el('text', { x: x0 + 10, y: y0 + 16 }, (text.length > max ? '…' + text.slice(text.length - max + 1).replace(/^[^ ]* · /, '') : text) + (editable && x.at ? '  +' : '')), fold, el('title', {}, text + (job?.hidden ? ' · ' + job.hidden + T(' skipped, hidden', ' ignorée(s), cachée(s)') : '')));
+      };
+      groupBoxes.replaceChildren(...(flow ? flow.jobs.filter(j => j.frame).map(j => frame(g.groups.find(x => x.id === j.id), j.x, j.y, j.w, j.h, j))
+        : g.groups.filter(x => x.label).map(x => {
+          const ns = g.nodes.filter(n => n.group === x.id); if (!ns.length) return null;
+          const xs = ns.map(n => P[n.id][0]), ys = ns.map(n => P[n.id][1]);
+          const x0 = Math.min(...xs) - PAD, y0 = Math.min(...ys) - PAD - 12;
+          return frame(x, x0, y0, Math.max(...xs) + W + PAD - x0, Math.max(...ys) + H + PAD - y0);
+        })).filter(Boolean));
     };
-    const boxOf = id => boxes.find(b => b.id === g.nodes.find(n => n.id === id)?.group);
-    // wires: spread along the sides of the nodes, and routed around the nodes they would cross (CorralGraph.route)
-    const drawWires = () => {
+    /** Every wire: { id, from, to, d }. In a pipeline the ends of a link are jobs; elsewhere they are nodes. */
+    const wireList = () => {
+      if (flow) return flow.wires;
       const list = g.edges.filter(([a, b]) => P[a] && P[b]);
-      const G2 = typeof CorralGraph !== 'undefined' ? CorralGraph : null;
-      if (!G2?.route) return wires.replaceChildren(...list.map(([a, b]) => el('path', { d: wire(a, b), class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') })));
-      const off = G2.ports(list, id => P[id][1], H);
+      const off = CorralGraph.ports(list, id => P[id][1], H);
       const all = g.nodes.filter(n => P[n.id]).map(n => [n.id, [P[n.id][0], P[n.id][1], P[n.id][0] + W, P[n.id][1] + H]]);
+      const still = Object.keys(g.pos).every(id => !g.base?.[id] || g.pos[id] === g.base[id]); // a node moved: the reserved slots no longer hold
       let lane = 0;
-      wires.replaceChildren(...list.map(([a, b], i) => {
+      return list.map(([a, b], i) => {
         const [dy1, dy2] = off.get(i);
         const x1 = P[a][0] + W, y1 = P[a][1] + H / 2 + dy1, x2 = P[b][0], y2 = P[b][1] + H / 2 + dy2;
-        const via = Object.keys(g.pos).every(id => !g.base?.[id] || g.pos[id] === g.base[id]) ? g.via?.[a + '>' + b] : null; // a node moved: the reserved slots no longer hold
-        if (via?.length && G2.through) return el('path', { d: G2.through(x1, y1, via, x2, y2), class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
-        // rows: back to the start of a lower row, through the gap above its job
-        const into = g.layout === 'rows' && x2 < x1 + 24 && y2 > y1 + H ? boxOf(b) : null;
-        if (into) {
-          const r = 6, out = x1 + 16, back = into.x0 - 14, gap = into.y0 - 11;
-          return el('path', { d: `M${x1},${y1} H${out - r} Q${out},${y1} ${out},${y1 + r} V${gap - r} Q${out},${gap} ${out - r},${gap} H${back + r} Q${back},${gap} ${back},${gap + r} V${y2 - r} Q${back},${y2} ${back + r},${y2} H${x2}`, class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
-        }
-        const boxes = all.filter(([id]) => id !== a && id !== b).map(([, bx]) => bx);
-        const d = G2.route(x1, y1, x2, y2, boxes, lane);
-        if (d.includes('Q')) lane = (lane + 1) % 5;
-        return el('path', { d, class: 'gv-wire' + (hot && (a === g.pick || b === g.pick) ? ' on' : '') });
-      }));
+        const via = still ? g.via?.[a + '>' + b] : null;
+        const d = via?.length ? CorralGraph.through(x1, y1, via, x2, y2) : CorralGraph.route(x1, y1, x2, y2, all.filter(([id]) => id !== a && id !== b).map(([, bx]) => bx), lane);
+        if (!via?.length && d.includes('Q')) lane = (lane + 1) % 5;
+        return { id: a + '>' + b, from: a, to: b, d };
+      });
     };
-    // an arrow at the end of every wire: the flow reads in the direction it runs
-    const drawWiresArrows = () => { drawWires(); for (const w of wires.children) w.setAttribute('marker-end', w.classList.contains('on') ? 'url(#gv-arrow-on)' : 'url(#gv-arrow)'); };
+    // an arrow at the end of every wire: the flow reads in the direction it runs; a wide unseen line under it to catch the pointer
+    const nameOf = id => say(g.groups.find(x => x.id === id)?.label || cardOf[id]?.label || flow?.jobs.find(j => j.id === id)?.members.map(m => byId[m]?.label)[0] || id);
+    const drawWires = () => {
+      links = wireList();
+      wires.replaceChildren(...links.map(w => el('g', { class: 'gv-link', 'data-wire': w.id }, el('path', { d: w.d, class: 'gv-wire', 'marker-end': 'url(#gv-arrow)' }), el('path', { d: w.d, class: 'gv-hit' }), el('title', {}, nameOf(w.from) + ' → ' + nameOf(w.to)))));
+    };
     const nodeEls = {};
-    for (const n of g.nodes) {
+    for (const n of cards) {
       const round = n.kind === 'trigger' || n.kind === 'end';
-      const cls = 'gv-node ' + (n.kind || 'step') + (g.pick === n.id ? ' on' : '') + (hot && !hot.has(n.id) ? ' dim' : '');
       const label0 = say(String(n.label)); const label = label0.length > 20 ? label0.slice(0, 19) + '…' : label0;
       const sub = n.sub ? (n.sub.length > 22 ? n.sub.slice(0, 21) + '…' : n.sub) : '';
-      const ge = el('g', { class: cls, transform: `translate(${P[n.id][0]},${P[n.id][1]})`, 'data-id': n.id },
+      const ge = el('g', { class: 'gv-node ' + (n.kind || 'step'), transform: `translate(${P[n.id][0]},${P[n.id][1]})`, 'data-id': n.id },
         el('rect', { width: W, height: H, rx: round ? H / 2 : 6 }),
         n.kind === 'step' || n.kind === 'skip' ? el('circle', { class: 'gv-stage ' + (n.stage || 'verify'), cx: 14, cy: H / 2, r: 4 }) : null,
-        el('text', { x: round ? W / 2 : 26, y: sub ? 17 : H / 2 + 4, 'text-anchor': round ? 'middle' : 'start', class: 'gv-label' }, label),
-        sub ? el('text', { x: 26, y: 31, class: 'gv-sub' }, sub) : null,
+        el('text', { x: round ? W / 2 : n.fold ? 12 : 26, y: sub ? 17 : H / 2 + 4, 'text-anchor': round ? 'middle' : 'start', class: 'gv-label' }, label),
+        sub ? el('text', { x: n.fold ? 12 : 26, y: 31, class: 'gv-sub' }, sub) : null,
         n.at?.own === 'lane' ? el('text', { x: W - 8, y: 14, 'text-anchor': 'end', class: 'gv-sub' }, '◆') : null,
-        n.id !== 'trigger' ? el('circle', { class: 'gv-port', cx: 0, cy: H / 2, r: 4 }) : null,
-        n.id !== 'end' ? el('circle', { class: 'gv-port', cx: W, cy: H / 2, r: 4 }) : null,
-        el('title', {}, n.detail?.how || n.detail?.what || n.label));
+        !flow && n.id !== 'trigger' ? el('circle', { class: 'gv-port', cx: 0, cy: H / 2, r: 4 }) : null,
+        !flow && n.id !== 'end' ? el('circle', { class: 'gv-port', cx: W, cy: H / 2, r: 4 }) : null,
+        el('title', {}, [label0, n.detail?.what, n.detail?.how].filter((x, i, l) => x && l.indexOf(x) === i).join('\n') || n.label));
       nodeEls[n.id] = ge;
       nodesG.append(ge);
     }
-    drawGroups(); drawWiresArrows();
+    drawGroups(); drawWires();
+    // ---- what is looked at ---------------------------------------------------------------------------------------------
+    const jobOf = id => cardOf[id]?.group;
+    const endsOf = id => (flow && cardOf[id] ? [id, jobOf(id)] : [id]); // a step is linked by its own wires and by those of its job
+    const found = n => { const q = (g.q || '').trim().toLowerCase(); const hay = x => [x.label, x.sub, x.detail?.what, x.detail?.how, g.groups.find(y => y.id === x.group)?.label].filter(Boolean).join('\n').toLowerCase(); return !!q && (n.fold ? g.nodes.some(x => x.group === n.fold && hay(x).includes(q)) : hay(n).includes(q)); };
+    /** What to light for a target: { nodes, groups, wires }: the thing itself and what it touches. */
+    const lightOf = ({ node, group, wire, zone, q }) => {
+      const res = { nodes: new Set(), groups: new Set(), wires: new Set() };
+      const whole = id => { res.groups.add(id); cards.filter(n => n.group === id).forEach(n => res.nodes.add(n.id)); };
+      const end = id => { if (cardOf[id]) { res.nodes.add(id); res.groups.add(jobOf(id)); } else whole(id); };
+      if (wire) for (const w of links) if (wire.includes(w.id)) { res.wires.add(w.id); end(w.from); end(w.to); }
+      if (group) { whole(group); const mine = new Set(cards.filter(n => n.group === group).map(n => n.id)); for (const w of links) if ([w.from, w.to].some(x => x === group || mine.has(x))) { res.wires.add(w.id); if (w.kind !== 'step') { end(w.from); end(w.to); } } }
+      if (node && cardOf[node]) {
+        const own = links.filter(w => w.from === node || w.to === node);
+        const job = flow ? flow.jobs.find(j => j.id === jobOf(node)) : null;
+        // the first and the last step of a job are where its links to the others come in and go out
+        const outer = job ? links.filter(w => (w.to === job.id && job.steps[0] === node) || (w.from === job.id && job.steps[job.steps.length - 1] === node)) : [];
+        res.nodes.add(node); res.groups.add(jobOf(node));
+        for (const w of [...own, ...outer]) { res.wires.add(w.id); for (const x of [w.from, w.to]) if (x !== job?.id) end(x); }
+      }
+      if (zone) for (const n of cards) if (n.fold ? stagesOf(n.fold).has(zone) : n.kind !== 'trigger' && n.kind !== 'end' && (n.stage || 'verify') === zone) { res.nodes.add(n.id); res.groups.add(n.group); }
+      if (zone) for (const w of links) if ([w.from, w.to].every(x => res.nodes.has(x) || res.groups.has(x))) res.wires.add(w.id);
+      if (q) for (const n of cards) if (found(n)) { res.nodes.add(n.id); res.groups.add(n.group); }
+      return res;
+    };
+    const target = () => (g.pickWire ? { wire: g.pickWire } : g.pick ? { node: g.pick } : g.pickGroup ? { group: g.pickGroup } : (g.q || '').trim() ? { q: true } : g.zone ? { zone: g.zone } : null);
+    const light = (tg, soft) => {
+      const on = tg ? lightOf(tg) : null;
+      svg.classList.toggle('lit', !!on && !soft);
+      const main = tg?.node || tg?.group || null;
+      for (const [id, e] of Object.entries(nodeEls)) { e.classList.toggle('dim', !!on && !soft && !on.nodes.has(id)); e.classList.toggle('on', id === main || (!!tg?.q && on.nodes.has(id))); e.classList.toggle('near', !!on && id !== main && on.nodes.has(id)); }
+      for (const e of groupBoxes.children) { const id = e.getAttribute('data-group'); e.classList.toggle('dim', !!on && !soft && !on.groups.has(id)); e.classList.toggle('on', id === main); }
+      for (const e of [...wires.children]) { const lit = !!on?.wires.has(e.getAttribute('data-wire')); e.classList.toggle('dim', !!on && !soft && !lit); e.classList.toggle('on', lit); e.firstChild.setAttribute('marker-end', lit ? 'url(#gv-arrow-on)' : 'url(#gv-arrow)'); if (lit && !soft) wires.append(e); }
+    };
+    // ---- the camera ----------------------------------------------------------------------------------------------------
     const scene = el('g', { transform: `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})` }, groupBoxes, wires, nodesG);
-    const svg = el('svg', { class: 'gv-svg', width: '100%', height: '100%', tabindex: '0' }, el('defs', {}, ...['gv-arrow', 'gv-arrow-on'].map(id => el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, el('path', { d: 'M0,1 L9,5 L0,9 z', class: id }))), el('pattern', { id: 'gv-dots', width: 16, height: 16, patternUnits: 'userSpaceOnUse' }, el('circle', { cx: 1, cy: 1, r: 1, class: 'gv-dot' }))), el('rect', { width: '100%', height: '100%', fill: 'url(#gv-dots)', class: 'gv-bg' }), scene);
-    const apply = () => scene.setAttribute('transform', `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})`);
+    const svg = el('svg', { class: 'gv-svg', width: '100%', height: '100%', tabindex: '0', role: 'img', 'aria-label': g.title }, el('defs', {}, ...['gv-arrow', 'gv-arrow-on'].map(id => el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, el('path', { d: 'M0,1 L9,5 L0,9 z', class: id }))), el('pattern', { id: 'gv-dots', width: 16, height: 16, patternUnits: 'userSpaceOnUse' }, el('circle', { cx: 1, cy: 1, r: 1, class: 'gv-dot' }))), el('rect', { width: '100%', height: '100%', fill: 'url(#gv-dots)', class: 'gv-bg' }), scene);
+    const boundsOf = (ids, groups) => { const r = [...cards.filter(n => !ids || ids.has(n.id)).map(n => [...P[n.id], P[n.id][0] + W, P[n.id][1] + H]), ...boxes.filter(b => !groups || groups.has(b.id)).map(b => [b.x0, b.y0, b.x1, b.y1])]; return r.length ? [Math.min(...r.map(x => x[0])), Math.min(...r.map(x => x[1])), Math.max(...r.map(x => x[2])), Math.max(...r.map(x => x[3]))] : null; };
+    const reached = (flow?.wires || []).flatMap(w => w.points);
+    const all = boundsOf();
+    if (all) for (const [x, y] of reached) { all[0] = Math.min(all[0], x); all[1] = Math.min(all[1], y); all[2] = Math.max(all[2], x); all[3] = Math.max(all[3], y); }
+    const MAP = 170, mapScale = all ? Math.min(MAP / (all[2] - all[0] + 60), 110 / (all[3] - all[1] + 60)) : 1;
+    const eye = el('rect', { class: 'gv-eye', rx: 2 });
+    const map = all ? el('svg', { class: 'gv-map', width: (all[2] - all[0] + 60) * mapScale, height: (all[3] - all[1] + 60) * mapScale, viewBox: `${all[0] - 30} ${all[1] - 30} ${all[2] - all[0] + 60} ${all[3] - all[1] + 60}`, 'aria-hidden': 'true' }, ...boxes.map(b => el('rect', { class: 'gv-map-box', x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, rx: 8 })), ...cards.map(n => el('rect', { class: 'gv-map-node ' + (n.stage || ''), x: P[n.id][0], y: P[n.id][1], width: W, height: H, rx: 6 })), eye) : null;
+    const apply = () => {
+      scene.setAttribute('transform', `translate(${g.pan[0]},${g.pan[1]}) scale(${g.zoom})`);
+      const r = svg.getBoundingClientRect();
+      if (!map || !r.width) return;
+      const [x0, y0, x1, y1] = [-g.pan[0] / g.zoom, -g.pan[1] / g.zoom, (r.width - g.pan[0]) / g.zoom, (r.height - g.pan[1]) / g.zoom];
+      for (const [k, v] of Object.entries({ x: x0, y: y0, width: x1 - x0, height: y1 - y0, 'stroke-width': 2 / mapScale })) eye.setAttribute(k, v);
+      // everything is on screen: the small map says nothing more
+      map.classList.toggle('off', x0 <= all[0] && y0 <= all[1] && x1 >= all[2] && y1 >= all[3]);
+    };
+    const look = (b, max = 1.25, pad = 32) => { const r = svg.getBoundingClientRect(); if (!b || !r.width) return; const w = b[2] - b[0], hh = b[3] - b[1]; g.zoom = Math.min(max, Math.max(0.2, Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / hh))); g.pan = [(r.width - w * g.zoom) / 2 - b[0] * g.zoom, (r.height - hh * g.zoom) / 2 - b[1] * g.zoom]; apply(); };
+    const fit = () => look(all, 1.25, 24);
+    const focus = () => { const tg = target(); if (!tg) return fit(); const on = lightOf(tg); look(boundsOf(on.nodes, tg.node ? new Set() : on.groups) || boundsOf(), 1.6, 60); };
+    const zoomBy = (k, mx, my) => { const r = svg.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const z = Math.min(2.5, Math.max(0.2, g.zoom * k)); g.pan = [mx - (mx - g.pan[0]) * z / g.zoom, my - (my - g.pan[1]) * z / g.zoom]; g.zoom = z; apply(); };
+    /** Moves just enough for something to be seen (chosen from the panel or the keyboard, or covered by the panel). */
+    const reveal = b => { const r = svg.getBoundingClientRect(); if (!b || !r.width) return; const m = 24; if ((b[2] - b[0]) * g.zoom > r.width - m * 2 || (b[3] - b[1]) * g.zoom > r.height - m * 2) return look(b, g.zoom, m); const [x0, y0, x1, y1] = [b[0] * g.zoom + g.pan[0], b[1] * g.zoom + g.pan[1], b[2] * g.zoom + g.pan[0], b[3] * g.zoom + g.pan[1]]; const dx = x0 < m ? m - x0 : x1 > r.width - m ? Math.max(r.width - m - x1, m - x0) : 0, dy = y0 < m ? m - y0 : y1 > r.height - m ? Math.max(r.height - m - y1, m - y0) : 0; if (dx || dy) { g.pan = [g.pan[0] + dx, g.pan[1] + dy]; } apply(); };
+    const boundsOfTarget = () => (g.pick ? boundsOf(new Set([g.pick]), new Set()) : g.pickGroup ? boundsOf(new Set(), new Set([g.pickGroup])) : g.pickWire ? (on => boundsOf(on.nodes, on.groups))(lightOf({ wire: g.pickWire })) : null);
+    const choose = (kind, id) => { g.pick = kind === 'node' ? id : null; g.pickGroup = kind === 'group' ? id : null; g.pickWire = kind === 'wire' ? id : null; if (kind) { g.zone = null; g.q = ''; } g.keys = true; render(); };
+    /** A step inside a folded job opens it first. */
+    const goTo = id => { if (byId[id] && !P[id]) { g.folded?.delete(byId[id].group); if (flow && byId[id].kind === 'skip') g.hideSkipped = false; } choose(byId[id] || cardOf[id] ? 'node' : 'group', id); };
+    const setFold = (id, on) => { g.folded = new Set(g.folded || []); on ? g.folded.add(id) : g.folded.delete(id); if (cardOf[g.pick]?.group === id) g.pick = null; g.pickWire = null; g.fitted = false; render(); };
+    const zone = id => { g.zone = g.zone === id ? null : id; g.pick = g.pickGroup = g.pickWire = null; g.q = ''; g.focusNext = true; render(); };
+    // ---- pointer and keys ----------------------------------------------------------------------------------------------
     const movable = n => editable && n?.at && n.kind !== 'trigger' && n.kind !== 'end' && n.at.step !== 'deliver' && n.stage === 'verify';
     const dropTarget = (n, id) => { const [cx, cy] = [P[id][0] + W / 2, P[id][1] + H / 2]; return boxes.find(b => b.at && !b.at.area && b.id !== n.group && cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1) || null; };
+    /** The links under the pointer: the closest one, or all those that share the line there. */
+    const linksAt = e => {
+      const near = [...new Set(document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest?.('.gv-link')?.getAttribute('data-wire')).filter(Boolean))];
+      if (!near.length || !flow) return near.slice(0, 1);
+      const r = svg.getBoundingClientRect(), x = (e.clientX - r.left - g.pan[0]) / g.zoom, y = (e.clientY - r.top - g.pan[1]) / g.zoom;
+      const far = w => Math.min(...w.points.slice(1).map((b, i) => { const a = w.points[i], cx = Math.min(Math.max(x, Math.min(a[0], b[0])), Math.max(a[0], b[0])), cy = Math.min(Math.max(y, Math.min(a[1], b[1])), Math.max(a[1], b[1])); return Math.hypot(x - cx, y - cy); }));
+      const l = near.map(id => links.find(w => w.id === id)).map(w => [w.id, far(w)]), min = Math.min(...l.map(q => q[1]));
+      return l.filter(q => q[1] <= min + 1).map(q => q[0]).sort();
+    };
+    const under = e => { const c = s => e.target.closest?.(s); const n = c('.gv-node'), f = c('.gv-fold'), w = c('.gv-link'), gr = c('.gv-group'); return n ? { node: n.getAttribute('data-id') } : f ? { fold: f.getAttribute('data-fold') } : w ? { wire: linksAt(e) } : gr ? { group: gr.getAttribute('data-group') } : {}; };
     let drag = null, saveTimer = null;
     svg.addEventListener('pointerdown', e => {
-      const ne = e.target.closest?.('.gv-node');
-      drag = { x: e.clientX, y: e.clientY, id: ne?.getAttribute('data-id') || null, group: e.target.closest?.('.gv-group')?.getAttribute('data-group') || null, moved: false, start: ne ? [...P[ne.getAttribute('data-id')]] : [...g.pan] };
+      const on = under(e), n = cardOf[on.node];
+      // in a pipeline the places are computed: only a step that can change job is dragged
+      const id = n && (!flow || movable(n)) ? on.node : null;
+      drag = { x: e.clientX, y: e.clientY, id, on, moved: false, start: id ? [...P[id]] : [...g.pan] };
       svg.setPointerCapture(e.pointerId);
     });
     svg.addEventListener('pointermove', e => {
-      if (!drag) return;
+      if (!drag) { if (!target()) { const on = under(e); light(on.node ? { node: on.node } : on.wire?.length ? { wire: on.wire } : null, true); } return; }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
       if (!drag.moved) return;
       if (drag.id) {
-        P[drag.id] = [drag.start[0] + dx / g.zoom, drag.start[1] + dy / g.zoom]; g.pos[drag.id] = P[drag.id];
+        P[drag.id] = [drag.start[0] + dx / g.zoom, drag.start[1] + dy / g.zoom]; if (!flow) g.pos[drag.id] = P[drag.id];
+        nodesG.append(nodeEls[drag.id]);
         nodeEls[drag.id].setAttribute('transform', `translate(${P[drag.id][0]},${P[drag.id][1]})`);
-        const n = g.nodes.find(x => x.id === drag.id);
-        const target = movable(n) ? dropTarget(n, drag.id) : null;
-        g.dropGroup = target?.id || null;
-        drawWiresArrows(); drawGroups();
+        const n = byId[drag.id];
+        g.dropGroup = (movable(n) ? dropTarget(n, drag.id) : null)?.id || null;
+        if (!flow) drawWires(); drawGroups(); light(target());
       } else { g.pan = [drag.start[0] + dx, drag.start[1] + dy]; apply(); }
     });
+    svg.addEventListener('pointerleave', () => { if (!drag && !target()) light(null, true); });
     svg.addEventListener('pointerup', () => {
       if (!drag) return;
       const d = drag; drag = null;
-      if (!d.moved) { if (d.id) { g.pick = g.pick !== d.id ? d.id : null; g.pickGroup = null; } else if (d.group && editable) { g.pickGroup = g.pickGroup !== d.group ? d.group : null; g.pick = null; } else { g.pick = null; g.pickGroup = null; } render(); return; }
+      if (!d.moved) {
+        if (d.on.fold) return setFold(d.on.fold, !g.folded?.has(d.on.fold));
+        if (cardOf[d.on.node]?.fold) return setFold(cardOf[d.on.node].fold, false);
+        if (d.on.node) return choose(g.pick !== d.on.node ? 'node' : null, d.on.node);
+        if (d.on.wire?.length) return choose(String(g.pickWire) !== String(d.on.wire) ? 'wire' : null, d.on.wire);
+        if (d.on.group) return choose(g.pickGroup !== d.on.group ? 'group' : null, d.on.group);
+        if (target()) { g.zone = null; g.q = ''; choose(null); }
+        return;
+      }
       if (d.id) {
-        const n = g.nodes.find(x => x.id === d.id);
-        const target = movable(n) ? dropTarget(n, d.id) : null;
+        const n = byId[d.id];
+        const to = movable(n) ? dropTarget(n, d.id) : null;
         g.dropGroup = null;
-        if (target) {
+        if (to) {
           delete g.pos[d.id];
-          const id = n.at.step, to = target.at;
-          graphChange(g, m => { const from = ownSteps(m, n.at); const step = from[id]; delete from[id]; const own = to.lane ? 'lane' : 'stage'; ownSteps(m, { ...to, own }, own)[id] = step; }, target.id + '/' + id);
-          toast(id + T(' moved to ', ' déplacée vers ') + (g.groups.find(x => x.id === target.id)?.label || target.id), 'info');
+          const id = n.at.step;
+          graphChange(g, m => { const from = ownSteps(m, n.at); const step = from[id]; delete from[id]; const own = to.at.lane ? 'lane' : 'stage'; ownSteps(m, { ...to.at, own }, own)[id] = step; }, to.id + '/' + id);
+          toast(id + T(' moved to ', ' déplacée vers ') + (g.groups.find(x => x.id === to.id)?.label || to.id), 'info');
           return;
         }
+        if (flow) return render(); // dropped nowhere: back to its place
         clearTimeout(saveTimer); saveTimer = setTimeout(() => graphCall(g, 'layout', { pos: JSON.stringify(g.pos) }), 500);
-        drawGroups();
+        drawGroups(); light(target());
       }
     });
-    svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; const z = Math.min(2.5, Math.max(0.3, g.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); g.pan = [mx - (mx - g.pan[0]) * z / g.zoom, my - (my - g.pan[1]) * z / g.zoom]; g.zoom = z; apply(); }, { passive: false });
+    svg.addEventListener('dblclick', () => { if (target()) focus(); });
+    svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+    if (map) { const go = e => { const r = map.getBoundingClientRect(), v = svg.getBoundingClientRect(); const x = all[0] - 30 + (e.clientX - r.left) / mapScale, y = all[1] - 30 + (e.clientY - r.top) / mapScale; g.pan = [v.width / 2 - x * g.zoom, v.height / 2 - y * g.zoom]; apply(); }; map.addEventListener('pointerdown', e => { map.setPointerCapture(e.pointerId); go(e); }); map.addEventListener('pointermove', e => { if (e.buttons) go(e); }); }
+    /** The closest card in a direction, for the arrow keys. */
+    const nearest = (id, dx, dy) => { const [x, y] = P[id] || P[cards[0].id]; return cards.filter(n => n.id !== id).map(n => { const [a, b] = [P[n.id][0] - x, P[n.id][1] - y]; const along = a * dx + b * dy, aside = Math.abs(a * dy) + Math.abs(b * dx); return { id: n.id, along, d: along + aside * 2.5 }; }).filter(n => n.along > 4).sort((a, b) => a.d - b.d)[0]?.id; };
+    const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     svg.addEventListener('keydown', e => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && editable) { const n = g.nodes.find(x => x.id === g.pick); if (n?.at && n.at.step !== 'deliver' && n.kind !== 'trigger') { e.preventDefault(); graphChange(g, m => { delete ownSteps(m, n.at)[n.at.step]; }, null); } }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && g.undo?.length) { e.preventDefault(); undo(); }
+      if (e.altKey) return;
+      if ((e.ctrlKey || e.metaKey)) { if (e.key === 'z' && g.undo?.length) { e.preventDefault(); undo(); } return; }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && editable) { const n = byId[g.pick]; if (n?.at && n.at.step !== 'deliver' && n.kind !== 'trigger') { e.preventDefault(); graphChange(g, m => { delete ownSteps(m, n.at)[n.at.step]; }, null); } return; }
+      if (ARROWS[e.key] && cards.length) { e.preventDefault(); const from = g.pick && P[g.pick] ? g.pick : cards.find(n => n.group === g.pickGroup)?.id; const to = from ? nearest(from, ...ARROWS[e.key]) : cards[0].id; if (to) choose('node', to); return; }
+      if (e.key === 'Enter' && cardOf[g.pick]?.fold) { e.preventDefault(); return setFold(cardOf[g.pick].fold, false); }
+      const act = { f: focus, F: focus, Enter: focus, 0: fit, '+': () => zoomBy(1.2), '=': () => zoomBy(1.2), '-': () => zoomBy(1 / 1.2), '/': () => document.querySelector('.gv-search')?.focus() }[e.key];
+      if (act) { e.preventDefault(); act(); }
     });
     const undo = () => { const prev = g.undo.pop(); g.model = prev; graphCall(g, 'preview', { model: JSON.stringify(prev) }); };
-    const fit = () => { const box = svg.getBoundingClientRect(); const xs = Object.values(P).map(p => p[0]), ys = Object.values(P).map(p => p[1]); if (!xs.length || !box.width) return; const w = Math.max(...xs) + W - Math.min(...xs) + 100, hh = Math.max(...ys) + H - Math.min(...ys) + 80; g.zoom = Math.min(1.4, Math.max(0.3, Math.min(box.width / w, box.height / hh))); g.pan = [30 - Math.min(...xs) * g.zoom, 40 - Math.min(...ys) * g.zoom]; apply(); };
-    const picked = g.nodes.find(n => n.id === g.pick);
+    // ---- the panel -----------------------------------------------------------------------------------------------------
+    const picked = byId[g.pick];
     const pickedGroup = g.groups.find(x => x.id === g.pickGroup);
+    const pickedWire = g.pickWire ? links.filter(w => g.pickWire.includes(w.id)) : [];
+    const froms = [...new Set(pickedWire.map(w => w.from))], tos = [...new Set(pickedWire.map(w => w.to))];
+    const names = l => (l.length < 2 ? l.map(nameOf).join('') : l.slice(0, -1).map(nameOf).join(', ') + T(' and ', ' et ') + nameOf(l[l.length - 1]));
     const d = picked?.detail || {};
-    const closeSide = () => { g.pick = null; g.pickGroup = null; render(); };
+    const closeSide = () => choose(null);
+    const jump = id => h('button', { type: 'button', class: 'gv-jump', onclick: () => goTo(id) }, nameOf(id));
+    /** What comes before and after, each one a way to go there. */
+    const around = id => {
+      const ends = endsOf(id), job = flow?.jobs.find(j => j.id === (flow && cardOf[id] ? jobOf(id) : null));
+      const uses = (w, side) => (w[side] === id) || (job && w[side] === job.id && (side === 'to' ? job.steps[0] : job.steps[job.steps.length - 1]) === id) || (!job && ends.includes(w[side]));
+      const line = (label, l) => (l.length ? h('div', { class: 'row wrap small' }, h('span', { class: 'faint' }, label), ...[...new Set(l)].map(jump)) : null);
+      return h('div', { class: 'stack sm' }, line(T('Before', 'Avant'), links.filter(w => uses(w, 'to')).map(w => w.from)), line(T('After', 'Après'), links.filter(w => uses(w, 'from')).map(w => w.to)));
+    };
+    const sideHead = (title, sub) => h('div', { class: 'row' }, h('strong', { class: 'mono gv-side-title' }, title), sub ? h('span', { class: 'faint small' }, sub) : null, h('span', { class: 'grow' }), btn('', focus, { icon: 'compass', kind: 'quiet', small: true, title: T('Bring it close (F)', 'L’approcher (F)') }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+    const pickedJob = pickedGroup && flow?.jobs.find(j => j.id === pickedGroup.id);
     const side = picked ? h('aside', { class: 'gv-side' },
-      h('div', { class: 'row' }, h('strong', { class: 'mono' }, say(picked.label)), picked.at ? h('span', { class: 'faint small' }, (g.model?.stages?.[picked.at.stage]?.name || '') + (picked.at.lane ? ' · ' + picked.at.lane : '')) : null, h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
+      sideHead(say(picked.label), (g.model?.stages?.[picked.at?.stage]?.name || '') + (picked.at?.lane ? ' · ' + picked.at.lane : '')),
       d.what && d.what !== picked.label ? h('p', { class: 'muted small', style: 'margin:0' }, d.what) : null,
       picked.at?.own === 'stage' && picked.at.lane ? h('p', { class: 'small faint', style: 'margin:0' }, T('Shared by every lane of the track.', 'Partagée par toutes les voies de la piste.')) : null,
+      around(picked.id),
       editable && picked.at ? graphStepPanel(g, picked) : h('div', { class: 'stack sm' }, d.how ? h('pre', { class: 'gv-code' }, d.how) : null,
         d.url || (picked.actions || []).length ? h('div', { class: 'row wrap' },
           ...(picked.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(g, callKey(a)) })),
-          d.url ? btn(T('Open on the forge', 'Ouvrir sur la forge'), () => post('open:url', { url: d.url }), { small: true, icon: 'external' }) : null) : null),
-      h('div', { class: 'small faint' }, T('Incoming: ', 'Entrées : ') + g.edges.filter(e => e[1] === picked.id).length + T(' · outgoing: ', ' · sorties : ') + g.edges.filter(e => e[0] === picked.id).length))
-      : pickedGroup && editable ? h('aside', { class: 'gv-side' }, h('div', { class: 'row' }, h('strong', null, say(pickedGroup.label)), h('span', { class: 'grow' }), btn('', closeSide, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), graphGroupPanel(g, pickedGroup)) : null;
+          d.url ? btn(T('Open on the forge', 'Ouvrir sur la forge'), () => post('open:url', { url: d.url }), { small: true, icon: 'external' }) : null) : null))
+      : pickedGroup ? h('aside', { class: 'gv-side' }, sideHead(say(pickedGroup.label), pickedJob ? pickedJob.count + T(pickedJob.count === 1 ? ' step' : ' steps', pickedJob.count === 1 ? ' étape' : ' étapes') : ''), around(pickedGroup.id),
+        h('div', { class: 'stack sm' }, ...g.nodes.filter(n => n.group === pickedGroup.id).map(n => h('button', { type: 'button', class: 'gv-item', onclick: () => goTo(n.id) }, h('i', { class: 'gv-key ' + (n.stage || 'verify') }), h('span', { class: 'mono' }, n.label), h('span', { class: 'faint small ellipsis' }, n.sub || '')))),
+        pickedJob?.count > 1 ? h('div', null, btn(pickedJob.folded ? T('Unfold', 'Déplier') : T('Fold into one card', 'Replier en une carte'), () => setFold(pickedGroup.id, !pickedJob.folded), { small: true, icon: 'layers' })) : null,
+        editable && pickedGroup.at ? graphGroupPanel(g, pickedGroup) : null)
+        : pickedWire.length ? h('aside', { class: 'gv-side' }, sideHead(pickedWire.length > 1 ? pickedWire.length + T(' links', ' liens') : T('Link', 'Lien')),
+          h('div', { class: 'row wrap small' }, h('span', { class: 'faint' }, T('From', 'De')), ...froms.map(jump)), h('div', { class: 'row wrap small' }, h('span', { class: 'faint' }, T('To', 'Vers')), ...tos.map(jump)),
+          flow ? h('p', { class: 'muted small', style: 'margin:0' }, names(tos) + (tos.length > 1 ? T(' start when ', ' démarrent quand ') : T(' starts when ', ' démarre quand ')) + names(froms) + (froms.length > 1 ? T(' have passed.', ' ont réussi.') : T(' has passed.', ' a réussi.'))) : null) : null;
     const close = async () => { if (g.dirty && !await ask({ title: T('Close the graph?', 'Fermer le graphe ?'), text: T('The changes are not written into ci/ci.yml.', 'Les modifications ne sont pas écrites dans ci/ci.yml.'), confirm: T('Close', 'Fermer'), danger: true })) return; S.graph = null; render(); };
     const problems = g.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, g.problems.slice(0, 4).join(' · ') + (g.problems.length > 4 ? ' …' : ''))) : null;
-    const wrap = h('div', { class: 'gv', role: 'dialog', 'aria-label': g.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
+    // ---- the bar: the zones, the search, what is shown -------------------------------------------------------------------
+    const legend = Object.entries(g.legend || STAGE).map(([k, label]) => [k, label, g.nodes.filter(n => n.kind !== 'trigger' && n.kind !== 'end' && (n.stage || 'verify') === k).length]).filter(x => x[2]);
+    const hits = cards.filter(found);
+    const foldable = flow ? flow.jobs.filter(j => j.frame && j.count > 1) : [];
+    const skipped = flow ? g.nodes.filter(n => n.kind === 'skip').length : 0;
+    const nextHit = back => { if (!hits.length) return; const i = hits.findIndex(n => n.id === g.hit); const n = hits[(i + (back ? -1 : 1) + hits.length) % hits.length]; g.hit = n.id; reveal(boundsOf(new Set([n.id]), new Set())); for (const [id, e] of Object.entries(nodeEls)) e.classList.toggle('hit', id === n.id); };
+    const tools = h('span', { class: 'gv-tools' }, btn('', () => zoomBy(1.2), { icon: 'plus', small: true, title: T('Zoom in (+)', 'Zoomer (+)') }), btn('−', () => zoomBy(1 / 1.2), { small: true, title: T('Zoom out (-)', 'Dézoomer (-)') }), btn('', fit, { icon: 'compass', small: true, title: T('See everything (0)', 'Tout voir (0)') }));
+    const bar = g.nodes.length ? h('div', { class: 'gv-bar' },
+      ...(legend.length > 1 ? legend : []).map(([k, label, n]) => h('button', { type: 'button', class: 'gv-zone' + (g.zone === k ? ' on' : ''), 'aria-pressed': g.zone === k ? 'true' : 'false', title: T('Show only this zone', 'Voir seulement cette zone'), onclick: () => zone(k) }, h('i', { class: 'gv-key ' + k }), label, h('span', { class: 'faint' }, String(n)))),
+      h('input', { class: 'input gv-search', placeholder: T('Find a step ( / )', 'Trouver une étape ( / )'), value: g.q || '', 'aria-label': T('Find a step', 'Trouver une étape'),
+        oninput: e => { g.q = e.target.value; g.pick = g.pickGroup = g.pickWire = g.zone = g.hit = null; g.searching = true; render(); },
+        onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); g.q = ''; g.keys = true; render(); } } }),
+      (g.q || '').trim() ? h('span', { class: 'faint small', role: 'status' }, hits.length + T(hits.length === 1 ? ' found' : ' found', hits.length === 1 ? ' trouvée' : ' trouvées')) : null,
+      h('span', { class: 'grow' }),
+      skipped ? h('label', { class: 'row small gv-check' }, h('input', { type: 'checkbox', checked: !!g.hideSkipped, onchange: e => { g.hideSkipped = e.target.checked; if (byId[g.pick]?.kind === 'skip') g.pick = null; g.pickWire = null; g.fitted = false; render(); } }), T('Hide the skipped steps', 'Cacher les étapes ignorées') + ' (' + skipped + ')') : null,
+      foldable.length > 1 ? btn(foldable.every(j => j.folded) ? T('Unfold all', 'Tout déplier') : T('Fold all', 'Tout replier'), () => { g.folded = foldable.every(j => j.folded) ? new Set() : new Set(foldable.map(j => j.id)); g.pick = g.pickWire = null; g.fitted = false; render(); }, { small: true, kind: 'quiet', icon: 'layers' }) : null, tools) : null;
+    const onEscape = e => { if (e.key !== 'Escape' || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; if (target()) { g.zone = null; g.q = ''; choose(null); } else close(); };
+    const wrap = h('div', { class: 'gv', role: 'dialog', 'aria-label': g.title, onkeydown: onEscape },
       h('div', { class: 'gv-head' }, ic('flow'), h('strong', null, g.title), g.editor ? pluginBadge((S.plugins?.items || []).find(x => x.id === g.editor.plugin)?.name || g.editor.plugin) : null, g.version ? tag('v' + g.version) : null, g.dirty ? state(T('not written', 'non écrit'), 'warn') : g.saved ? state(T('written', 'écrit'), 'ok') : null, g.busy ? h('span', { class: 'gv-line faint small ellipsis' }, g.line || T('updating…', 'mise à jour…')) : null, ...(g.notes || []).slice(0, 2).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
-        h('span', { class: 'gv-legend small faint' }, ...Object.entries(g.legend || { verify: STAGE.verify, security: STAGE.security, deliver: STAGE.deliver, docs: STAGE.docs }).map(([k, label]) => h('span', null, h('i', { class: 'gv-key ' + k }), label))),
         editable ? btn(T('Add a track', 'Ajouter une piste'), async () => {
           const r = await ask({ title: T('New track', 'Nouvelle piste'), text: T('Tracks run one after the other; the new one runs last.', 'Les pistes s’exécutent l’une après l’autre ; la nouvelle passe en dernier.'), fields: [{ id: 'a', label: T('Name', 'Nom'), required: true, pattern: /^[a-z][a-z0-9-]{0,20}$/, patternHint: T('lowercase letters, digits, -', 'minuscules, chiffres, -') }], confirm: T('Add', 'Ajouter') });
           if (r && !g.model.stages.some(s => s.name === r.a)) graphChange(g, m => { m.stages.push({ name: r.a, steps: { deliver: { skip: T('nothing to deliver yet', 'rien à livrer pour l’instant') } } }); });
         }, { icon: 'plus', small: true }) : null,
         editable && g.undo?.length ? btn('', undo, { icon: 'refresh', small: true, kind: 'quiet', title: T('Undo (Ctrl+Z)', 'Annuler (Ctrl+Z)') }) : null,
         ...(g.actions || []).map(a => btn(say(a.label), () => graphAction(g, a), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(g, callKey(a)), title: a.title ? say(a.title) : undefined })),
-        btn(T('Fit', 'Ajuster'), fit, { icon: 'compass', small: true }), btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = { ...(g.base || {}) }; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
+        flow || !Object.keys(g.pos).some(id => g.base?.[id] !== g.pos[id]) ? null : btn(T('Reset the layout', 'Réinitialiser la disposition'), () => { g.pos = { ...(g.base || {}) }; g.fitted = false; graphCall(g, 'layout', { pos: '{}' }); render(); }, { icon: 'layers', small: true }),
         g.file ? btn(T('Open ci/ci.yml', 'Ouvrir ci/ci.yml'), () => post('open:workspaceFile', { file: g.file }), { icon: 'edit', small: true }) : null,
         editable && g.dirty ? btn(T('Discard', 'Abandonner'), () => { g.undo = []; graphCall(g, 'graph'); }, { small: true }) : null,
         editable ? btn(T('Write ci/ci.yml', 'Écrire ci/ci.yml'), () => graphCall(g, 'apply', { model: JSON.stringify(g.model) }), { icon: 'check', small: true, kind: 'primary', disabled: !g.dirty || !!g.problems?.length || calling(g, 'apply editor') }) : null,
         btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') })),
       problems,
       g.legacy && g.dirty ? h('div', { class: 'gv-problems small faint' }, ic('info'), h('span', null, T('Writing moves ci/ci.yml to version 3 (tracks); its comments are replaced by the standard header.', 'L’écriture passe ci/ci.yml en version 3 (pistes) ; ses commentaires sont remplacés par l’en-tête standard.'))) : null,
-      h('div', { class: 'gv-body' }, g.nodes.length ? svg : h('div', { class: 'empty' }, ic('flow'), h('h3', null, g.legacyVersion ? T('Version ', 'Version ') + g.legacyVersion + T(' is no longer read', ' n’est plus lue') : T('Nothing to draw', 'Rien à dessiner')), ...(g.notes || []).map(x => h('p', null, x)), g.legacyVersion && g.editor ? btn(T('Upgrade to version 3', 'Passer en version 3'), () => graphCall(g, 'upgrade'), { kind: 'primary', icon: 'wand' }) : null), side),
-      editable ? h('div', { class: 'gv-foot small faint' }, T('Click a step to edit it, a frame to add a step or lanes; drag a check into another frame to move it; Delete removes the selected step.', 'Cliquez une étape pour la modifier, un cadre pour ajouter une étape ou des voies ; glissez un contrôle dans un autre cadre pour le déplacer ; Suppr retire l’étape choisie.')) : null);
-    if (!g.fitted && g.nodes.length) { g.fitted = true; queueMicrotask(fit); }
+      bar,
+      h('div', { class: 'gv-body' }, g.nodes.length ? h('div', { class: 'gv-stage-area' }, svg, map) : h('div', { class: 'empty' }, ic('flow'), h('h3', null, g.legacyVersion ? T('Version ', 'Version ') + g.legacyVersion + T(' is no longer read', ' n’est plus lue') : T('Nothing to draw', 'Rien à dessiner')), ...(g.notes || []).map(x => h('p', null, x)), g.legacyVersion && g.editor ? btn(T('Upgrade to version 3', 'Passer en version 3'), () => graphCall(g, 'upgrade'), { kind: 'primary', icon: 'wand' }) : null), side),
+      editable ? h('div', { class: 'gv-foot small faint' }, T('Click a step to edit it, a frame to add a step or lanes; drag a check into another frame to move it; Delete removes the selected step. Click a link to follow it; arrows move, F brings close, 0 shows everything, Esc lets go.', 'Cliquez une étape pour la modifier, un cadre pour ajouter une étape ou des voies ; glissez un contrôle dans un autre cadre pour le déplacer ; Suppr retire l’étape choisie. Cliquez un lien pour le suivre ; les flèches déplacent, F approche, 0 montre tout, Échap relâche.')) : null);
+    light(target());
+    queueMicrotask(() => {
+      if (!g.nodes.length) return;
+      if (!g.fitted) { g.fitted = true; fit(); } else if (g.focusNext) focus(); else if (g.keys) reveal(boundsOfTarget()); else apply();
+      if (g.keys) svg.focus({ preventScroll: true });
+      if (g.searching) { const q = document.querySelector('.gv-search'); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+      g.keys = g.focusNext = g.searching = false;
+    });
     return wrap;
   }
 
@@ -1725,7 +1854,7 @@
             if (!m.error && v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
             if (m.error || v?.kind !== 'graph' || v.repo !== g.repo) { render(); break; }
           }
-          const keep = { calls: g.calls, busy: g.busy, pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null };
+          const keep = { calls: g.calls, busy: g.busy, pos: g.pos, zoom: g.zoom, pan: g.pan, fitted: true, undo: m.command === 'graph' || v.saved ? [] : g.undo, pick: v.nodes.some(n => n.id === g.pick) ? g.pick : null, pickGroup: v.groups.some(x => x.id === g.pickGroup) ? g.pickGroup : null, folded: g.folded, hideSkipped: g.hideSkipped, zone: g.zone, q: g.q };
           S.graph = { ...v, ...keep, source: g.source, base: v.pos || {}, pos: { ...(v.pos || {}), ...keep.pos } };
           if (v.saved) toast(T('ci/ci.yml written: generate the pipeline to apply it.', 'ci/ci.yml écrit : générez le pipeline pour l’appliquer.'), 'ok');
           render();

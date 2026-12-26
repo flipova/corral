@@ -154,6 +154,145 @@ const CorralGraph = (() => {
     const last = pts[pts.length - 1];
     return d + ` L${last[0]},${last[1]}`;
   }
+  /**
+   * The layout of a pipeline: jobs (the labelled groups, each a chain of steps) placed as a text is, level after level
+   * from left to right, on as many rows as the window asks for; the jobs of one level, which run side by side, are
+   * stacked. A wire goes from job to job, through room kept free for it: the gap between two columns, or the channel
+   * under a row when the next level starts a new one. Wires that go to the same places share one line, so nothing
+   * crosses and nothing runs over a job. Transitive links (a → c beside a → b → c) are left out: the order says them.
+   *
+   * folded: ids of the jobs shown as one card; hideSkipped: skipped steps left out (a job keeps at least its own).
+   * width, height: the room there is; the wrapping that gives the largest scale is kept.
+   * Returns { pos, jobs: [{ id, label, x, y, w, h, frame, folded, steps, count, level }], wires: [{ id, from, to, kind,
+   * d, points }], cards: { id: { label, sub, job } }, width, height }. from and to are step ids (kind step) or job ids.
+   */
+  const FLOW = { W: 150, H: 40, GX: 30, GY: 24, PAD: 14, HEAD: 24, JY: 14, GAP: 40, ROW: 48, LANE: 8 };
+  function flow({ nodes, edges, groups }, { folded = new Set(), hideSkipped = false, width = 1200, height = 700 } = {}) {
+    const { W, H, GX, GY, PAD, HEAD, JY, GAP, ROW, LANE } = FLOW;
+    const of = new Map(nodes.map(n => [n.id, n.group]));
+    const jobs = groups.map(g => ({ id: g.id, label: g.label, frame: !!g.label, all: nodes.filter(n => n.group === g.id) })).filter(j => j.all.length);
+    const byId = new Map(jobs.map(j => [j.id, j]));
+    const cards = {};
+    for (const j of jobs) {
+      const inside = edges.filter(([a, b]) => of.get(a) === j.id && of.get(b) === j.id);
+      const rank = layers(j.all.map(n => n.id), inside, { sweeps: 0 }).layer;
+      j.all = j.all.map((n, i) => [n, i]).sort((a, b) => rank[a[0].id] - rank[b[0].id] || a[1] - b[1]).map(x => x[0]);
+      const kept = hideSkipped ? j.all.filter(n => n.kind !== 'skip') : j.all;
+      const shown = kept.length ? kept : j.all;
+      j.count = j.all.length; j.hidden = j.all.length - shown.length;
+      j.folded = j.frame && j.all.length > 1 && folded.has(j.id);
+      if (j.folded) { const id = 'fold/' + j.id; cards[id] = { job: j.id, count: j.count, sub: j.all[0].label + ' → ' + j.all[j.all.length - 1].label }; j.steps = [id]; } else j.steps = shown.map(n => n.id);
+    }
+    // links from job to job, without the ones the order already says
+    const next = new Map(jobs.map(j => [j.id, new Set()]));
+    for (const [a, b] of edges) { const x = of.get(a), y = of.get(b); if (x !== y && next.has(x) && next.has(y)) next.get(x).add(y); }
+    const reach = (from, to, skip) => { const seen = new Set([from]), todo = [from]; while (todo.length) { const x = todo.pop(); for (const y of next.get(x)) { if (x === from && y === skip) continue; if (y === to) return true; if (!seen.has(y)) { seen.add(y); todo.push(y); } } } return false; };
+    const links = [...next].flatMap(([a, l]) => [...l].filter(b => !reach(a, b, b)).map(b => [a, b]));
+    const { layer } = layers(jobs.map(j => j.id), links, { sweeps: 0 });
+    // a link over several levels goes through a slot of each level it passes
+    const cols = [], hops = [];
+    for (const j of jobs) (cols[layer[j.id]] ||= []).push(j.id);
+    const chains = links.map(([a, b]) => { const path = [a]; for (let l = layer[a] + 1; l < layer[b]; l++) { const id = '~' + a + '>' + b + '@' + l; (cols[l] ||= []).push(id); path.push(id); } path.push(b); for (let i = 1; i < path.length; i++) hops.push([path[i - 1], path[i]]); return { from: a, to: b, path }; });
+    const into = id => hops.filter(h => h[1] === id).map(h => h[0]), outof = id => hops.filter(h => h[0] === id).map(h => h[1]);
+    for (let s = 0; s < 8; s++) {
+      const order = s % 2 ? [...cols.keys()].reverse() : [...cols.keys()];
+      for (const l of order) {
+        const at = new Map(cols.flatMap(c => c.map((id, i) => [id, i - (c.length - 1) / 2])));
+        const mean = id => { const n = s % 2 ? outof(id) : into(id); return n.length ? n.reduce((x, y) => x + at.get(y), 0) / n.length : at.get(id); };
+        const m = new Map(cols[l].map(id => [id, mean(id)]));
+        cols[l] = cols[l].map((id, i) => [id, i]).sort((a, b) => m.get(a[0]) - m.get(b[0]) || a[1] - b[1]).map(x => x[0]);
+      }
+    }
+    // the bundles between two levels: the targets fed by the very same jobs share one line
+    const bundles = cols.map((c, l) => { const by = new Map(); if (l) for (const id of c) { const from = into(id); if (from.length) { const k = from.slice().sort().join('\n'); (by.get(k) || by.set(k, { from, to: [] }).get(k)).to.push(id); } } return [...by.values()]; });
+    const size = (id, per) => { const j = byId.get(id); if (!j) return [0, 10]; if (!j.frame) return [W, H]; const n = j.steps.length, p = per.get(id) || per.all, c = Math.min(n, p), lines = Math.ceil(n / p); return [c * W + (c - 1) * GX + PAD * 2, HEAD + lines * H + (lines - 1) * GY + PAD]; };
+    const most = Math.max(1, ...jobs.map(j => j.steps.length));
+    const plan = (per, limit) => {
+      const col = cols.map((c, l) => { const s = c.map(id => size(id, per)); return { ids: c, sizes: s, w: Math.max(...s.map(x => x[0])), h: s.reduce((n, x) => n + x[1], 0) + (c.length - 1) * JY, gap: GAP + Math.max(0, bundles[l].length - 1) * LANE }; });
+      const rows = []; let row = null;
+      for (const c of col) { if (!row || (row.cols.length && row.w + c.gap + c.w > limit)) rows.push(row = { cols: [], w: 0, h: 0 }); row.w += (row.cols.length ? c.gap : 0) + c.w; row.h = Math.max(row.h, c.h); row.cols.push(c); }
+      const turns = rows.slice(1).map(r => ROW + Math.max(0, bundles[cols.indexOf(r.cols[0].ids)].length - 1) * LANE);
+      return { rows, turns, w: Math.max(...rows.map(r => r.w)) + (rows.length > 1 ? 60 : 0), h: rows.reduce((n, r) => n + r.h, 0) + turns.reduce((a, b) => a + b, 0) };
+    };
+    /** Steps per line, for every job (`all`) and for the ones that take more. */
+    const perLine = (all, own = []) => Object.assign(new Map(own), { all });
+    const tryAll = (per, best) => {
+      const w = plan(per, Infinity).rows[0].cols;
+      const limits = new Set([Infinity]);
+      for (let i = 0; i < w.length; i++) { let n = 0; for (let k = i; k < w.length; k++) { n += (k > i ? w[k].gap : 0) + w[k].w; limits.add(n); } }
+      const lines = jobs.reduce((n, j) => n + Math.ceil(j.steps.length / (per.get(j.id) || per.all)) - 1, 0);
+      for (const limit of limits) {
+        const p = plan(per, limit);
+        // the largest scale wins; for nearly the same one, fewer turns of the eye
+        const score = Math.min(1.25, width / p.w, height / p.h) * (1 - 0.015 * (p.rows.length - 1) - 0.01 * lines);
+        if (!best || score > best.score + 1e-9) best = { ...p, per, score };
+      }
+      return best;
+    };
+    let best = null;
+    for (let n = 1; n <= most; n++) best = tryAll(perLine(n), best);
+    // a job takes a longer line when there is room for it
+    for (const j of jobs) for (let n = j.steps.length; n > best.per.all; n--) { const b = tryAll(perLine(best.per.all, [...best.per, [j.id, n]]), best); if (b !== best) { best = b; break; } }
+    const box = new Map(), pos = {}, rowOf = new Map();
+    let y = 0;
+    best.rows.forEach((r, ri) => {
+      let x = 0;
+      r.y = y;
+      r.cols.forEach((c, ci) => {
+        if (ci) x += c.gap;
+        c.x = x; let cy = y + (r.h - c.h) / 2;
+        c.ids.forEach((id, i) => { const [w, h] = c.sizes[i]; box.set(id, { x, y: cy, w: byId.has(id) ? w : c.w, h }); rowOf.set(id, ri); cy += h + JY; });
+        x += c.w;
+      });
+      r.right = x;
+      y += r.h + (best.turns[ri] || 0);
+    });
+    const wires = [];
+    const put = (id, from, to, kind, points) => { const p = points.filter((q, i) => i === 0 || Math.abs(q[0] - points[i - 1][0]) > .5 || Math.abs(q[1] - points[i - 1][1]) > .5); const clean = p.filter((q, i) => i === 0 || i === p.length - 1 || !((p[i - 1][0] === q[0] && p[i + 1][0] === q[0]) || (p[i - 1][1] === q[1] && p[i + 1][1] === q[1]))); wires.push({ id, from, to, kind, points: clean, d: rounded(clean, 8) }); };
+    for (const j of jobs) {
+      const b = box.get(j.id); Object.assign(j, b, { level: layer[j.id] });
+      const line = best.per.get(j.id) || best.per.all;
+      j.steps.forEach((id, i) => { pos[id] = j.frame ? [b.x + PAD + (i % line) * (W + GX), b.y + HEAD + Math.floor(i / line) * (H + GY)] : [b.x, b.y]; });
+      for (let i = 1; i < j.steps.length; i++) {
+        const [x1, y1] = pos[j.steps[i - 1]], [x2, y2] = pos[j.steps[i]], a = [x1 + W, y1 + H / 2], z = [x2, y2 + H / 2];
+        put(j.steps[i - 1] + '>' + j.steps[i], j.steps[i - 1], j.steps[i], 'step', y1 === y2 ? [a, z] : [a, [a[0] + 7, a[1]], [a[0] + 7, y1 + H + GY / 2], [z[0] - 7, y1 + H + GY / 2], [z[0] - 7, z[1]], z]);
+      }
+    }
+    // each hop: out of the job, along the line of its bundle, into the next one
+    const run = new Map();
+    cols.forEach((c, l) => bundles[l].forEach((bu, k) => {
+      const ri = rowOf.get(c[0]), r = best.rows[ri], turn = r.cols[0].ids === c;
+      for (const from of bu.from) {
+        const mine = bundles[l].filter(o => o.from.includes(from)), shift = (mine.indexOf(bu) - (mine.length - 1) / 2) * LANE;
+        const a = box.get(from), start = [a.x + a.w, a.y + a.h / 2 + shift];
+        for (const to of bu.to) {
+          const z = box.get(to), end = [z.x, z.y + z.h / 2];
+          if (turn && l) { const up = best.rows[ri - 1], right = up.right + 16 + k * LANE, ch = up.y + up.h + best.turns[ri - 1] / 2 + (k - (bundles[l].length - 1) / 2) * LANE, left = -24 - k * LANE; run.set(from + '>' + to, [start, [right, start[1]], [right, ch], [left, ch], [left, end[1]], end]); } else { const bx = box.get(c[0]).x - 20 - (bundles[l].length - 1 - k) * LANE; run.set(from + '>' + to, [start, [bx, start[1]], [bx, end[1]], end]); }
+        }
+      }
+    }));
+    for (const c of chains) put(c.from + '>' + c.to, c.from, c.to, 'job', c.path.slice(1).flatMap((id, i) => run.get(c.path[i] + '>' + id)));
+    return { pos, jobs: jobs.map(({ all, ...j }) => ({ ...j, members: all.map(n => n.id) })), wires, cards, width: best.w, height: best.h, rows: best.rows.length, per: best.per.all };
+  }
+  /** What is wrong in a drawing: { crossings, over }: wires that cut each other, wires that run over a box that is not theirs. */
+  function faults(wires, boxes) {
+    const seg = wires.flatMap((w, i) => w.points.slice(1).map((p, k) => ({ i, w, a: w.points[k], b: p, v: w.points[k][0] === p[0] })));
+    const crossings = [], over = [], linked = new Set(wires.map(w => w.from + '\n' + w.to));
+    for (let i = 0; i < seg.length; i++) for (let j = i + 1; j < seg.length; j++) {
+      const s = seg[i], t = seg[j];
+      if (s.i === t.i || s.v === t.v) continue;
+      const v = s.v ? s : t, h = s.v ? t : s, x = v.a[0], y = h.a[1];
+      // a real cut: both go on beyond the point (a branch leaving a shared line is not one, nor the line shared by jobs
+      // that all feed the same ones)
+      if (x > Math.min(h.a[0], h.b[0]) + 1 && x < Math.max(h.a[0], h.b[0]) - 1 && y > Math.min(v.a[1], v.b[1]) + 1 && y < Math.max(v.a[1], v.b[1]) - 1 && s.w.from !== t.w.from && s.w.to !== t.w.to && !(linked.has(s.w.from + '\n' + t.w.to) && linked.has(t.w.from + '\n' + s.w.to))) crossings.push([s.w.id, t.w.id]);
+    }
+    for (const s of seg) for (const b of boxes) {
+      if (b.id === s.w.from || b.id === s.w.to) continue;
+      const [x0, x1] = [Math.min(s.a[0], s.b[0]), Math.max(s.a[0], s.b[0])], [y0, y1] = [Math.min(s.a[1], s.b[1]), Math.max(s.a[1], s.b[1])];
+      if (x1 > b.x + 1 && x0 < b.x + b.w - 1 && y1 > b.y + 1 && y0 < b.y + b.h - 1) over.push([s.w.id, b.id]);
+    }
+    return { crossings, over };
+  }
   /** How many pairs of straight segments cross: what the tests use to compare layouts. */
   function crossings(edges, at) {
     let n = 0;
@@ -166,6 +305,6 @@ const CorralGraph = (() => {
     }
     return n;
   }
-  return { reads, labels, order, template, ready, normalize, batch, readOnlyCommand, layers, ports, route, through, rounded, crossings };
+  return { reads, labels, order, template, ready, normalize, batch, readOnlyCommand, layers, ports, route, through, rounded, crossings, flow, faults, FLOW };
 })();
 if (typeof module !== 'undefined') module.exports = CorralGraph;

@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 3.4.1
 
+- The pipeline graph: jobs in reading order, on as many rows as the window asks for, and no link over another nor over a step. A click on a step, a job, a link or a zone lights it with what it touches; F brings it close. Search, folded jobs, hidden skipped steps, small map, arrow keys. The version graphs have the same focus.
 - `corral env scan`: the keys the code reads, in every language, and where; plugins have the same search (`corral.code.usage`). *Vault and forge* 2.5 uses it to say where a key of the forge serves.
 - Corral is a repository of the fleet like the others: the card **Public version of Corral**, the alignment with a `corral/` folder of the starter folder, `corral public` and `corral.publicAlign` are gone. `CORRAL_PUBLIC_REPO` and `CORRAL_PUBLIC_SOURCE` no longer do anything (`corral env clean` takes them out).
 
