@@ -125,7 +125,9 @@ async function buildSitePlan(root, { sources, engineId, repository, siteUrl, lan
       throw error;
     });
     if (current === content) continue;
-    if (current !== null && (!Object.hasOwn(site.generated, file) || marker.exec(current)?.[1] !== engineId)) {
+    // JSON carries no comment, so no mark: for i18n.generated.json its name says it is generated.
+    const ours = file.endsWith('.generated.json') || marker.exec(current || '')?.[1] === engineId;
+    if (current !== null && (!Object.hasOwn(site.generated, file) || !ours)) {
       preserved.push(name);
       continue;
     }
