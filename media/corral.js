@@ -1407,6 +1407,18 @@
     const callId = begin(tv, key); render();
     post('plugin:call', { id: tv.source, command: a.command, callId, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
   }
+  // A table can ask to be read again: `every` seconds (30 at least), with the command of `again`, while its tab is in
+  // view and nobody is choosing or typing in it. Hidden, it stops; shown again, it reads at once when it is late.
+  const again = () => {
+    const tv = S.table;
+    if (!tv?.every || !tv.again?.command || document.visibilityState !== 'visible') return;
+    tv.readAt ||= Date.now();
+    if (Date.now() - tv.readAt < Math.max(30, Number(tv.every) || 0) * 1000 || tv.busy || tv.sel?.size || document.querySelector('.overlay') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
+    tv.readAt = Date.now();
+    tableAction(tv, { label: tv.title, command: tv.again.command, args: tv.again.args });
+  };
+  setInterval(again, 5000);
+  document.addEventListener('visibilitychange', again);
   // A filtered-selection view only keeps rows that the user can currently see.
   // Existing table plugins keep their cross-filter selection behaviour.
   function tableSelection(tv, shown) {
