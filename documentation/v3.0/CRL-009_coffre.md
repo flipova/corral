@@ -77,10 +77,12 @@ Le tableau **Coffre et forge** (plugin *vault-drift* ; écran Coffre, à côté 
 | missing on the forge (manque sur la forge) | **Publish** |
 | not at its level, different value (pas à son niveau, valeur différente) | **Publish**, puis supprimer l'autre copie |
 | not in the vault (absente du coffre) | **Copy to the vault** : une variable avec sa valeur, un secret recollé |
-| read by no pipeline (lue par aucun pipeline) | le coffre garde la valeur : la copie sur la forge peut partir |
+| not read by the pipelines (pas lue par les pipelines) | regarder la colonne **In the code** : utilisée, la garder ; trouvée nulle part, elle peut partir |
 | read by the pipeline (lue par le pipeline) | posée sur la forge même (`CORRAL_RUNS_ON`) : la garder |
 | duplicate, unused environment (doublon, environnement inutilisé) | la ligne dit quelle copie est lue ; l'autre peut partir |
 | extra on the forge (en trop) | inconnue du coffre et des workflows : vérifier, puis supprimer |
+
+**In the code** vient d'une recherche dans les clones de toute la flotte, quel que soit le langage : le fichier et la ligne qui lisent la clé, dans ce dépôt ou dans un autre, ou ses réglages, tests ou documents. Une clé n'est candidate au nettoyage que si elle n'a été trouvée nulle part, tous les dépôts activés étant clonés, et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
 
 **Delete selected candidates** ne prend que ce qui peut partir sans perte : un secret dont la valeur n'est pas dans le coffre reste, car une forge ne rend jamais un secret.
 

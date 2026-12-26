@@ -23,7 +23,7 @@ C'est voulu : il est géré par git, mais c'est le dossier de la flotte, pas un 
 <!-- corral:section:start id="s05" type="section" title="La forge a des secrets que Corral ne liste pas" order="5" after="s04" -->
 ## La forge a des secrets que Corral ne liste pas
 
-**Coffre et forge** liste chaque clé du dépôt, de ses environnements et de Dependabot (*vault-drift* 2.4 et suivants ; avant, une clé connue du coffre mais lue par aucun workflow était omise). *Read by no pipeline* veut dire que la copie ne sert à rien : elle vient en général d'une version de Corral d'avant 3.2.16, qui envoyait tout le coffre. Le coffre garde la valeur, la copie peut être supprimée.
+**Coffre et forge** liste chaque clé du dépôt, de ses environnements et de Dependabot (*vault-drift* 2.4 et suivants ; avant, une clé connue du coffre mais lue par aucun workflow était omise). *Not read by the pipelines* veut dire qu'aucun workflow ne nomme la clé : le code peut s'en servir. La colonne **In the code** donne le fichier et la ligne ; le nettoyage ne prend qu'une clé trouvée nulle part dans la flotte. Beaucoup de ces copies viennent d'une version de Corral d'avant 3.2.16, qui envoyait tout le coffre.
 <!-- corral:section:end id="s05" -->
 
 <!-- corral:section:start id="s06" type="section" title="Publier laisse des clés de côté" order="6" after="s05" -->

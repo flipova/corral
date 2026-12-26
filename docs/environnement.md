@@ -49,6 +49,12 @@ A starter folder without `corral.env` gets one once the account of the forge is 
 | `CORRAL_WORKSPACE` | folder of the clones, relative to the starter folder (default: its parent) |
 | `CORRAL_VAULT_KEY` | passphrase of the vault, read from the system environment only |
 
+## Which keys the code reads
+
+`corral env scan` (`--repo <name>` for one repository) searches the code of the clones: every key it reads, with the file and the line, and whether the vault has it when it is open; then the keys of the vault found neither in the code nor in the pipelines. It knows the ways of each language (`process.env.X`, `import.meta.env.X`, `Deno.env.get("X")`, `os.getenv`, `os.Getenv`, `env::var`, `ENV["X"]`, `${X}` in a compose file, `env(X)` in `config.toml`…) and the helpers of a project (`requireEnv("X")`). Nothing is run and nothing is sent: it is a `git grep`, so what git ignores stays out.
+
+A name built while the program runs cannot be found. When its start is written (`` `VITE_${name}` ``), the start is given; otherwise the place is, so that you can look.
+
 ## As commands
 
 ```

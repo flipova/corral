@@ -18,6 +18,7 @@ const { spawn } = require('node:child_process');
 const starter = require('./core/starter.cjs');
 const newstarter = require('./core/newstarter.cjs');
 const envfile = require('./core/envfile.cjs');
+const envscan = require('./core/envscan.cjs');
 const vaultfile = require('./core/vaultfile.cjs');
 const conformity = require('./core/conformity.cjs');
 const ecosystem = require('./core/ecosystem.cjs');
@@ -243,6 +244,22 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   let lastFetch = 0;
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('corral.fetchMinutes')) scheduleFetch(); }), { dispose: () => clearInterval(fetchTimer) });
   scheduleFetch();
+
+  /** git grep of core/envscan.cjs: exit code 1 is "nothing found". */
+  const grep = (dir, args, input) => runProcess(gitPath(), args, { cwd: dir, timeout: 60000, ...(input === undefined ? {} : { input }) }).catch(e => { if (e.exitCode === 1) return ''; throw e; });
+  /** Where the code of every cloned repository uses these keys, one search per clone; a clone that cannot be searched is named. */
+  async function codeUsage(keys) {
+    const usage = Object.fromEntries(keys.map(k => [k, []])), computed = {}, failed = [], searched = [];
+    await pool((await pluginFleet()).filter(r => r.cloned), 4, async r => {
+      try {
+        const [found, unknown] = await Promise.all([envscan.usage(grep, r.dir, keys), envscan.computed(grep, r.dir)]);
+        if (unknown.length) computed[r.name] = unknown.slice(0, 5);
+        for (const [k, rows] of Object.entries(found)) for (const x of rows) usage[k].push({ repo: r.name, ...x });
+        searched.push(r.name);
+      } catch (e) { failed.push({ repo: r.name, why: e.message }); }
+    });
+    return { usage, computed, searched, failed };
+  }
 
   // Plugin lookups need clone locations, without refreshing Git status or the sidebar.
   async function pluginFleet() {
@@ -829,6 +846,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       readFile: async ({ file }) => { const f = inWorkspace(file); const st = await fs.stat(f); if (st.size > 2 * 1024 * 1024) throw Error('readFile: file too large'); return fs.readFile(f, 'utf8'); },
       list: async ({ dir }) => (await fs.readdir(inWorkspace(dir), { withFileTypes: true })).map(e => e.name + (e.isDirectory() ? '/' : '')).map(n => n.replace(/\/$/, '')),
       writeFile: async ({ file, text }) => { const f = inWorkspace(file); if (!await confirm(name + t(' wants to write ', ' veut écrire ') + path.relative(where.workspace, f), String(text).slice(0, 600), t('Write', 'Écrire'))) return false; await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, String(text)); return true; },
+      codeUsage: async ({ keys }) => codeUsage((Array.isArray(keys) ? keys : []).map(String).slice(0, 3000)),
       connector: async ({ id, action, args }) => connectorRun(String(id), String(action), args || {}, x => out(x, 'dim')),
       whereToGet: ({ kind, key }) => whereToGet(String(kind), String(key), { lang: lang(), host: forgeCache.value?.host }),
       offerLink: ({ url, label }) => { const u = String(url || ''); if (!/^https:\/\//.test(u)) return false; void vscode.window.showInformationMessage(name + ' · ' + String(label || u), t('Open', 'Ouvrir')).then(x => { if (x) void vscode.env.openExternal(vscode.Uri.parse(u)); }); return true; },
@@ -1943,6 +1961,37 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(done.size + t(' key(s) taken out of corral.env; the former file: ', ' clé(s) retirée(s) de corral.env ; l’ancien fichier : ') + backup, 'ok');
       await record?.('corral.env cleaned: ' + done.size + ' key(s)');
       await push(false);
+    },
+    /** corral env scan: the keys the code reads, where, and whether the vault has them; then the keys of the vault found nowhere. */
+    async envScan(a, { out }) {
+      needStarter();
+      const targets = (await pluginFleet()).filter(r => r.cloned && (a.flags.repo ? r.name === a.flags.repo : r.enabled));
+      if (!targets.length) throw Error(a.flags.repo ? a.flags.repo + t(': not cloned', ' : pas cloné') : t('No cloned repository.', 'Aucun dépôt cloné.'));
+      const inventory = session ? vaultfile.inventory(session.payload) : null;
+      if (!inventory) out(t('The vault is locked: what it holds is not compared (corral vault unlocks it).', 'Le coffre est verrouillé : son contenu n’est pas comparé (corral vault l’ouvre).'), 'dim');
+      const holds = (repo, key) => [repo, 'shared'].map(s => inventory?.find(x => x.scope === s)?.keys.find(k => k.key === key)).find(Boolean);
+      const at = x => x.file + ':' + x.line;
+      for (const r of targets) {
+        const s = await envscan.scan(grep, r.dir);
+        const own = inventory?.find(x => x.scope === r.name)?.keys.map(k => k.key) || [];
+        const names = Object.keys(s.keys).sort();
+        if (!names.length && !own.length) continue;
+        out(r.name + ' · ' + names.length + t(' key(s) read by the code', ' clé(s) lue(s) par le code'), 'head');
+        for (const k of names) {
+          const v = holds(r.name, k);
+          const envs = v ? ['dev', 'staging', 'prod'].filter(e => v.envs?.includes(e)).join(', ') || t('empty', 'vide') : t('not in the vault', 'absente du coffre');
+          out('  ' + k.padEnd(34) + ' ' + at(s.keys[k][0]) + (s.keys[k].length > 1 ? ' (+' + (s.keys[k].length - 1) + ')' : '') + (inventory ? '  · ' + envs : ''), !inventory || v ? 'info' : 'warn');
+        }
+        for (const p of s.prefixes) out('  ' + p.prefix + '…' + t('  name built in ', '  nom construit dans ') + at(p), 'dim');
+        if (s.computed.length) out(t('  names that cannot be known, read in ', '  noms impossibles à connaître, lus dans ') + s.computed.slice(0, 5).map(at).join(', '), 'dim');
+        const rest = own.filter(k => !s.keys[k]);
+        if (rest.length) {
+          const u = await envscan.usage(grep, r.dir, rest);
+          const plan = {}; for (const e of ['staging', 'prod']) for (const x of (await vaultPlanOf(r.name, e).catch(() => ({ entries: [] }))).entries) if (x.referenced) plan[x.key] = true;
+          const none = rest.filter(k => !u[k].length && !plan[k]);
+          if (none.length) out(t('  in the vault, found neither in the code nor in the pipelines: ', '  dans le coffre, trouvées ni dans le code ni dans les pipelines : ') + none.join(', '), 'warn');
+        }
+      }
     },
     /** Fills corral.env with what nothing else holds (the owner, from the forge account); never overwrites. */
     async envDetect(_a, { out }) {

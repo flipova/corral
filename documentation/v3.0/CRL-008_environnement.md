@@ -57,7 +57,15 @@ Un dossier de départ sans `corral.env` en reçoit un dès que le compte de la f
 Les descriptions des clés sont en anglais.
 <!-- corral:section:end id="s05" -->
 
-<!-- corral:section:start id="s06" type="section" title="En commandes" order="6" after="s05" -->
+<!-- corral:section:start id="s06" type="section" title="Quelles clés lit le code" order="6" after="s05" -->
+## Quelles clés lit le code
+
+`corral env scan` (`--repo <nom>` pour un seul dépôt) cherche dans le code des clones : chaque clé lue, avec le fichier et la ligne, et si le coffre l'a quand il est ouvert ; puis les clés du coffre trouvées ni dans le code ni dans les pipelines. Il connaît les façons de chaque langage (`process.env.X`, `import.meta.env.X`, `Deno.env.get("X")`, `os.getenv`, `os.Getenv`, `env::var`, `ENV["X"]`, `${X}` dans un fichier compose, `env(X)` dans `config.toml`…) et les fonctions propres à un projet (`requireEnv("X")`). Rien n'est lancé ni envoyé : c'est un `git grep`, ce que git ignore reste dehors.
+
+Un nom construit pendant l'exécution ne peut pas être trouvé. Quand son début est écrit (`` `VITE_${name}` ``), ce début est donné ; sinon c'est l'endroit, pour que vous puissiez regarder.
+<!-- corral:section:end id="s06" -->
+
+<!-- corral:section:start id="s07" type="section" title="En commandes" order="7" after="s06" -->
 ## En commandes
 
 ```
@@ -69,4 +77,4 @@ corral env unset CORRAL_LICENSE
 corral env clean             # ce qui y est pour rien, montré d'abord
 corral env edit
 ```
-<!-- corral:section:end id="s06" -->
+<!-- corral:section:end id="s07" -->

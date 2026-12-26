@@ -16,7 +16,7 @@ On purpose: git manages it, but it is the folder of the fleet, not a repository 
 
 ## The forge has secrets that Corral does not list
 
-**Vault and forge** lists every key of the repository, of its environments and of Dependabot (*vault-drift* 2.4 and later; before, a key known to the vault but read by no workflow was left out). *Read by no pipeline* means the copy serves nothing: it usually comes from a version of Corral before 3.2.16, which sent the whole vault. The vault keeps the value, the copy can be deleted.
+**Vault and forge** lists every key of the repository, of its environments and of Dependabot (*vault-drift* 2.4 and later; before, a key known to the vault but read by no workflow was left out). *Not read by the pipelines* means that no workflow names the key: the code may use it. The column **In the code** gives the file and the line; the cleaning only takes a key found nowhere in the fleet. Many of these copies come from a version of Corral before 3.2.16, which sent the whole vault.
 
 ## Publish leaves keys out
 
