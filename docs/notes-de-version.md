@@ -1,0 +1,40 @@
+# Release notes
+
+The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
+
+## 3.5.0
+
+- **Start from scratch**: a workspace set up without any starter folder, neither on the computer nor on a forge. Folder, forge, organization, starter folder, its private repository, then the repositories of the fleet. `corral new-workspace`, `corral starter publish`, `corral repos pick`.
+- The home screen has two more steps: the starter folder on the forge, the repositories listed.
+- Publish says which keys of the vault it does not send, because no workflow reads them. A variable read in an `if:` of a workflow is seen, and the optional variables of the pipeline are no longer said to be missing.
+- *Vault and forge* 2.4: every key of the forge has a line; `CORRAL_RUNS_ON` is no longer called extra.
+- Documentation: settings checklist, questions, release notes; the English pages of the site are in English throughout; the command reference is written from the commands.
+
+## 3.4.0
+
+- GitHub, GitHub Enterprise, GitLab, Gitea and Forgejo at the same level: pipelines, runners, releases, vault, conformity.
+- The value of an environment on Gitea and Forgejo: `KEY__STAGING`, `KEY__PRODUCTION`.
+
+## 3.3
+
+- **Hotfix**: an urgent commit straight to the default branch, without force.
+- One place per setting: `corral env clean`, organization and host read from the git remote.
+- Installed environments kept from one pipeline to the next, packages updated by channel, `ci/CI.md` with the graph of its jobs.
+- Public version of Corral aligned both ways.
+- `supabase-deploy` reaches the database through the session pooler, without IPv6.
+
+## 3.2
+
+- Work accounts and organization of each forge, with the *work-accounts* and *organization-studio* plugins.
+- **On GitHub, Publish sends only the keys the workflows read** (3.2.16). The copies sent before stay on the forge until you delete them: *Vault and forge* shows them.
+- Existing local folders adopted without overwriting files.
+- Safe preparation of a delivery: branch, pull request, checks, merge, cleanup.
+- One form for each `corral.*.json`, every key explained.
+- Every manifest follows the version of a release, whatever the language.
+
+## 3.0.0
+
+- The VS Code extension alone, in English and French, light and dark.
+- A fleet independent of the forge: GitHub, GitLab, Gitea, Forgejo, through their API.
+- Workspace set up from a URL; encrypted vault; conformity; documents; releases; plugins; assistant.
+- Simple mode: git of the open folders, without any file of Corral.

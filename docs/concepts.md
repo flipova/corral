@@ -20,7 +20,9 @@ workspace/                       the workspace: the clones go here
 
 The starter folder is managed by git (it is cloned, updated, published), but it never appears in the list of repositories: it is the folder of the fleet itself.
 
-**Set up from a URL** (home, or **Corral: Set up a workspace**): Corral asks for the URL of the starter repository, then the folder of the workspace; it clones the starter folder there, offers to clone the whole fleet next to it, writes the `.code-workspace` file and opens it.
+**Start from scratch** (home, or `corral new-workspace`) sets one up when there is none anywhere: see `docs/demarrage.md`.
+
+**I already have a starter repository (URL)** (home, or `corral init-workspace`): Corral asks for the URL of the starter repository, then the folder of the workspace; it clones the starter folder there, offers to clone the whole fleet next to it, writes the `.code-workspace` file and opens it.
 
 ## Two families of Corral files
 

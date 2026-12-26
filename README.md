@@ -32,7 +32,7 @@ Corral gives that full picture, and the means to act on the whole fleet from one
 - **Developer**: branches, pull requests, issues, pipelines and versions of each repository without leaving the editor; the secrets of the right environment injected to run a service locally.
 - **DevOps and security**: one place for CI contracts, runners, published secrets, branch and tag protection, credential scanning, dependency audit.
 - **Product and documentation**: documents kept up to date with the code, documentation consolidated by audience (team, customer, audit).
-- **Newcomer**: the URL of a starter repository is enough; Corral clones, configures and explains.
+- **Newcomer**: the URL of a starter repository is enough, and without one Corral starts from scratch; it clones, configures and explains.
 
 ### An example
 
@@ -47,7 +47,7 @@ What Corral does not do itself, a plugin can: the [corral.plugins library](https
 | | |
 |---|---|
 | **Where** | The Corral icon in the activity bar opens Corral in the center, in a tab (Ctrl+Alt+C), which can be moved to a separate window. |
-| **Guided** | The home screen shows the eight setup steps and the next action. The guided tour *Run your fleet with Corral* walks through it step by step. |
+| **Guided** | The home screen shows the ten setup steps and the next action. The guided tour *Run your fleet with Corral* walks through it step by step. |
 | **Keyboard** | Ctrl+K searches a screen, a repository or a command. Ctrl+\` opens the mini terminal at the bottom of each screen. |
 | **Command line** | Every action of the screens exists as a `corral …` command, in the panel or in a *Corral* VS Code terminal (Ctrl+Alt+T). |
 
@@ -67,7 +67,7 @@ What Corral does not do itself, a plugin can: the [corral.plugins library](https
 
 ## The starter folder
 
-**Extension installed alone**: **Set up from a URL** (home) clones your starter repository into the chosen folder, clones the fleet next to it, writes the `.code-workspace` file and opens it.
+**Nothing yet, neither here nor on a forge**: **Start from scratch** (home) asks for the folder, the forge and the organization, creates the starter folder, and can put it on the forge as a private repository. **Your team already has one**: **I already have a starter repository (URL)** clones it, clones the fleet next to it, writes the `.code-workspace` file and opens it.
 
 ```
 workspace/               ← the clones go here
@@ -79,7 +79,7 @@ workspace/               ← the clones go here
 └── flipova.api/
 ```
 
-Corral finds `repos.txt` in the open folders, their subfolders and their parents (setting `corral.starter` to force a path, variable `CORRAL_WORKSPACE` to move the clones). Without a starter folder, the home screen and the *Fleet* view offer to create one: `repos.txt` is written and the lines `corral.env`, `corral.vault`, `.corral/` are added to `.gitignore`.
+Corral finds `repos.txt` in the open folders, their subfolders and their parents (setting `corral.starter` to force a path, variable `CORRAL_WORKSPACE` to move the clones). `corral.env`, `corral.vault` and `.corral/` are in its `.gitignore` and never leave the computer.
 
 ## The screens
 
@@ -91,7 +91,7 @@ Corral finds `repos.txt` in the open folders, their subfolders and their parents
 - **Conformity**: a repositories × checks matrix (README, LICENSE, `.env` ignored and untracked, ENVIRONMENT.md, Dependabot, CODEOWNERS, CI contract, pipeline, pre-commit guard, up to date). Fixes go through a preview of each file. Details: `docs/conformite.md`.
 
 **Configuration**
-- **Environment**: the 61 known keys of `corral.env`, grouped, with their source, their default value and their help. Sensitive keys are typed hidden. Details: `docs/environnement.md`.
+- **Environment**: the known keys of `corral.env`, grouped, with their source, their default value and their help. Sensitive keys are typed hidden. Details: `docs/environnement.md`.
 - **Vault**: shared scope and per-repository scope, dev, staging and prod values, temporary display, copy, import of a `.env`, resolution of what a repository sees, running a command with the env injected, publishing to the CI of the forge (GitHub, GitLab, Gitea, Forgejo secrets and variables), `ENVIRONMENT.md`, backup, passphrase change. Details: `docs/coffre.md`.
 - **Style**: a form that dresses Corral with the themes, colors, fonts and logos of the assets pack (references, nothing is copied).
 - **Project files**: those of the starter folder (the whole fleet) and those of the current repository, checked, created from a template.
@@ -143,22 +143,33 @@ See `docs/securite.md`.
 
 ## Settings
 
-| Setting | Role |
-|---|---|
-| `corral.starter` | Folder that holds `repos.txt`. Empty: automatic search. |
-| `corral.vault.lockMinutes` | Minutes before the vault locks again (15 by default). |
-| `corral.gitPath`, `corral.githubCliPath` | Git and GitHub CLI executables (optional). |
-| `corral.workspaceRoot` | Additional folder of repositories. |
-| `corral.forgeTypes` | API family of a self-hosted forge whose host is not enough (github, gitlab, gitea, forgejo). |
-| `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | Routing and management of the runners. |
-| `corral.docsAssets`, `corral.docsLanguage` | Look and source language of the documentation. |
-| `corral.auditEndpoint` | HTTPS delivery endpoint of the audit log. |
+| Setting | Role | Default |
+|---|---|---|
+| `corral.mode` | `full` or `simple`; empty: asked at the start | asked |
+| `corral.starter` | folder of `repos.txt`, when Corral does not find it | automatic |
+| `corral.language` | `auto`, `en`, `fr` | `auto` |
+| `corral.theme`, `corral.style` | light or dark; style of the organization or of Corral | `auto`, `organization` |
+| `corral.fetchMinutes` | minutes between two quiet fetches of the fleet, `0`: never | `15` |
+| `corral.vault.lockMinutes` | minutes before the vault locks again | `15` |
+| `corral.gitPath`, `corral.githubCliPath` | where git and the GitHub CLI are | `git`, `gh` |
+| `corral.forgeTypes` | software of a self-hosted forge, by host | empty |
+| `corral.workspaceRoot` | another folder of repositories | empty |
+| `corral.pluginsFolder`, `corral.pluginsRepository` | where the library of plugins comes from | automatic, the public library |
+| `corral.pluginWindows` | tables of the plugins in tabs of their own | `true` |
+| `corral.skillFolders` | other folders of skills for the assistant | empty |
+| `corral.runnerLabels`, `corral.hostedRunnerLabel`, `corral.localRunnerUnits` | routing of the jobs, services of the runners on this computer | `corral`, `ubuntu-latest`, empty |
+| `corral.docsAssets`, `corral.docsLanguage` | look and source language of the documentation | automatic, `fr` |
+| `corral.auditEndpoint` | https address that receives the audit log | empty |
+| `corral.publicAlign` | public version of Corral kept level by itself | `auto` |
+
+What to set elsewhere (tokens, starter folder, variables and secrets of the forge): `docs/reglages.md`.
 
 ## Documentation
 
 The guides ship with the extension, in the `docs/` folder. The **Corral: Documentation** command opens them in the Markdown preview.
 
 - `docs/demarrage.md`: Getting started
+- `docs/reglages.md`: Settings checklist (computer, starter folder, forge, VS Code)
 - `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs, public version)
 - `docs/plugins.md`: Plugins (system, API, work environments)
 - `docs/assistant.md`: Assistant and skills
@@ -173,6 +184,8 @@ The guides ship with the extension, in the `docs/` folder. The **Corral: Documen
 - `docs/documents.md`: Documents and assets pack
 - `docs/migration.md`: Coming from the former CLI
 - `docs/securite.md`: Security principles
+- `docs/faq.md`: Questions and troubleshooting
+- `docs/notes-de-version.md`: Release notes
 
 ## Build and validate
 

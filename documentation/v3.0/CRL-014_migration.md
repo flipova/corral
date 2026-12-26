@@ -51,6 +51,5 @@ Corral 3 lit et écrit **les mêmes fichiers** que la CLI `corral` : `repos.txt`
 
 - Sur github.com, les écrans du dépôt (Source, Pull requests, Tickets, Pipelines, Versions…) utilisent encore GitHub CLI ; sur GitLab, Gitea, Forgejo et GitHub Enterprise, ils passent par l'API avec le jeton de la forge.
 
-- La traduction des descriptions des 59 clés de `corral.env` (en anglais, comme dans la CLI).
-- L'assistant conversationnel de l'ancienne GUI.
+- La traduction des descriptions des clés de `corral.env` (en anglais, comme dans la CLI).
 <!-- corral:section:end id="s05" -->

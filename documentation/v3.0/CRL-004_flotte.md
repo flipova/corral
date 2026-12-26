@@ -37,6 +37,16 @@ Corral réécrit le fichier ligne par ligne : commentaires, lignes vides et fins
 
 Les filtres (*À cloner*, *Modifiés*, *En retard*, *Désactivés*) et la recherche s'appliquent à la liste. Les **clones absents de repos.txt** (dossiers git du dossier parent non listés) s'ajoutent d'un clic.
 
+### Importer un dossier local
+
+Si `<espace de travail>/<dépôt>` existe déjà sans git, **Importer le dossier local** (ou **Ajouter**, **Créer sur la forge**, **Cloner ce qui manque**, `corral clone <nom>`) l'adopte sur place. Corral vérifie d'abord l'accès git à la forge ; si l'API répond que le dépôt n'existe pas, il propose d'en créer un, privé et vide. Une erreur de droits ou de réseau ne crée jamais rien.
+
+La liste des fichiers est montrée avant la confirmation ; votre `.gitignore` est respecté et les noms évidents de fichiers secrets sont refusés. Relisez la liste : ce n'est pas une recherche complète de secrets. Ensuite :
+
+- dépôt distant vide : le premier commit est publié et la branche suit origin ;
+- dépôt distant avec un historique : la branche par défaut et les fichiers distants restent, vos changements arrivent sur une nouvelle branche `corral/import-…`, à fusionner par une pull request ;
+- jamais d'envoi forcé, de remise à zéro des fichiers locaux ni de suppression à distance. Un fichier et un dossier du même nom, ou un dépôt imbriqué, est signalé.
+
 Retirer un dépôt de `repos.txt` ne supprime jamais son clone. Le dossier de départ n'est jamais listé comme un dépôt.
 
 Le menu de l'écran propose aussi **Écrire la version publique de Corral** (voir *concepts*) et **Mettre en place un autre espace de travail**.
@@ -52,6 +62,7 @@ corral repos off flipova.labs
 corral repos up flipova.api
 corral repos strays
 corral repos remote [--all] # les dépôts de la forge absents de repos.txt
+corral repos pick         # cocher les dépôts de la forge à ajouter
 corral bootstrap          # clone ce qui manque et écrit le fichier d'espace de travail
 corral fetch [--repo …]
 corral pull [--repo …]

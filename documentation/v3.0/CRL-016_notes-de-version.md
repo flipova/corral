@@ -2,7 +2,45 @@
 # Notes de version
 <!-- corral:section:end id="s01" -->
 
-<!-- corral:section:start id="s02" type="section" title="3.0.0" order="2" after="s01" -->
+<!-- corral:section:start id="s02" type="section" title="3.5.0" order="2" after="s01" -->
+## 3.5.0
+
+- **Partir de zéro** : un espace de travail mis en place sans aucun dossier de départ, ni sur l'ordinateur ni sur une forge. Dossier, forge, organisation, dossier de départ, son dépôt privé, puis les dépôts de la flotte. `corral new-workspace`, `corral starter publish`, `corral repos pick`.
+- L'accueil a deux étapes de plus : le dossier de départ sur la forge, les dépôts listés.
+- Publier dit quelles clés du coffre il n'envoie pas, parce qu'aucun workflow ne les lit. Une variable lue dans un `if:` de workflow est vue, et les variables facultatives du pipeline ne sont plus signalées manquantes.
+- *Coffre et forge* 2.4 : chaque clé de la forge a une ligne ; `CORRAL_RUNS_ON` n'est plus classée en trop.
+- Documentation : réglages à faire, questions, notes de version ; les pages anglaises du site sont entièrement en anglais ; la référence des commandes est écrite depuis les commandes.
+<!-- corral:section:end id="s02" -->
+
+<!-- corral:section:start id="s03" type="section" title="3.4.0" order="3" after="s02" -->
+## 3.4.0
+
+- GitHub, GitHub Enterprise, GitLab, Gitea et Forgejo au même niveau : pipelines, runners, versions, coffre, conformité.
+- La valeur d'un environnement sur Gitea et Forgejo : `CLE__STAGING`, `CLE__PRODUCTION`.
+<!-- corral:section:end id="s03" -->
+
+<!-- corral:section:start id="s04" type="section" title="3.3" order="4" after="s03" -->
+## 3.3
+
+- **Hotfix** : un commit urgent directement sur la branche par défaut, sans forcer.
+- Une place par réglage : `corral env clean`, organisation et hôte lus dans le remote git.
+- Environnements installés gardés d'un pipeline à l'autre, paquets mis à jour par canal, `ci/CI.md` avec le graphe de ses tâches.
+- Version publique de Corral alignée dans les deux sens.
+- `supabase-deploy` atteint la base par le pooler de session, sans IPv6.
+<!-- corral:section:end id="s04" -->
+
+<!-- corral:section:start id="s05" type="section" title="3.2" order="5" after="s04" -->
+## 3.2
+
+- Comptes de travail et organisation de chaque forge, avec les plugins *work-accounts* et *organization-studio*.
+- **Sur GitHub, Publier n'envoie que les clés lues par les workflows** (3.2.16). Les copies envoyées avant restent sur la forge tant que vous ne les supprimez pas : *Coffre et forge* les montre.
+- Dossiers locaux existants adoptés sans écraser de fichier.
+- Préparation sûre d'une livraison : branche, pull request, contrôles, fusion, nettoyage.
+- Un formulaire pour chaque `corral.*.json`, chaque clé expliquée.
+- Chaque manifeste suit la version publiée, quel que soit le langage.
+<!-- corral:section:end id="s05" -->
+
+<!-- corral:section:start id="s06" type="section" title="3.0.0" order="6" after="s05" -->
 ## 3.0.0
 
 - Extension VS Code seule, interface sobre et unifiée, en français et en anglais, thèmes clair et sombre.
@@ -50,4 +88,4 @@
 - Pipelines : environnement installé conservé d'un pipeline à l'autre (node-install v5) ; l'étape `update` n'est plus exécutée deux fois et suit le canal de la version (npm-update-scoped v3) ; protect-js v2 répare les fichiers `.js`, `.mjs` et `.cjs` ; ci/CI.md écrit avec le pipeline, graphe compris.
 - Contrat ci/ci.yml : étape `pentest` reconnue ; un contrat qui a un problème est quand même dessiné, le problème à côté ; les sous-workflows propres à un dépôt n'empêchent plus de générer son pipeline.
 - Version publique de Corral : la publication ramène d'elle-même les fichiers et la version dans le dépôt source (piste `source`).
-<!-- corral:section:end id="s02" -->
+<!-- corral:section:end id="s06" -->
