@@ -51,18 +51,26 @@ La forge est celle de l'origine du clone.
 
 Une variable qui existe déjà est mise à jour. Les environnements GitHub manquants sont créés.
 
-### GitHub : un niveau par entrée, sans mélange
+### Où va chaque clé
 
-Corral lit les workflows et `.github/dependabot.yml` du dépôt et place chaque entrée à son niveau :
+Une clé a **une seule place, décidée par qui la lit**, pas par sa valeur ni par l'environnement publié. Elle ne bouge pas quand une valeur change.
 
-| Niveau | Ce qui y va | Pourquoi |
-|---|---|---|
-| Dépôt | une clé lue par un job sans `environment:` (vérification, installation : `ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`, `CORRAL_RUNS_ON`), ou une valeur identique dans tous les environnements | ces jobs ne voient pas les secrets d'environnement |
-| Environnement (`staging`, `production`) | une clé lue seulement par les livraisons, ou dont la valeur change d'un environnement à l'autre | seuls les jobs qui déclarent l'environnement la lisent |
-| Organisation | sur demande, ce dépôt ajouté aux dépôts choisis | proposé seulement là où GitHub le permet : dépôt public, ou plan payant (sur un plan gratuit, les secrets et variables d'organisation n'atteignent pas les dépôts privés) |
-| Dependabot | en plus, les secrets que nomme `.github/dependabot.yml` (registres privés) | Dependabot a son propre stockage et ne lit pas les secrets Actions |
+| Qui la lit | Place | GitHub | GitLab | Gitea, Forgejo |
+|---|---|---|---|---|
+| un job sans environnement : vérifications, installations (`ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`) | **une valeur pour tout le dépôt** | secrets et variables du dépôt | portée `*` | la clé sous son nom |
+| les livraisons seulement | **une valeur par environnement** | environnements `staging`, `production` | portée `staging`, `production` | `CLÉ__STAGING`, `CLÉ__PRODUCTION` |
+| les deux, avec des valeurs différentes | **les deux** | les deux | sans objet | les deux |
 
-La liste montre le niveau proposé et sa raison ; une seconde question permet de tout mettre au niveau du dépôt, de l'environnement ou de l'organisation. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).
+GitLab nomme ses variables comme celles du shell : impossible de dire qui en lit une. Là, une même valeur partout va dans `*`, deux valeurs dans deux portées.
+
+- **Une place, deux valeurs.** Le dépôt contient une seule valeur, et le coffre en a une pour staging et une autre pour prod : Publier demande laquelle, une fois, au lieu de laisser chaque publication remplacer l'autre.
+- **Votre choix passe d'abord.** Il est gardé dans `corral.vault-places.json`, dans le dossier de départ (des noms, aucune valeur), donc il vaut pour toute l'équipe. *Coffre et forge* le change aussi.
+- **Pas de copie oubliée.** Quand une clé change de place, Publier propose de retirer l'ancienne copie. Seulement quand chaque place a sa valeur, et que les workflows nomment toutes les clés qu'ils prennent.
+- Une valeur de `dev` ne remplace jamais celle de staging ou de prod dans le dépôt.
+- **Organisation** (GitHub, sur demande) : ce dépôt est ajouté aux dépôts choisis. Proposé seulement là où GitHub le permet : dépôt public, ou plan payant.
+- **Dependabot** (GitHub) : en plus, les secrets que nomme `.github/dependabot.yml`, car Dependabot ne lit pas ceux d'Actions.
+
+La liste de Publier est rangée par place et donne la raison de chacune. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).
 
 ### Ce que Publier n'envoie pas
 
@@ -70,7 +78,7 @@ Sur GitHub, une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée, et
 
 ### Coffre et forge : comparer et ranger
 
-Le tableau **Coffre et forge** (plugin *vault-drift* ; écran Coffre, à côté de Publier, ou accueil) a une ligne par clé, d'un côté comme de l'autre. Toutes les clés du dépôt, de ses environnements et de Dependabot y sont :
+Le tableau **Coffre et forge** (plugin *vault-drift* 3.0 ; écran Coffre, à côté de Publier, ou accueil) a **une ligne par clé** : où elle va, et ce qu'il y a dans le dépôt, dans `staging` et dans `production`. Ce qui attend un choix est en tête. **Put in its place** publie la clé là où elle va. L'onglet **Every copy** a une ligne par secret ou variable de la forge :
 
 | État | Quoi faire |
 |---|---|

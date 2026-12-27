@@ -44,18 +44,26 @@ The forge is the one of the origin of the clone.
 
 A variable that already exists is updated. Missing GitHub environments are created.
 
-### GitHub: one level per entry, never mixed
+### Where each key goes
 
-Corral reads the workflows and `.github/dependabot.yml` of the repository and puts each entry at its level:
+A key has **one place, decided by who reads it**, not by its value nor by the environment being published. It does not move when a value changes.
 
-| Level | What goes there | Why |
-|---|---|---|
-| Repository | a key read by a job without `environment:` (checks, install: `ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`, `CORRAL_RUNS_ON`), or a value identical in every environment | these jobs do not see environment secrets |
-| Environment (`staging`, `production`) | a key read only by the deliveries, or whose value changes from one environment to the other | only the jobs that declare the environment read it |
-| Organization | on request, this repository added to the selected repositories | offered only where GitHub allows it: public repository, or paid plan (on a free plan, organization secrets and variables do not reach private repositories) |
-| Dependabot | in addition, the secrets named by `.github/dependabot.yml` (private registries) | Dependabot has its own store and does not read Actions secrets |
+| Who reads it | Place | GitHub | GitLab | Gitea, Forgejo |
+|---|---|---|---|---|
+| a job without an environment: checks, installs (`ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`) | **one value for the whole repository** | Repository secrets and variables | scope `*` | the key under its name |
+| the deliveries only | **one value per environment** | Environments `staging`, `production` | scope `staging`, `production` | `KEY__STAGING`, `KEY__PRODUCTION` |
+| both, with values that differ | **both** | both | does not apply | both |
 
-The list shows the proposed level and its reason; a second question lets you put everything at the level of the repository, the environment or the organization. A key read by the pipeline but missing from the vault is reported (`corral vault set <KEY>`).
+GitLab names its variables like those of the shell: who reads one cannot be told. There, the same value everywhere goes to `*`, two values to two scopes.
+
+- **One place, two values.** The repository holds one value, and the vault has one for staging and another for prod: Publish asks which one, once, instead of letting each publication replace the other.
+- **Your choice comes first.** It is kept in `corral.vault-places.json` in the starter folder (names, no value), so it holds for the whole team. *Vault and forge* changes it too.
+- **No copy left behind.** When a key changes place, Publish offers to remove the former copy. It does so only when every place has its value, and when the workflows name every key they take.
+- A value of `dev` never replaces the one of staging or prod in the repository.
+- **Organization** (GitHub, on request): this repository is added to the selected ones. Offered only where GitHub allows it: public repository, or paid plan.
+- **Dependabot** (GitHub): in addition, the secrets named by `.github/dependabot.yml`, since Dependabot does not read those of Actions.
+
+The list of Publish is sorted by place and gives the reason of each. A key read by the pipeline but missing from the vault is reported (`corral vault set <KEY>`).
 
 ### What Publish does not send
 
@@ -63,7 +71,7 @@ On GitHub, a key of the vault that no workflow names is not sent, and Publish sa
 
 ### Vault and forge: compare and tidy
 
-The **Vault and forge** table (*vault-drift* plugin; Vault screen, next to Publish, or home) has one line per key, on either side. Every key of the repository, of its environments and of Dependabot is there:
+The **Vault and forge** table (*vault-drift* plugin 3.0; Vault screen, next to Publish, or home) has **one line per key**: where it goes, and what stands in the repository, in `staging` and in `production`. What waits for a choice comes first. **Put in its place** publishes the key where it belongs. The tab **Every copy** has one line per secret or variable of the forge:
 
 | State | What to do |
 |---|---|

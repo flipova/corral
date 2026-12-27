@@ -303,8 +303,9 @@ function createFleetForge(deps) {
     }
     if (where.kind === 'gitlab') {
       const P = '/projects/' + enc(remote.org + '/' + remote.repo);
-      const scope = target || '*';
       for (const r of rows) {
+        // the level of the plan: '*' is read in every environment, a scope of its own comes first
+        const scope = r.level === 'repository' ? '*' : target || '*';
         let masked = !!r.secret, note = '';
         const body = () => JSON.stringify({ key: r.key, value: r.value, masked, protected: false, raw: true, variable_type: 'env_var', environment_scope: scope });
         const put = () => c.send(P + '/variables/' + enc(r.key) + '?filter%5Benvironment_scope%5D=' + enc(scope), { method: 'PUT', body: body() });

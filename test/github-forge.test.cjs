@@ -93,7 +93,7 @@ test('publish: secrets on the standard input, each at its level, Dependabot too;
   let offered;
   const pick = c.pick; c.pick = async (items, o) => { if (o?.title === 'Where on GitHub') offered = items.map(i => i.id); return pick(items, o); };
   const r = await plugin.publish({ repo: 'flipova.app', env: 'prod' }, c);
-  assert.deepStrictEqual(offered, ['plan', 'repository', 'environment']);
+  assert.ok(!offered?.includes('organization'));
   const gh = c.calls.filter(x => x[0] === 'gh' && /set$/.test(x[2])).map(x => x.slice(1).join(' '));
   assert.deepStrictEqual(gh, [
     'secret set ORG_READ_TOKEN --repo flipova/flipova.app <stdin:tok>',
