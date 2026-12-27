@@ -42,6 +42,9 @@ function sections(text) {
     }
     return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.join('\n').replace(/\n+$/, '')]));
 }
+/** A site (or any Node.js part) in a project of another kind: a track of its own, installed with node-install. */
+const nodeInside = (kind, c) => kind !== 'node' && /^ci\/lib\/node-install$/.test(String(c?.steps?.install?.use ?? ''));
+const nodeFor = (kind, c) => (nodeInside(kind, c) ? '      - uses: actions/setup-node@v6\n        with:\n          node-version: 22\n          package-manager-cache: false' : '');
 const lines_ = (...parts) => parts.filter(Boolean).join('\n');
 /** `contract` (parsed ci/ci.yml) replaces the built-in install / verify / build steps of the kind; null keeps the built-in model. */
 function body(kind0, contract0 = null, where = {}) {
@@ -64,7 +67,7 @@ function body(kind0, contract0 = null, where = {}) {
         stamp: k.stamp === undefined ? '' : lines_(k.stamp, k.stamp_build),
     };
     const fromContract = contract && {
-        setup: lines_(k.toolchain ?? k.setup, renderInstall(contract)),
+        setup: lines_(k.toolchain ?? k.setup, nodeFor(kind, contract), renderInstall(contract)),
         deliverSetup: k.deliver_setup ?? lines_(k.deliver_toolchain, k.deliver_toolchain === undefined ? '' : renderInstall(contract), k.deliver_after_install),
         stamp: k.stamp === undefined ? '' : lines_(k.stamp, k.stamp_build === undefined ? '' : renderBuild(contract)),
     };
@@ -78,7 +81,7 @@ function body(kind0, contract0 = null, where = {}) {
     const tracks = trackNames(contract);
     if (contract && tracks.length && fromContract) {
         const each = (render) => perTrack(contract, tracks, render);
-        use.setup = each((c) => lines_(k.toolchain ?? k.setup, renderInstall(c)));
+        use.setup = each((c) => lines_(k.toolchain ?? k.setup, nodeFor(kind, c), renderInstall(c)));
         use.deliverSetup = k.deliver_setup ?? each((c) => lines_(k.deliver_toolchain, k.deliver_toolchain === undefined ? '' : renderInstall(c), k.deliver_after_install));
         use.stamp = k.stamp === undefined ? '' : each((c) => lines_(k.stamp, k.stamp_build === undefined ? '' : renderBuild(c)));
     }
@@ -96,7 +99,7 @@ function body(kind0, contract0 = null, where = {}) {
         const d = renderDeliver(c);
         const prebuilt = d && c.steps.deliver?.use && libMeta(String(c.steps.deliver.use).replace(/^ci\/lib\//, ''))?.prebuilt;
         const protect = renderStep('protect', c.steps.protect).filter((l) => !l.startsWith('      #')).join('\n');
-        const rebuild = prebuilt && k.stamp_build === undefined && k.deliver_setup === undefined ? lines_(k.deliver_toolchain === undefined ? renderInstall(c) : '', renderBuild(c)) : '';
+        const rebuild = prebuilt && k.stamp_build === undefined ? lines_(nodeFor(kind, c), k.deliver_toolchain === undefined ? renderInstall(c) : '', renderBuild(c)) : '';
         return lines_(rebuild, protect, d || notPublished(c) || (k.deliver ?? ''));
     };
     const legs = contract && tracks.length ? tracks.map((n) => trackContract(contract, n)) : contract ? [contract] : [];
@@ -338,7 +341,8 @@ function gitlabBody(kind0, contract = null) {
     const denv = deliverEnvironment(contract);
     const channelEnvs = denv.expression ? CHANNELS.filter((x) => x !== 'latest').map((ch) => [ch, contract.environments[ch] ?? contract.environments.latest ?? 'production']) : [];
     const docs = contract && hasDocs(contract), train = contract && hasTrain(contract);
-    const runtime = contract?.runtimes?.length ? { node: ['NODE', 'node'], python: ['PYTHON', 'python'], go: ['GO', 'golang'], rust: ['RUST', 'rust'] }[kind] : null;
+    const site = nodeInside(kind, contract);
+    const runtime = contract?.runtimes?.length && !site ? { node: ['NODE', 'node'], python: ['PYTHON', 'python'], go: ['GO', 'golang'], rust: ['RUST', 'rust'] }[kind] : null;
     const sec = contract ? renderSecurityJobsGitlab(contract) : { jobs: '', names: [] };
     const includes = contract ? gitlabIncludes(contract) : [];
     const legacy = {
@@ -352,8 +356,8 @@ function gitlabBody(kind0, contract = null) {
         stamp: k.stamp === undefined ? '' : lines_(k.stamp, k.stamp_build === undefined ? '' : renderBuildGitlab(contract)),
     } : { setup: k.setup ?? '', verify: k.verify ?? '', ...legacy };
     const vals = {
-        KIND: kind, VERIFY_HINT: k.verify_hint ?? '', DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitLab release are the delivery' : delivery ? 'the `deliver` step of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.deliver_hint ?? ''), IMAGE: contract?.image?.verify ?? (runtime ? `${runtime[1]}:$${runtime[0]}` : k.image) ?? 'ubuntu:24.04',
-        DELIVER_IMAGE: contract?.image?.deliver ?? (pagesDelivery && kind === 'generic' ? 'node:22' : k.deliver_image ?? k.image ?? 'ubuntu:24.04'),
+        KIND: kind, VERIFY_HINT: k.verify_hint ?? '', DELIVER_HINT: deliverSkipped(contract) ? 'nothing published: the tag and the GitLab release are the delivery' : delivery ? 'the `deliver` step of `ci/ci.yml` (edit it, then `corral ci sync`)' : (k.deliver_hint ?? ''), IMAGE: contract?.image?.verify ?? (site ? 'node:22-bookworm' : runtime ? `${runtime[1]}:$${runtime[0]}` : k.image) ?? 'ubuntu:24.04',
+        DELIVER_IMAGE: contract?.image?.deliver ?? (site ? 'node:22-bookworm' : pagesDelivery && kind === 'generic' ? 'node:22' : k.deliver_image ?? k.image ?? 'ubuntu:24.04'),
         VERIFY_EXTRA: jobKeys(runtime ? lines_(String(k.verify_extra ?? '').replace(/^ {2}parallel:\n(?: {4}.*\n?)*/m, ''), `  parallel:\n    matrix:\n      - ${runtime[0]}: [${contract.runtimes.map((v) => JSON.stringify(String(v))).join(', ')}]`) : k.verify_extra, gitlabJobBlock(contract, 'verify')), SETUP: use.setup, VERIFY: use.verify,
         VERIFY_RULES: contract?.dependencies ? `  rules:\n    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == ${JSON.stringify(contract.dependencies.branch)}\n      allow_failure: true\n    - when: on_success` : '',
         // the environment follows the channel of the tag: its CI/CD variables (scope of the environment) are the ones the delivery reads

@@ -13,6 +13,7 @@
 - **Back to the flow** revient au graphe, tel qu'il était.
 - **`corral` dans tous les terminaux de VS Code**, PowerShell compris : rien à installer, ouvrez un nouveau terminal.
 - **Import d'un `.env`** : les environnements se choisissent, pour tout le fichier ou clé par clé ; plus rien ne va dans `dev` par défaut, ni depuis l'écran ni en commande (`--env staging,prod`, `--keep`). L'ajout d'une clé accepte aussi plusieurs environnements.
+- **Un site dans un projet d'un autre type** (Python, Go…) : une piste installée avec `node-install` reçoit Node.js, et sa livraison installe et construit avant de publier. Dans un pipeline regroupé, la copie propre avant les contrôles de sécurité lit le dépôt avec le jeton du job, pas avec celui des dépendances.
 - **La recherche dans le code se demande** (*Coffre et forge* 3.2) : une clé, les lignes cochées ou tout, dans le seul dépôt de la clé. L'écran s'ouvre sans elle. Pour les plugins : `corral.code.usage(clés, { repos })`.
 - **GitLab** : une valeur commune à tous les environnements va dans la portée `*`, comme annoncé, et non plus dans chacune.
 - **Publier** ne propose plus de tout mettre dans le dépôt ou dans l'environnement : c'est ce qui les mélangeait. La place se choisit clé par clé.
