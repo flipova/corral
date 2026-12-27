@@ -14,7 +14,7 @@ const envfile = require('../core/envfile.cjs');
 const windows = process.platform === 'win32';
 const typed = (shell, args, { cwd, stop } = {}) => new Promise(done => {
   const env = { ...process.env, ...shell.env, PATH: shell.bin + path.delimiter + process.env.PATH };
-  const p = windows ? spawn('corral.cmd', args, { cwd, env, shell: true }) : spawn('sh', ['-c', 'corral "$@"', 'sh', ...args], { cwd, env });
+  const p = windows ? spawn('corral.cmd', args.map(a => (/\s/.test(a) ? '"' + a + '"' : a)), { cwd, env, shell: true }) : spawn('sh', ['-c', 'corral "$@"', 'sh', ...args], { cwd, env });
   let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   p.on('close', code => done({ out, code })); stop?.(p);
 });
