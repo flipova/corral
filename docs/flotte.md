@@ -67,6 +67,8 @@ Each repository is deleted **where it lives**: the origin of its clone gives the
 | GitLab | owner, token `api` | depends on the instance, a few days |
 | Gitea, Forgejo | owner, token that writes the repositories | none: the archive is what is left |
 
+A GitHub token without this right is said before anything is archived, with the token really in use and how to fix it.
+
 The archive has no issues, pull requests, releases or wiki. A repository whose big files are in Git LFS is not deleted unless you add `--no-archive`. A repository another one needs in `repos.deps.txt` stays on the forge: update the map first. The starter folder is never deleted, and a renamed repository only under its present name. The values of the vault stay.
 
 The menu of the screen also offers **Set up another workspace**.

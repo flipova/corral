@@ -531,10 +531,15 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const forgeName = (fw, main) => (main && placeOf(fw.host, fw.org) === placeOf(main.host, main.org) ? fw.label : fw.label + ' (' + fw.host + '/' + fw.org + ')');
 
   /** What the token of the forge needs to delete a repository. */
-  const DELETE_RIGHT = fw => fw.kind === 'github'
-    ? t('The token may not delete. Give it the right, then try again: gh auth refresh -h ', 'Le jeton n’a pas le droit de supprimer. Donnez-le-lui, puis recommencez : gh auth refresh -h ') + fw.host + ' -s delete_repo ' + t('(GitHub CLI), or a new token: ', '(GitHub CLI), ou un nouveau jeton : ') + forge.tokenPage(fw, ['delete_repo'])
-    : fw.kind === 'gitlab' ? t('Only an owner of the project can delete it, with a token of scope "api".', 'Seul un propriétaire du projet peut le supprimer, avec un jeton de portée « api ».')
-      : t('Only an owner can delete it, with a token that writes the repositories.', 'Seul un propriétaire peut le supprimer, avec un jeton qui écrit les dépôts.');
+  const DELETE_RIGHT = (fw, source = '') => {
+    if (fw.kind === 'gitlab') return t('Only an owner of the project can delete it, with a token of scope "api".', 'Seul un propriétaire du projet peut le supprimer, avec un jeton de portée « api ».');
+    if (fw.kind !== 'github') return t('Only an owner can delete it, with a token that writes the repositories.', 'Seul un propriétaire peut le supprimer, avec un jeton qui écrit les dépôts.');
+    if (source === 'GitHub CLI') return t('Corral uses the token of GitHub CLI, which may not delete. In a terminal: ', 'Corral utilise le jeton de GitHub CLI, qui n’a pas le droit de supprimer. Dans un terminal : ') + 'gh auth refresh -h ' + fw.host + ' -s delete_repo';
+    // another token comes first: giving the right to GitHub CLI would change nothing
+    const kept = /^(\S+) \((environment|corral\.env)\)$/.exec(source);
+    return t('Corral uses the token of ', 'Corral utilise le jeton de ') + (kept ? kept[1] + ' (' + kept[2] + ')' : t('its own storage', 'son propre stockage')) + t(', which may not delete. Create one that can: ', ', qui n’a pas le droit de supprimer. Créez-en un qui l’a : ') + forge.tokenPage(fw, ['delete_repo'])
+      + (kept ? t(' and put it in ', ' et mettez-le dans ') + kept[1] : t(' then `corral forge login` to paste it', ' puis `corral forge login` pour le coller')) + '.';
+  };
 
   const NO_ORG = () => Error(t('Set CORRAL_ORG in corral.env (Environment screen) so Corral knows where to clone from.', 'Définissez CORRAL_ORG dans corral.env (écran Environnement) pour savoir d’où cloner.'));
   async function forgeUrl(name) {
@@ -1413,8 +1418,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         } else scope = plan.some(p => p.remote) ? 'remote' : 'local';
       }
       const [atHome, onForge] = [scope !== 'remote', scope !== 'local'];
-      const todo = plan.filter(p => (atHome && p.local.exists) || (onForge && p.remote));
-      for (const p of plan) if (!todo.includes(p)) out(p.n + t(' : nothing to delete there.', ' : rien à y supprimer.'), 'warn');
+      // a token that cannot delete is said now: nothing is asked, archived or moved for the repositories of its forge
+      const locked = new Set();
+      if (onForge) for (const fw of places) {
+        const right = await forge.mayDelete(fw);
+        if (right.ok !== false) continue;
+        locked.add(placeOf(fw.host, fw.org));
+        out(forgeName(fw, main) + ' : ' + DELETE_RIGHT(fw, right.source), 'bad');
+      }
+      const todo = plan.filter(p => !(onForge && p.remote && locked.has(placeOf(p.fw.host, p.fw.org))) && ((atHome && p.local.exists) || (onForge && p.remote)));
+      if (!todo.length && locked.size) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
+      for (const p of plan) if (!todo.includes(p) && !(p.remote && locked.has(placeOf(p.fw.host, p.fw.org)))) out(p.n + t(' : nothing to delete there.', ' : rien à y supprimer.'), 'warn');
       if (!todo.length) return;
       const refused = onForge && todo.filter(p => p.remote && !p.remote.admin);
       if (refused.length) throw Error(refused.map(p => p.n).join(', ') + t(': your account is not an administrator of it on ', ' : votre compte n’en est pas administrateur sur ') + [...new Set(refused.map(p => forgeName(p.fw, main)))].join(', ') + '.');
@@ -1499,7 +1513,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
           if (e.code === 'CANCELLED') break;
           out(n + ' : ' + e.message, 'bad');
           if (e.code !== 'NO_DELETE') continue;
-          out(DELETE_RIGHT(fw), 'warn');
+          out(DELETE_RIGHT(fw, (await forge.mayDelete(fw).catch(() => null))?.source), 'warn');
           closed.add(place); // the next ones of this forge would be refused too
         }
       }

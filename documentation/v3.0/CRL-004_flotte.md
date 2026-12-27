@@ -66,6 +66,8 @@ Chaque dépôt est supprimé **là où il vit** : l'origin de son clone donne la
 | GitLab | propriétaire, jeton `api` | selon l'instance, quelques jours |
 | Gitea, Forgejo | propriétaire, jeton qui écrit les dépôts | aucun : il reste l'archive |
 
+Un jeton GitHub sans ce droit est signalé avant toute archive, avec le jeton réellement utilisé et la façon de le corriger.
+
 L'archive ne contient ni tickets, ni pull requests, ni versions publiées, ni wiki. Un dépôt dont les gros fichiers sont dans Git LFS n'est pas supprimé tant que vous n'ajoutez pas `--no-archive`. Un dépôt qu'un autre demande dans `repos.deps.txt` reste sur la forge : mettez d'abord la carte à jour. Le dossier de départ n'est jamais supprimé, et un dépôt renommé ne l'est que sous son nom actuel. Les valeurs du coffre restent.
 
 Le menu de l'écran propose aussi **Mettre en place un autre espace de travail**.

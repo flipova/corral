@@ -17,7 +17,7 @@ const there = p => fs.access(p).then(() => true, () => false);
 async function temp(t, name) { const d = await fs.mkdtemp(path.join(os.tmpdir(), name)); t.after(() => fs.rm(d, { recursive: true, force: true })); return d; }
 
 /** A fleet of real repositories (`one`, `two`), their origins on disk, and a forge that answers over a fake `fetch`. */
-async function fleet(t, { host = 'github.com', api = 'https://api.github.com', kind, lfs, deny, renamed } = {}) {
+async function fleet(t, { host = 'github.com', api = 'https://api.github.com', kind, lfs, deny, renamed, scopes } = {}) {
   const root = await temp(t, 'corral-delete-');
   const origins = path.join(root, 'origins', 'acme'), ws = path.join(root, 'ws'), st = path.join(ws, 'starter');
   await fs.mkdir(origins, { recursive: true }); await fs.mkdir(st, { recursive: true });
@@ -36,6 +36,8 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
   }
   // the address of the forge leads to the folder of the origins
   const saved = { fetch: globalThis.fetch, env: { ...process.env }, box: vscode.window.showInputBox, warn: vscode.window.showWarningMessage, pick: vscode.window.showQuickPick, fs: vscode.workspace.fs };
+  // the tokens of this computer come before those of corral.env
+  for (const k of ['CORRAL_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN', 'GITLAB_TOKEN', 'GL_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']) delete process.env[k];
   Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.' + origins + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://' + host + '/acme/' });
   const calls = [];
   const alive = new Set(['one', 'two']);
@@ -45,7 +47,7 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
     if (other) return other;
     const route = decodeURIComponent(String(url)).replace(api, '');
     calls.push(init.method + ' ' + route);
-    const answer = (status, body) => ({ ok: status < 400, status, headers: new Map(), text: async () => (body ? JSON.stringify(body) : '') });
+    const answer = (status, body) => ({ ok: status < 400, status, headers: new Map(scopes ? [['x-oauth-scopes', scopes]] : []), text: async () => (body ? JSON.stringify(body) : '') });
     const m = /^\/(?:repos|projects)\/acme\/([^/?]+)$/.exec(route);
     if (!m) return answer(200, []);
     if (m[1] === renamed) return answer(200, { name: 'other', path: 'other' });
@@ -56,7 +58,7 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
   const trash = [], asked = [];
   vscode.workspace.fs = { delete: async (u, o) => { trash.push([path.basename(u.fsPath), o.useTrash]); await fs.rm(u.fsPath, { recursive: true }); } };
   vscode.window.showWarningMessage = async (m, o, b) => { asked.push(m + '\n' + (o?.detail || '')); return b; };
-  t.after(() => { globalThis.fetch = saved.fetch; for (const k of Object.keys(process.env)) if (!(k in saved.env)) delete process.env[k]; vscode.window.showInputBox = saved.box; vscode.window.showWarningMessage = saved.warn; vscode.window.showQuickPick = saved.pick; vscode.workspace.fs = saved.fs; });
+  t.after(() => { globalThis.fetch = saved.fetch; for (const k of Object.keys(process.env)) if (!(k in saved.env)) delete process.env[k]; Object.assign(process.env, saved.env); vscode.window.showInputBox = saved.box; vscode.window.showWarningMessage = saved.warn; vscode.window.showQuickPick = saved.pick; vscode.workspace.fs = saved.fs; });
   vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(st) }];
   const msgs = [];
   const view = { postMessage: async m => { msgs.push(m); return true; } };
@@ -153,6 +155,20 @@ test('a token without the right stops everything, the folder stays, the right is
   assert.match(said, /delete_repo/);
   assert.equal(f.calls.filter(c => c.startsWith('DELETE')).length, 1, 'not tried on the next one');
   assert.deepEqual(f.trash, []); assert.equal(await f.list(), 'one\ntwo\nthree\n');
+});
+
+test('a token without the scope is said before anything is archived, with the token really used', async t => {
+  const f = await fleet(t, { scopes: 'repo, workflow, read:org' });
+  let typed = 0;
+  vscode.window.showInputBox = async () => { typed++; return 'acme/one'; };
+  const said = await f.say('repos delete one --local --remote');
+  assert.match(said, /CORRAL_TOKEN \(corral\.env\)/); assert.match(said, /delete_repo/);
+  assert.ok(!/gh auth refresh/.test(said), 'the token of GitHub CLI is not the one in use');
+  assert.equal(typed, 0); assert.deepEqual(await f.archives(), []); assert.deepEqual(f.trash, []);
+  const g = await fleet(t, { scopes: 'repo, delete_repo' });
+  g.answer('acme/one');
+  await g.say('repos delete one --remote');
+  assert.deepEqual([...g.alive], ['two']);
 });
 
 test('big files outside the archive: refused, unless asked', async t => {
