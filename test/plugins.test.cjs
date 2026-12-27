@@ -66,3 +66,10 @@ test('plugins: actions in the screens are checked, a plugin of the starter can b
   assert.equal(JSON.parse(await fs.readFile(path.join(starter, P.LOCK), 'utf8')).plugins.temp, undefined);
   await assert.rejects(P.remove(starter, vt, path.join(starter, 'backups')), /library/);
 });
+
+test('a button of the slot repo.ci with placement "runs" is in the Runs tab as well, the others stay in the contract tab', async () => {
+  const src = await require('node:fs/promises').readFile(require.resolve('../media/repo.js'), 'utf8');
+  const tab = (from, to) => src.slice(src.indexOf("V.ciTab === '" + from + "')"), src.indexOf("V.ciTab === '" + to + "')"));
+  assert.match(tab('runs', 'runners'), /slotButtons\('repo\.ci', \{ repo: repoName\(\) \}, \{ placement: 'runs'/);
+  assert.match(src.slice(src.indexOf("V.ciTab === 'contract')")), /slotButtons\('repo\.ci', \{ repo: repoName\(\) \}, \{ small: false \}\)/);
+});
