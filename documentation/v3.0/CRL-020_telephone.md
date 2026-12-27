@@ -19,9 +19,27 @@ Aucun autre service, aucun compte à créer. Désactivé par défaut.
 
 | Moyen | D'où | Ordinateur éteint | À savoir |
 |---|---|---|---|
-| **Tailscale** (conseillé) | de partout | oui | l'application gratuite des deux côtés, même compte, avec les certificats HTTPS activés dans sa console ; Corral lance `tailscale serve` sur le port 8443 |
-| **Mon adresse** | de partout | oui | une adresse https qui mène à `http://127.0.0.1:7717` : tunnel Cloudflare, proxy inverse. Qui gère le tunnel peut lire ce qui passe |
+| **Tailscale** (conseillé) | de partout | oui | réseau privé, application gratuite des deux côtés, même compte. **Tout configurer** fait le reste |
+| **Mon domaine, par Cloudflare** | de partout | oui | rien à installer sur le téléphone ; un domaine géré par Cloudflare. **Tout configurer** fait le reste. Cloudflare peut lire ce qui passe |
+| **Mon adresse** | de partout | oui | une adresse https qui mène à `http://127.0.0.1:7717` ; la configuration de Caddy ou nginx est écrite pour vous. Qui gère le passage peut lire ce qui passe |
 | **Même Wi-Fi** | sur place | non | rien à installer ; le navigateur avertit une fois pour le certificat de cet ordinateur |
+
+### Tout configurer
+
+Pour Tailscale et pour Cloudflare, un bouton lance les étapes l'une après l'autre, et continue tout seul quand chacune est faite :
+
+| | Tailscale | Cloudflare |
+|---|---|---|
+| 1 | installe le programme, dans un terminal (ou ouvre sa page) | pareil, avec `cloudflared` |
+| 2 | ouvre le navigateur pour se connecter, ou créer le compte gratuit | ouvre le navigateur pour se connecter et choisir le domaine |
+| 3 | ouvre la page qui autorise HTTPS, la première fois : un clic | crée le tunnel et son entrée DNS ; une entrée qui existe déjà n'est jamais remplacée |
+| 4 | lance `tailscale serve` sur le port 8443, et affiche le QR code | démarre le tunnel, et affiche le QR code |
+
+Vous ne répondez qu'à ce que ces programmes demandent : l'administrateur de l'ordinateur, votre compte. Corral ne voit aucun mot de passe. Sur le téléphone, Tailscale demande son application, connectée avec le même compte ; les liens sont à l'écran.
+
+Le tunnel Cloudflare démarre et s'arrête avec Corral. **Désactiver** laisse le tunnel et son entrée DNS dans votre compte, pour la prochaine fois ; pour les retirer, passez par la console de Cloudflare. Cloudflare limite ce qui est envoyé d'un coup (100 Mo avec l'offre gratuite) : un très gros dépôt passe mieux par Tailscale ou le Wi-Fi.
+
+Une fois l'accès ouvert, Corral vérifie que l'adresse mène bien à lui, et le dit quand ce n'est pas le cas.
 
 ### Même Wi-Fi : « site inaccessible »
 

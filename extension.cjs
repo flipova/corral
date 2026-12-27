@@ -1433,6 +1433,8 @@ function activate(context) {
     isTrusted: () => vscode.workspace.isTrusted,
     confirmAtComputer: (message, detail, buttons) => vscode.atComputer(() => vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
     exec: (program, args, { timeout = 30000 } = {}) => new Promise(resolve => require('node:child_process').execFile(program, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') }))),
+    typeInTerminal: (name, command) => { const term = vscode.window.createTerminal({ name }); term.show(); term.sendText(command); },
+    openUrl: url => { if (/^https:\/\//.test(url)) void vscode.env.openExternal(vscode.Uri.parse(url)); },
     pack: () => host.offlinePack(),
     changed: () => { const s = mobile?.state(); if (s) for (const v of boundViews) if (!v.remote) Promise.resolve(v.postMessage(s)).catch(() => undefined); },
   });

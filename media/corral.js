@@ -1793,7 +1793,8 @@
   }
   const WAYS = [
     ['tailscale', T('Tailscale (recommended)', 'Tailscale (conseillé)'), T('From anywhere, over a private network. Free app, on this computer and on the phone with the same account. Also works with the computer off.', 'De partout, par un réseau privé. Application gratuite, sur cet ordinateur et sur le téléphone avec le même compte. Marche aussi ordinateur éteint.')],
-    ['address', T('My own address', 'Mon adresse'), T('An https address that leads to this computer: Cloudflare Tunnel, a reverse proxy… Whoever runs the tunnel can read what goes through. Also works with the computer off.', 'Une adresse https qui mène à cet ordinateur : tunnel Cloudflare, proxy inverse… Qui gère le tunnel peut lire ce qui passe. Marche aussi ordinateur éteint.')],
+    ['cloudflare', T('My domain, through Cloudflare', 'Mon domaine, par Cloudflare'), T('From anywhere, with nothing to install on the phone. For a domain managed by Cloudflare (free). Cloudflare can read what goes through. Also works with the computer off.', 'De partout, sans rien installer sur le téléphone. Pour un domaine géré par Cloudflare (gratuit). Cloudflare peut lire ce qui passe. Marche aussi ordinateur éteint.')],
+    ['address', T('My own address', 'Mon adresse'), T('An https address that already leads to this computer, or your own reverse proxy: its configuration is written for you. Whoever runs the way can read what goes through. Also works with the computer off.', 'Une adresse https qui mène déjà à cet ordinateur, ou votre proxy inverse : sa configuration est écrite pour vous. Qui gère le passage peut lire ce qui passe. Marche aussi ordinateur éteint.')],
     ['wifi', T('Same Wi-Fi', 'Même Wi-Fi'), T('Nothing to install. The phone warns once about the certificate of this computer. Only at home, and only with the computer on.', 'Rien à installer. Le téléphone avertit une fois pour le certificat de cet ordinateur. Seulement sur place, et ordinateur allumé.')],
   ];
   /** The synchronization between a computer and the Corral of a phone (core/syncer.cjs), the same on both. */
@@ -1839,6 +1840,35 @@
                 : step(2, T('Scan with the camera of the phone: the command shows there, with a button to copy it. Once, until ', 'Scannez avec l’appareil photo du téléphone : la commande s’y affiche, avec un bouton pour la copier. Une fois, jusqu’à ') + until + '.', qrCode(c.qr), h('details', null, h('summary', { class: 'small' }, T('The command, to send another way', 'La commande, à envoyer autrement')), h('code', { class: 'ask-path' }, c.command), h('div', null, btn(T('Copy', 'Copier'), copy, { icon: 'copy', small: true })))),
               step(3, T('Paste it in Termux, then Enter. Corral opens in the browser.', 'Collez-la dans Termux, puis Entrée. Corral s’ouvre dans le navigateur.'))]]));
   }
+  const SETUP = {
+    install: [T('The program on this computer', 'Le programme sur cet ordinateur'), T('Its installer runs in the terminal, or its page opens. Answer its questions.', 'Son installateur se lance dans le terminal, ou sa page s’ouvre. Répondez à ses questions.')],
+    connect: [T('Your Tailscale account', 'Votre compte Tailscale'), T('Sign in in the browser. Without an account, it is made there, free.', 'Connectez-vous dans le navigateur. Sans compte, il se crée là, gratuitement.')],
+    sign: [T('Your Cloudflare account', 'Votre compte Cloudflare'), T('Sign in in the browser, then choose your domain.', 'Connectez-vous dans le navigateur, puis choisissez votre domaine.')],
+    tunnel: [T('The tunnel and its DNS entry', 'Le tunnel et son entrée DNS'), T('Made by Corral. An entry that exists already is never replaced.', 'Créés par Corral. Une entrée qui existe déjà n’est jamais remplacée.')],
+    on: [T('Open the access', 'Ouvrir l’accès'), T('The first time, Tailscale asks to allow HTTPS: one click on its page.', 'La première fois, Tailscale demande d’autoriser HTTPS : un clic sur sa page.'), T('The tunnel starts and stops with Corral.', 'Le tunnel démarre et s’arrête avec Corral.')],
+  };
+  /** Sets a way up by itself: each step ticked when it is done. */
+  function setupSteps(way, host) {
+    const s = S.mobile.setup?.way === way ? S.mobile.setup : null, steps = s?.steps?.length ? s.steps : (way === 'tailscale' ? ['install', 'connect', 'on'] : ['install', 'sign', 'tunnel', 'on']).map(x => [x, false]);
+    return h('div', { class: 'stack sm' },
+      ...steps.map(([id, done], i) => { const now = s?.running && s.step === id, [title, text, other] = SETUP[id];
+        return h('div', { class: 'install-step' }, h('span', { class: 'step-n' }, done ? ic('check') : String(i + 1)), h('div', { class: 'stack xs grow' }, h('strong', null, title, now ? ' …' : ''), done ? null : h('span', { class: 'muted small' }, id === 'on' && way !== 'tailscale' ? other : text), now && s.waits ? h('span', { class: 'small' }, T('An administrator of the Tailscale network must accept this computer.', 'Un administrateur du réseau Tailscale doit accepter cet ordinateur.')) : null,
+          now && s.link ? h('div', null, btn(T('Open the page', 'Ouvrir la page'), () => post('open:url', { url: s.link }), { icon: 'external', small: true })) : null)); }),
+      s?.error ? note(s.error, 'bad') : null,
+      h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, s?.running ? T('Goes on by itself, step after step.', 'Continue tout seul, étape après étape.') : T('A phone enters with a code, and your agreement in VS Code.', 'Un téléphone entre avec un code, et votre accord dans VS Code.')),
+        s?.running ? btn(T('Stop', 'Arrêter'), () => post('mobile:setup:stop'), { icon: 'stop' }) : btn(steps.slice(0, -1).every(x => x[1]) ? T('Turn on', 'Activer') : s?.error ? T('Start again', 'Relancer') : T('Set everything up', 'Tout configurer'), () => post('mobile:setup', { way, host: host?.() }), { icon: 'play', kind: 'primary' })));
+  }
+  /** Tailscale on the phone too: its app, by QR code. */
+  function tailscalePhone(m) {
+    const phones = m.setup?.way === 'tailscale' ? m.setup.phones || [] : [];
+    return h('div', { class: 'panel-b row' }, ic(phones.length ? 'check' : 'info'), h('span', { class: 'grow small' }, phones.length ? T('Phones in your Tailscale network: ', 'Téléphones de votre réseau Tailscale : ') + phones.join(', ') + '.' : T('On the phone: the Tailscale app, signed in with the same account, before scanning.', 'Sur le téléphone : l’application Tailscale, connectée avec le même compte, avant de scanner.')),
+      btn('Android', () => post('open:url', { url: 'https://play.google.com/store/apps/details?id=com.tailscale.ipn' }), { small: true, icon: 'external' }), btn('iPhone', () => post('open:url', { url: 'https://apps.apple.com/app/tailscale/id1470499037' }), { small: true, icon: 'external' }));
+  }
+  function proxyHelp(d) {
+    const p = S.mobileProxy, copy = text => navigator.clipboard.writeText(text).then(() => toast(T('Copied', 'Copié'), 'ok'));
+    return h('div', { class: 'stack sm' }, h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, T('A reverse proxy on this computer: its configuration, ready to paste.', 'Un proxy inverse sur cet ordinateur : sa configuration, prête à coller.')), btn('Caddy · nginx', () => { let host = d.address.trim(); try { host = new URL(host).hostname; } catch { /* as typed */ } post('mobile:proxy', { host }); }, { small: true, icon: 'file' })),
+      ...(p ? [['Caddy', p.caddy, T('It gets the certificate by itself.', 'Il obtient le certificat tout seul.')], ['nginx', p.nginx, T('Certificate by Let’s Encrypt (certbot), to adapt.', 'Certificat par Let’s Encrypt (certbot), à adapter.')]].map(([name, text, hint]) => h('div', { class: 'stack xs' }, h('div', { class: 'row' }, h('strong', { class: 'grow' }, name), btn(T('Copy', 'Copier'), () => copy(text), { small: true, icon: 'copy' })), h('pre', { class: 'proxy' }, text), h('span', { class: 'faint small' }, hint))) : []));
+  }
   /** Same Wi-Fi, and no phone has got through yet: what may stand in the way. */
   function reachPanel(l) {
     const others = l.addresses.filter(ip => !l.address.includes('//' + ip + ':'));
@@ -1873,15 +1903,19 @@
     if (S.mobileCommand && S.mobileCommand.until < Date.now()) S.mobileCommand = null;
     const pair = S.mobileCommand ? null : m.pairing; // one QR code at a time
     return h('div', { class: 'stack' },
-      m.problem ? note(m.problem, 'bad') : null,
+      m.problem && !m.setup?.running && m.problem !== m.setup?.error ? note(m.problem, 'bad', m.consent ? btn(T('Allow HTTPS', 'Autoriser HTTPS'), () => post('mobile:setup', { way: 'tailscale' }), { small: true, kind: 'primary' }) : null) : null,
       m.live ? panel({ title: T('Open for the phone', 'Ouvert au téléphone'), sub: WAYS.find(w => w[0] === m.live.via)?.[1], actions: [btn(T('Turn off', 'Désactiver'), () => { S.mobileBusy = true; render(); post('mobile:off'); }, { icon: 'stop', small: true, busy: S.mobileBusy })] },
         pair ? h('div', { class: 'panel-b pair' }, qrCode(pair.qr), h('div', { class: 'stack sm' }, h('strong', null, pair.waiting ? T('Answer the question of VS Code', 'Répondez à la question de VS Code') : T('Scan with the camera of the phone', 'Scannez avec l’appareil photo du téléphone')), h('p', { class: 'muted' }, T('or open ', 'ou ouvrez '), h('code', null, m.live.address), T(' and type', ' et tapez')), h('code', { class: 'pair-code' }, pair.code), h('p', { class: 'faint small' }, T('Works once, until ', 'Sert une fois, jusqu’à ') + new Date(pair.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) + T('. VS Code then asks whether to allow this phone.', '. VS Code demande ensuite s’il faut autoriser ce téléphone.'))))
           : h('div', { class: 'panel-b row' }, h('code', null, m.live.address), h('span', { class: 'grow' }), btn(T('Pair a phone', 'Relier un téléphone'), () => { S.mobileCommand = null; post('mobile:pair'); }, { icon: 'plus', kind: 'primary' })))
         : panel({ title: T('Corral on the phone', 'Corral sur le téléphone'), sub: T('The same screens, on a phone, for the projects of this computer.', 'Les mêmes écrans, sur un téléphone, pour les projets de cet ordinateur.') },
-          rows(...WAYS.map(([id, label, text]) => row({ icon: d.via === id ? 'check' : 'dot', title: label, sub: [text], cls: d.via === id ? 'on' : '', onclick: () => { d.via = id; render(); } }))),
+          rows(...WAYS.map(([id, label, text]) => row({ icon: d.via === id ? 'check' : 'dot', title: label, sub: [text], cls: d.via === id ? 'on' : '', onclick: () => { d.via = id; render(); if (id !== 'address' && id !== 'wifi') post('mobile:look', { way: id }); } }))),
           h('div', { class: 'panel-b stack sm' },
             d.via === 'address' ? field(T('Address', 'Adresse'), h('input', { class: 'input', id: 'mobile-address', placeholder: 'https://corral.exemple.fr', value: d.address, oninput: e => { d.address = e.target.value; } }), T('The tunnel leads to http://127.0.0.1:', 'Le tunnel mène à http://127.0.0.1:') + d.port) : null,
-            h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, T('Off by default. A phone enters with a code, and your agreement in VS Code.', 'Désactivé par défaut. Un téléphone entre avec un code, et votre accord dans VS Code.')), btn(T('Turn on', 'Activer'), turnOn, { icon: 'check', kind: 'primary', busy: S.mobileBusy })))),
+            d.via === 'address' ? proxyHelp(d) : null,
+            d.via === 'cloudflare' ? field(T('Name in your domain', 'Nom dans votre domaine'), h('input', { class: 'input', id: 'mobile-host', placeholder: 'corral.exemple.fr', value: d.host ??= m.host || '', oninput: e => { d.host = e.target.value; } }), T('Free: it must not be used by another site.', 'Libre : il ne doit pas servir à un autre site.')) : null,
+            ['tailscale', 'cloudflare'].includes(d.via) ? setupSteps(d.via, () => d.host) : h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, T('Off by default. A phone enters with a code, and your agreement in VS Code.', 'Désactivé par défaut. Un téléphone entre avec un code, et votre accord dans VS Code.')), btn(T('Turn on', 'Activer'), turnOn, { icon: 'check', kind: 'primary', busy: S.mobileBusy })))),
+      m.live?.via === 'tailscale' ? panel({ title: T('On the phone', 'Sur le téléphone') }, tailscalePhone(m)) : null,
+      m.live?.check === 'wait' ? note(T('Checking that the address leads here… A new one can take a minute.', 'Vérification que l’adresse mène bien ici… Une nouvelle peut prendre une minute.')) : m.live?.check === 'no' ? note(T('From this computer, this address does not lead to Corral. The phone will probably not reach it either: check the tunnel or the proxy, and the DNS entry.', 'Depuis cet ordinateur, cette adresse ne mène pas à Corral. Le téléphone ne l’atteindra sans doute pas non plus : vérifiez le tunnel ou le proxy, et l’entrée DNS.'), 'warn') : null,
       m.live?.via === 'wifi' && !m.live.reached ? reachPanel(m.live) : null,
       m.devices.length ? panel({ title: T('Phones', 'Téléphones'), sub: String(m.devices.length) }, rows(...m.devices.map(x => row({ icon: 'link', title: x.name, sub: [state(x.online ? T('connected', 'connecté') : T('seen ', 'vu ') + ago(x.seen), x.online ? 'ok' : ''), x.workspace ? tag(T('has the workspace', 'a l’espace de travail')) : x.offline ? tag(T('also with the computer off', 'aussi ordinateur éteint')) : null],
         actions: [x.workspace ? null : btn(x.offline ? T('Computer on only', 'Ordinateur allumé seulement') : T('Also with it off', 'Aussi ordinateur éteint'), async () => {
@@ -1974,9 +2008,10 @@
     switch (m?.type) {
       case 'fleet': S.fleet = m; applyLook(m.appearance); typing() ? renderKeepFocus() : render(); break;
       case 'env': S.env = m; renderKeepFocus(); break;
+      case 'mobile:proxy': S.mobileProxy = m; if (S.screen === 'mobile') render(); break;
       case 'mobile:command': S.mobileCommand = m; S.mobileBusy = false; if (S.screen === 'mobile') render(); break;
       case 'sync:state': S.sync = m; if (!m.running) S.syncAct = ''; if (S.screen === 'mobile') renderKeepFocus(); break;
-      case 'mobile:state': S.mobile = m; S.mobileBusy = false; if (S.screen === 'mobile') renderKeepFocus(); break;
+      case 'mobile:state': { S.mobile = m; S.mobileBusy = false; const way = m.live ? m.live.via : S.mobileDraft?.via || m.via || 'tailscale'; if (S.screen === 'mobile' && !PHONE() && !m.setup && (way === 'tailscale' || (way === 'cloudflare' && !m.live)) && Date.now() - (S.mobileLook || 0) > 10000) { S.mobileLook = Date.now(); post('mobile:look', { way }); } if (S.screen === 'mobile') renderKeepFocus(); break; }
       case 'mobile:link': case 'mobile:queue': if (m.state === 'on' && S.watch) S.watch.at = 0; if (S.screen === 'mobile') render(); break;
       case 'watch:machine': if (S.watch) S.watch.machine = m.machine; break;
       case 'watch:row': { const w = S.watch ||= { rows: new Map(), acting: new Set() }; w.rows.set(m.row.repo, m.row); if (S.screen === 'watch') renderKeepFocus(); break; }

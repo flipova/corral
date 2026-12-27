@@ -5,6 +5,7 @@
 <!-- corral:section:start id="s02" type="section" title="Depuis 4.1.0" order="2" after="s01" -->
 ## Depuis 4.1.0
 
+- **Le chemin jusqu'au téléphone, configuré en un clic** : Tailscale, ou un tunnel Cloudflare sur votre domaine ; la configuration de Caddy ou nginx est écrite pour vous ; Corral vérifie que l'adresse mène à lui. Tailscale sans HTTPS autorisé n'échoue plus sans rien dire : sa page s'ouvre.
 - **Même Wi-Fi** : un téléphone qui ne passe pas est aidé : pare-feu de Windows ouvert depuis l'écran **Téléphone**, choix de l'adresse, `http://` mené à `https://` ; l'adresse du vrai réseau passe avant celles des machines virtuelles.
 - **Installer sur Android** : un QR code ouvre la commande sur le téléphone, avec son bouton **Copier**.
 <!-- corral:section:end id="s02" -->

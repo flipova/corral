@@ -16,7 +16,7 @@ const monitor = require('../core/monitor.cjs');
 const root = path.join(__dirname, '..');
 
 /** A server, a host that says what it receives, and the person at the computer who answers `answer`. */
-async function world(t, { workspace = '', answer = 'Autoriser', on = m => ({ type: 'echo', of: m.type }), exec, via = 'address', trusted = true } = {}) {
+async function world(t, { spawn, typed = [], opened = [], workspace = '', answer = 'Autoriser', on = m => ({ type: 'echo', of: m.type }), exec, via = 'address', trusted = true } = {}) {
   const memory = new Map(), kept = new Map(), views = [], asked = [], disposed = [];
   const mobile = createMobile({
     root, ui, workspace: () => workspace, lang: () => 'fr', mode: () => 'full', isTrusted: () => trusted,
@@ -24,6 +24,7 @@ async function world(t, { workspace = '', answer = 'Autoriser', on = m => ({ typ
     secrets: { get: async k => kept.get(k), store: async (k, v) => { kept.set(k, v); } },
     bind: view => { views.push(view); const sub = view.onDidReceiveMessage(async m => { const x = await on(m, view); if (x) await view.postMessage(x); }); return { dispose: () => { disposed.push(view); sub.dispose(); } }; },
     confirmAtComputer: async (text, detail, buttons) => { asked.push([text, ui.remote()]); return buttons.find(b => b === answer); },
+    noCheck: true, spawn, typeInTerminal: (...a) => typed.push(a.join(': ')), openUrl: u => opened.push(u),
     exec: exec || (async () => ({ code: 127, stdout: '', stderr: '' })), pack: async () => ({ repos: {}, tokens: { 'git.example.org/acme': 'forge-token' } }),
   });
   t.after(() => mobile.dispose());
@@ -146,13 +147,18 @@ test('the page: its own files only, closed headers, one version for all of it', 
 test('Tailscale: what is served, what is refused, and closed when turned off', async t => {
   const ran = []; let served = '{}';
   const exec = async (p, a) => { ran.push([p, ...a].join(' ')); if (a[0] === 'status') return { code: 0, stdout: '{"Self":{"DNSName":"pc.tail1.ts.net."}}', stderr: '' }; if (a[1] === 'status') return { code: 0, stdout: served, stderr: '' }; return { code: 0, stdout: '', stderr: '' }; };
-  const w = await world(t, { via: 'tailscale', exec });
+  const { EventEmitter } = require('node:events'); let says = '', code = 0;
+  const spawn = (p, a) => { ran.push([p, ...a].join(' ')); const c = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() { c.killed = true; } }); setImmediate(() => { if (says) c.stderr.emit('data', says); if (!/visit/.test(says)) c.emit('close', code); }); return c; };
+  const w = await world(t, { via: 'tailscale', exec, spawn });
   assert.equal(w.mobile.state().live.address, 'https://pc.tail1.ts.net:8443');
   assert.ok(ran.includes('tailscale serve --bg --https=8443 http://127.0.0.1:' + w.port));
   await w.mobile.handle(w.pc, { type: 'mobile:off' }); assert.ok(ran.includes('tailscale serve --https=8443 off')); await assert.rejects(w.call('/'));
   served = JSON.stringify({ Web: { 'pc.tail1.ts.net:8443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9999' } } } } }); ran.length = 0;
   await w.mobile.handle(w.pc, { type: 'mobile:on', via: 'tailscale', port: w.port });
   assert.match(w.mobile.state().problem, /sert déjà autre chose/); assert.ok(!ran.some(x => /serve (--bg|--https)/.test(x)), 'what someone else serves is left alone');
+  served = '{}'; says = 'Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nAbc\n\n';
+  await w.mobile.handle(w.pc, { type: 'mobile:on', via: 'tailscale', port: w.port }); assert.equal(w.mobile.state().consent, 'https://login.tailscale.com/f/serve?node=nAbc', 'the page to open, instead of a wait without end'); assert.equal(w.mobile.state().live, null);
+  says = 'Access denied: serve config denied\n'; code = 1; await w.mobile.handle(w.pc, { type: 'mobile:on', via: 'tailscale', port: w.port }); assert.match(w.mobile.state().problem, /--operator/); assert.equal(w.mobile.state().consent, '');
   const missing = await world(t, { via: 'tailscale' }); assert.match(missing.mobile.state().problem, /pas installé/);
   await missing.mobile.handle(missing.pc, { type: 'mobile:on', via: 'address', address: 'http://pc.example.org' }); assert.match(missing.mobile.state().problem, /https/);
 });
@@ -243,4 +249,35 @@ test('same Wi-Fi: an address typed without https leads to it, and nothing else i
 test('the firewall and the address are set at the computer only', async t => {
   const calls = []; const w = await world(t, { exec: async (...a) => { calls.push(a); return { code: 0, stdout: '', stderr: '' }; } }); const a = await w.open(await w.pair());
   for (const type of ['mobile:firewall', 'mobile:lan']) { await a.send({ type, ip: '10.0.0.1' }); } await assert.rejects(w.mobile.handle({ remote: { device: 'x' }, postMessage: async () => {} }, { type: 'mobile:firewall' }), /ordinateur/); assert.deepEqual(calls, []);
+});
+
+test('a way set up by itself, step after step, with programs that answer as the real ones', { skip: process.platform === 'win32' }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-ways-')); t.after(() => fs.rm(dir, { recursive: true, force: true })); const { execFile } = require('node:child_process'); const at = f => path.join(dir, f), put = (f, x = '') => fs.writeFile(at(f), x), has = f => fs.stat(at(f)).then(() => true, () => false);
+  const tool = (name, text) => fs.writeFile(at(name), '#!/bin/sh\nD=' + JSON.stringify(dir) + '\necho "$@" >> "$D/' + name + '.ran"\n' + text, { mode: 0o755 });
+  const env = { ...process.env, PATH: dir + ':' + process.env.PATH, HOME: dir };
+  const exec = (p, a) => new Promise(r => execFile(p, a, { env }, (e, stdout, stderr) => r({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout, stderr }))), spawn = (p, a, o) => require('node:child_process').spawn(p, a, { ...o, env });
+  const until = async (f, what) => { for (let i = 0; i < 150; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(what + ' ' + JSON.stringify(w.mobile.state())); };
+  const homedir = os.homedir; os.homedir = () => dir; t.after(() => { os.homedir = homedir; });
+  const typed = [], opened = []; const w = await world(t, { exec, spawn, typed, opened }); await w.mobile.handle(w.pc, { type: 'mobile:off' }); const s = () => w.mobile.state(), { createWays } = require('../core/ways.cjs');
+  if (createWays({ t: x => x, exec }).program('tailscale') !== 'tailscale' || createWays({ t: x => x, exec }).program('cloudflared') !== 'cloudflared') return t.skip('installed here for real');
+
+  // Tailscale: installed in the terminal, signed in, HTTPS allowed, open
+  await w.mobile.handle(w.pc, { type: 'mobile:setup', way: 'tailscale' }); await until(() => s().setup.step === 'install', 'install'); assert.equal(typed.length + opened.length, 1);
+  await tool('tailscale', 'case "$1 $2" in\n"status --json") if [ -f "$D/in" ]; then echo \'{"BackendState":"Running","Self":{"DNSName":"pc.t.ts.net."},"Peer":{"k":{"OS":"android","HostName":"Pixel"}}}\'; else echo \'{"BackendState":"NeedsLogin"}\'; fi;;\n"serve status") echo "{}";;\n"serve --bg") if [ -f "$D/https" ]; then exit 0; fi; printf "To enable, visit:\\n\\n   https://login.tailscale.com/f/serve?node=x\\n\\n"; exec sleep 30;;\n"up "*) printf "To authenticate, visit:\\n\\n\\thttps://login.tailscale.com/a/123\\n\\n"; exec sleep 30;;\nesac\n');
+  await until(() => s().setup.step === 'connect', 'connect'); if (process.platform === 'linux') assert.match(typed.at(-1), /sudo tailscale up --operator/); else await until(() => opened.includes('https://login.tailscale.com/a/123'), 'login');
+  await put('in'); await until(() => s().setup.link.includes('/f/serve'), 'https'); assert.ok(opened.includes('https://login.tailscale.com/f/serve?node=x')); assert.deepEqual(s().setup.steps.map(x => x[1]), [true, true, false]); assert.deepEqual(s().setup.phones, ['Pixel']);
+  await put('https'); await until(() => s().live, 'open'); assert.equal(s().live.address, 'https://pc.t.ts.net:8443'); assert.equal(s().setup, null); assert.ok(s().pairing.code); assert.equal(opened.filter(u => u.includes('/f/serve')).length, 1, 'opened once');
+  await w.mobile.handle(w.pc, { type: 'mobile:off' });
+
+  // Cloudflare: the name asked, an entry already used refused, then the tunnel that lives and ends with Corral
+  await assert.rejects(w.mobile.handle(w.pc, { type: 'mobile:setup', way: 'cloudflare', host: 'x y' }), /domaine/);
+  await tool('cloudflared', 'ID=11111111-2222-3333-4444-555555555555\ncase "$*" in\n*login*) echo "https://dash.cloudflare.com/argotunnel?aud=&callback=x " >&2; while [ ! -f "$D/ok" ]; do sleep 0.1; done; mkdir -p "$D/.cloudflared"; touch "$D/.cloudflared/cert.pem";;\n*create*) echo "{}" > "$D/.cloudflared/$ID.json"; echo "Created tunnel x with id $ID";;\n*"route dns"*) if [ -f "$D/used" ]; then echo "An A, AAAA, or CNAME record with that host already exists." >&2; exit 1; fi; echo "INF Added CNAME corral.exemple.fr which will route to this tunnel tunnelID=$ID" >&2;;\n*run*) echo "INF Registered tunnel connection connIndex=0" >&2; echo $$ > "$D/pid"; exec sleep 60;;\nesac\n');
+  await put('used'); await w.mobile.handle(w.pc, { type: 'mobile:setup', way: 'cloudflare', host: 'https://Corral.exemple.fr/' }); await until(() => s().setup.link.includes('argotunnel'), 'sign in'); await put('ok');
+  await until(() => s().setup.error, 'used'); assert.match(s().setup.error, /mène déjà ailleurs/); assert.match(await fs.readFile(at('cloudflared.ran'), 'utf8'), /tunnel delete 11111111/); await fs.rm(at('used'));
+  await w.mobile.handle(w.pc, { type: 'mobile:setup', way: 'cloudflare', host: 'corral.exemple.fr' }); await until(() => s().live, 'tunnel'); assert.equal(s().live.address, 'https://corral.exemple.fr');
+  assert.match(await fs.readFile(at('.corral/cloudflared/11111111-2222-3333-4444-555555555555.yml'), 'utf8'), new RegExp('hostname: "corral.exemple.fr"\n    service: "http://127.0.0.1:' + w.port)); await until(() => has('pid'), 'pid'); const pid = Number(await fs.readFile(at('pid'), 'utf8')); process.kill(pid, 0);
+  await w.mobile.handle(w.pc, { type: 'mobile:off' }); await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 'the tunnel ends with Corral');
+
+  await w.mobile.handle(w.pc, { type: 'mobile:proxy', host: 'corral.exemple.fr' }); assert.match(w.pc.last.caddy, /reverse_proxy 127\.0\.0\.1:/); await assert.rejects(w.mobile.handle(w.pc, { type: 'mobile:proxy', host: 'a;b' }), /adresse/);
+  await assert.rejects(w.mobile.handle({ remote: { device: 'x' }, postMessage: async () => {} }, { type: 'mobile:setup', way: 'tailscale' }), /ordinateur/);
 });

@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 4.1.0
 
+- **The way to the phone, set up in one click**: Tailscale, or a Cloudflare tunnel on your domain; the configuration of Caddy or nginx is written for you; Corral checks that the address leads to it. Tailscale without HTTPS allowed no longer fails without a word: its page opens.
 - **Same Wi-Fi**: a phone that does not get through is helped: firewall of Windows opened from the screen **Phone**, choice of the address, `http://` led to `https://`; the address of the real network comes before those of virtual machines.
 - **Install on Android**: a QR code opens the command on the phone, with its **Copy** button.
 
