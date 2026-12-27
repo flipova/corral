@@ -220,3 +220,27 @@ test('a workspace with a policy: the phone alone reads, and changes nothing', { 
   await host.handle({ type: 'watch:act', repo: 'api', action: 'merge', id: 1, sha: 'a'.repeat(40) });
   assert.match(said.find(m => m.type === 'told').text, /politique/); assert.deepEqual(sent, []);
 });
+
+test('same Wi-Fi: the address of the real network first, virtual cards last', () => {
+  const { localAddresses, windowsRule } = require('../core/lan.cjs'); const card = (address, mac = '3c:22:fb:00:00:01') => [{ address, mac, family: 'IPv4', internal: false }];
+  const nets = { 'Ethernet 2': card('192.168.56.1', '0a:00:27:00:00:05'), 'VMware Network Adapter VMnet8': card('192.168.80.1', '00:50:56:c0:00:08'), 'vEthernet (WSL)': card('172.20.0.1'), 'Wi-Fi': card('10.0.0.12'), Ethernet: card('192.168.1.20') };
+  assert.deepEqual(localAddresses('192.168.1.20', nets), ['192.168.1.20', '10.0.0.12', '192.168.56.1']); assert.equal(localAddresses('', nets)[0], '10.0.0.12'); assert.deepEqual(localAddresses('', { eth0: card('8.8.8.8') }), []);
+  const { script, args } = windowsRule("C:\\Users\\O'Neil\\Code.exe", 7717); assert.match(script, /'C:\\Users\\O''Neil\\Code\.exe'/); assert.match(script, /-LocalPort 7717 .*-RemoteAddress LocalSubnet/);
+  assert.equal(Buffer.from(/EncodedCommand','([^']+)'/.exec(args.at(-1))[1], 'base64').toString('utf16le'), script);
+});
+
+test('same Wi-Fi: an address typed without https leads to it, and nothing else is served in clear', async t => {
+  const cards = os.networkInterfaces; os.networkInterfaces = () => ({ wlan0: [{ address: '192.168.77.1', mac: '3c:22:fb:00:00:01', family: 'IPv4', internal: false }] }); t.after(() => { os.networkInterfaces = cards; });
+  const w = await world(t, { via: 'wifi' }); assert.equal(w.mobile.problem(), ''); const at = '127.0.0.1:' + w.port;
+  for (const p of ['/', '/install/' + 'A'.repeat(20), '/api/hello']) { const r = await fetch('http://' + at + p, { redirect: 'manual' }); assert.deepEqual([r.status, r.headers.get('location'), await r.text()], [302, w.mobile.live().address + '/', '']); }
+  const get = (p, headers = {}) => new Promise((resolve, reject) => require('node:https').get('https://' + at + p, { rejectUnauthorized: false, headers }, r => { let b = ''; r.on('data', d => { b += d; }); r.on('end', () => resolve({ status: r.statusCode, body: b, headers: r.headers })); }).on('error', reject));
+  assert.equal((await get('/api/hello')).status, 200); assert.equal(w.mobile.state().live.reached, 0, 'this computer is not a phone');
+  await w.mobile.handle(w.pc, { type: 'mobile:install' }); const { link, command, qr } = w.pc.last; assert.ok(qr.d); const p = new URL(link).pathname;
+  const page = await get(p, { Accept: 'text/html,*/*' }); assert.match(page.headers['content-type'], /html/); assert.match(page.headers['content-security-policy'], /script-src 'nonce-/); const shown = /<textarea[^>]*>([^<]*)</.exec(page.body)[1].replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(n)); assert.equal(shown, command);
+  assert.match((await get(p, { Accept: '*/*' })).body, /^#!\/bin\/sh/, 'curl still gets the installer'); assert.equal((await get('/install/' + 'A'.repeat(20), { Accept: 'text/html' })).status, 404);
+});
+
+test('the firewall and the address are set at the computer only', async t => {
+  const calls = []; const w = await world(t, { exec: async (...a) => { calls.push(a); return { code: 0, stdout: '', stderr: '' }; } }); const a = await w.open(await w.pair());
+  for (const type of ['mobile:firewall', 'mobile:lan']) { await a.send({ type, ip: '10.0.0.1' }); } await assert.rejects(w.mobile.handle({ remote: { device: 'x' }, postMessage: async () => {} }, { type: 'mobile:firewall' }), /ordinateur/); assert.deepEqual(calls, []);
+});

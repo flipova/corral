@@ -22,6 +22,15 @@ There is no other service and no account to create. Off by default.
 | **My own address** | anywhere | yes | an https address that leads to `http://127.0.0.1:7717`: Cloudflare Tunnel, a reverse proxy. Whoever runs the tunnel can read what goes through |
 | **Same Wi-Fi** | at home | no | nothing to install; the browser warns once about the certificate of this computer |
 
+### Same Wi-Fi: "site unreachable"
+
+As long as no phone has got through, the screen **Phone** says so and lists what to check:
+
+1. **The firewall of the computer.** Windows blocks VS Code by default, and for good once its question has been closed. **Allow** opens this port only, to the local network only (rule *Corral (phone)*), and turns off the rules that block VS Code; Windows asks for the agreement of an administrator. On a computer managed by a company, or with the firewall of an antivirus, it is set there. macOS and Linux: the screen says where.
+2. **Another address**, when the computer has several (cable and Wi-Fi, virtual machines).
+3. **The network**: the same Wi-Fi, not mobile data, nor a guest network, which keeps devices apart; no VPN.
+4. Otherwise **Tailscale**, which does without all this.
+
 VS Code has to be open with the workspace: Corral runs in it. One window at a time serves the phone.
 
 ## What the linked phone shows
@@ -46,7 +55,7 @@ The whole workspace is in the files of the phone, and Corral runs there: the pro
 
 1. On the computer, screen **Phone**, turned on as above. Then **Install**, there or on the linked phone. The computer asks for your agreement.
 2. On the phone, install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/). The one of the Play Store is another build.
-3. Copy the command shown (it works once, for 20 minutes), paste it in Termux, Enter. It installs Node.js, git and the GitHub CLI, then Corral, the starter folder, `corral.env` and the vault.
+3. Scan the QR code shown with the camera of the phone: the command appears there, with a **Copy** button (it works once, for 20 minutes). Paste it in Termux, Enter. It installs Node.js, git and the GitHub CLI, then Corral, the starter folder, `corral.env` and the vault.
 4. Corral opens in the browser: **Add to Home Screen**. Screen **Synchronization**, choose the repositories to copy.
 
 The starter folder of the computer has to be followed by git.
