@@ -93,6 +93,18 @@ Every job of a pipeline Corral generates for GitHub reads its runner from the va
 
 The **runners** plugin of the library does it in one click: it sets the variable on the repositories of the fleet: the private ones by default, all of them (public ones too, asked first), a selection, or one by one (on the free plan of GitHub, a variable of the organization does not reach private repositories, so each repository carries its own); it installs the official runner on this computer (checked against the SHA-256 of its release, registered for the organization with the label `corral`, started as a service on Linux and macOS); and it says when no runner is online, since the jobs then wait. A runner needs Docker for the jobs that run in an image and for the local Supabase of a backend.
 
+**A few runners for many repositories.** GitHub gives each job to the first free runner, in the order the jobs were created, whatever their repository: it has no way to say "this runner stays with this pipeline". A pipeline cut into four jobs therefore goes back to the queue four times, and between two of its jobs the runner works for another repository. `gather: true` at the top of `ci/ci.yml` (then `corral ci sync`) makes one job of what can follow on the same machine:
+
+| Job | With `gather: true` |
+| --- | --- |
+| integrity | its steps open the first verify job, when that is one job (one version in `runtimes`, no parallel lanes) |
+| verify of the next track | continues the same job, without doing its setup twice, unless it has parallel lanes |
+| security | its steps close the last verify job, after a clean checkout |
+| deliver | unchanged: each has its environment, its secrets, its approvals |
+| summary | on a tag only |
+
+The security steps then run in a job that may hold a wider token than theirs (`contents: write` when a step repairs the code). On GitHub's machines, where each job gets a machine at once, keep the default.
+
 ## GitHub API quota and large inventories
 
 Corral's GitHub client serializes requests per API host, coalesces identical pending GETs, uses conditional GETs (ETags) and short-lived in-memory metadata, and spaces writes by at least one second. A rate-limit response pauses further requests to that API until the reset or retry-after instant; no mutation is retried automatically. A partial CI inventory is not proof that a secret is absent. The Vault audit must not offer cleanup or publication from incomplete data.

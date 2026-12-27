@@ -238,12 +238,12 @@ function parseV3(doc, text, loose = false) {
             stages.push({ name, steps: tr.steps, ...(lanes ? { lanes } : {}) });
         });
     }
-    const { environments, environment, runtimes, dependencies } = parseTop(doc, problems);
+    const { environments, environment, runtimes, dependencies, gather } = parseTop(doc, problems);
     if (problems.length && !(loose && stages.length))
         throw new ContractError(problems);
     const first = stages[0];
     // steps / tracks: the first track, for the readers that look at one track (the pipeline of a single track, the security steps)
-    return { version: CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps: first.steps, ...(first.lanes ? { tracks: first.lanes } : {}), stages, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(dependencies ? { dependencies } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text), ...(problems.length ? { problems } : {}) };
+    return { version: CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps: first.steps, ...(first.lanes ? { tracks: first.lanes } : {}), stages, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(gather ? { gather } : {}), ...(dependencies ? { dependencies } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text), ...(problems.length ? { problems } : {}) };
 }
 /** The top-level keys every format shares: kind, environments, image / env / services, runtimes, dependencies. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML
@@ -292,7 +292,9 @@ function parseTop(doc, problems) {
                 dependencies = { branch: d.branch };
         }
     }
-    return { environments, environment, runtimes, dependencies };
+    if (doc.gather !== undefined && typeof doc.gather !== 'boolean')
+        problems.push('"gather" is true or false');
+    return { environments, environment, runtimes, dependencies, gather: doc.gather === true };
 }
 /** A contract in version 1 or 2: no longer read, `upgradeContract` (corral ci upgrade) rewrites it in version 3. */
 export class LegacyContractError extends Error {
@@ -330,7 +332,7 @@ export function parseContract(text, { legacy = false, loose = false } = {}) {
     else {
         checkSteps(steps, problems);
     }
-    const { environments, environment, runtimes, dependencies } = parseTop(doc, problems);
+    const { environments, environment, runtimes, dependencies, gather } = parseTop(doc, problems);
     const tracks = parseTracks(doc, problems, v2);
     // version 2: every track says what it delivers (a sub-workflow, a command, or skip: a clean no-op), nothing is left to a default
     if (v2 && tracks && steps && typeof steps === 'object')
@@ -339,12 +341,12 @@ export function parseContract(text, { legacy = false, loose = false } = {}) {
                 problems.push(`tracks.${name}: no deliver step: declare it (use: ci/lib/<name> to deploy, or skip: "<why>" to deploy nothing)`);
     if (problems.length)
         throw new ContractError(problems);
-    return { version: v2 ? 2 : LEGACY_CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(dependencies ? { dependencies } : {}), ...(tracks ? { tracks } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text) };
+    return { version: v2 ? 2 : LEGACY_CONTRACT_VERSION, ...(doc.kind ? { kind: doc.kind } : {}), steps, ...(environments ? { environments } : {}), ...environment, ...(runtimes ? { runtimes } : {}), ...(gather ? { gather } : {}), ...(dependencies ? { dependencies } : {}), ...(tracks ? { tracks } : {}), text: String(text).replace(/\r\n/g, '\n'), fp: fingerprintOf(text) };
 }
 // --- writing the file ---------------------------------------------------------
 /** Stable, readable text for a contract object { steps: { id: {mode: …} } }. */
 /** The top-level keys a step editor does not own: kept as they are when it rewrites the file. */
-export const keepTop = (contract) => ({ image: contract?.image, env: contract?.env, services: contract?.services, environments: contract?.environments, runtimes: contract?.runtimes, dependencies: contract?.dependencies, tracks: contract?.tracks, kind: contract?.kind, stages: contract?.stages });
+export const keepTop = (contract) => ({ image: contract?.image, env: contract?.env, services: contract?.services, environments: contract?.environments, runtimes: contract?.runtimes, gather: contract?.gather, dependencies: contract?.dependencies, tracks: contract?.tracks, kind: contract?.kind, stages: contract?.stages });
 /**
  * Version 2 needs tracks and a delivery per track: without tracks, one track `main`; a single track takes the top-level `deliver`;
  * a track that delivers nothing says so (skip). What a project already declares is never changed.
@@ -381,7 +383,7 @@ export function stagesV3(steps, tracks, stages) {
         return [{ name: names[0], steps: { ...v2.steps, ...v2.tracks[names[0]].steps } }];
     return [{ name: 'main', steps: v2.steps, lanes: v2.tracks }];
 }
-export function writeContract(steps0, { header = true, environments, runtimes, dependencies, image, env, services, tracks: tracks0, kind, stages: stages0, version = CONTRACT_VERSION } = {}) {
+export function writeContract(steps0, { header = true, environments, runtimes, gather, dependencies, image, env, services, tracks: tracks0, kind, stages: stages0, version = CONTRACT_VERSION } = {}) {
     const out = [];
     const v3 = version === CONTRACT_VERSION;
     const { steps, tracks } = version === 2 ? tracksV2(steps0, tracks0) : { steps: steps0, tracks: tracks0 };
@@ -399,6 +401,8 @@ export function writeContract(steps0, { header = true, environments, runtimes, d
     out.push(...writeEnvironment({ image: typeof image === 'string' ? { verify: image } : image, env, services }));
     if (runtimes?.length)
         out.push(`runtimes: [${runtimes.join(', ')}]`);
+    if (gather)
+        out.push('gather: true');
     if (dependencies?.branch)
         out.push('dependencies:', `  branch: ${scalar(dependencies.branch)}`);
     if (v3) {
@@ -472,6 +476,7 @@ export function contractSchema() {
             { key: 'image', value: 'a container image (verify job), or { verify, deliver }', what: 'Runs the job INSIDE this image (GitHub: `container:`, GitLab: `image:`), so any language or toolchain works with nothing installed by the pipeline: JDK, .NET, Ruby, PHP, Elixir, Dart, Swift, C/C++… The image needs a shell and git (or `actions/checkout` falls back to an archive download). `image: maven:3.9-eclipse-temurin-21` is the verify job; `{ verify: …, deliver: … }` sets both. The security and docs jobs stay on the runner. Default: the runner itself.' },
             { key: 'env', value: 'mapping NAME: value', what: 'Variables of the verify and deliver jobs (a step\u2019s own `env` adds to them). Single-line values; secrets as `${{ secrets.NAME }}` on GitHub.' },
             { key: 'services', value: 'mapping name → { image, env?, ports? }', what: 'Service containers next to the verify job (a database, a queue, a mock server…), reachable by their name. Up to 5.' },
+            { key: 'gather', value: 'true or false', what: 'With a few runners of your own: the integrity, the checks and the security steps follow one another in one job, on the same machine, instead of one job each going back to the queue. The summary has its job on a tag only. GitHub; default: false.' },
             { key: 'runtimes', value: 'list of 1 to 6 runtime versions, like [22, 24]', what: 'The versions of the language runtime the verify job runs on (one job per version). Default: the model’s own matrix. Set it to what your dependencies really support, for example the versions of the `engines` field.' },
             { key: 'dependencies', value: 'mapping { branch: <name> }', what: 'An intermediary branch for dependency updates (Dependabot). Its pull requests go to that branch instead of the default one, where the verify job is ADVISORY (a failure does not block them), so an update is never stuck on its own incompatibility. A pull request from that branch to the default branch then runs the whole blocking pipeline, repair-by-`fix` included: and is where an incompatibility is corrected before it can reach production. `corral work deps` keeps the branch and that pull request in order.' },
             { key: 'tracks', required: true, value: 'ordered mapping track name → { steps, parallel? } (1 to 6 tracks)', what: 'The pipeline in its order: each track runs after the previous one (its own verify and deliver jobs), with its `steps`, one entry per step, a step left out is not run, and its `deliver` (required: a sub-workflow, a command, or skip, which deploys nothing). One track is the plain pipeline. The security and docs steps run once for the repository: they go in the first track.' },

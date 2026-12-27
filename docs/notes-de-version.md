@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 3.4.1
 
+- **`gather: true`** in `ci/ci.yml`: with a few runners of your own, the integrity, the checks and the security steps follow one another in one job, on the same machine, instead of four jobs that each go back to the end of the queue of every repository. Measured on two runners: a pipeline with 178 seconds of work took 639, the rest was the queue (medians of 43).
 - **Runners: activity and queue** (*CI runners* 1.13): which repository and which pipeline each runner has, since when, and the jobs that wait for one, in order, with the reason. The log of a runner in a container hangs a sign with the repository and the pipeline of its job. Update the runners once to have it.
 - A table of a plugin can be read again by itself while its tab is in view (`every` and `again`).
 - A documentation site in several languages opens in the reader's own on the first visit (English when it does not have it); the menu decides afterwards. Adding a language to an existing site now updates it. A site already generated takes the `headTags` line of [`website/docusaurus.config.ts`](https://github.com/flipova/corral/blob/main/website/docusaurus.config.ts) by hand, since that file is yours.
