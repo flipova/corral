@@ -14,7 +14,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 - **Back to the flow** returns to the graph, as it was left.
 - **`corral` in every terminal of VS Code**, PowerShell included: nothing to install, open a new terminal.
 - **Import of a `.env`**: the environments are chosen, for the whole file or key by key; nothing goes into `dev` by default any more, from the screen or the command (`--env staging,prod`, `--keep`). Adding a key takes several environments too.
-- **A site in a project of another kind** (Python, Go…): a track installed with `node-install` gets Node.js, and its delivery installs and builds before it publishes.
+- **A site in a project of another kind** (Python, Go…): a track installed with `node-install` gets Node.js, and its delivery installs and builds before it publishes. In a gathered pipeline, the clean checkout before the security steps reads the repository with the token of the job, not with the one of the dependencies.
 - **The search in the code is asked for** (*Vault and forge* 3.2): one key, the ticked rows or everything, in the repository of the key only. The screen opens without it. For plugins: `corral.code.usage(keys, { repos })`.
 - **GitLab**: a value common to every environment goes to the scope `*`, as announced, and no longer to each one.
 - **Publish** no longer offers to put everything in the repository or in the environment: this is what mixed them. The place of a key is chosen for that key.

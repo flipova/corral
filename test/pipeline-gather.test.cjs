@@ -60,3 +60,11 @@ test('gathered: several versions of the runtime keep one job each, and the key i
   assert.match(writeContract(c.steps, keepTop(c)), /^gather: true$/m);
   assert.throws(() => parseContract(ONE.replace('gather: true', 'gather: maybe')));
 });
+test('the clean checkout of the security steps does not use the token of the dependencies', async () => {
+  const model = await import('../services/pipeline-model.mjs'), { parseContract } = await import('../services/ci-contract.mjs');
+  const ci = (install) => `version: 3\ngather: true\nkind: node\nruntimes: [22]\ntracks:\n  main:\n    steps:\n${install}      install:\n        run: npm ci\n      sast:\n        use: ci/lib/semgrep\n      deliver:\n        skip: nothing\n`;
+  const last = (text) => { const at = text.lastIndexOf('uses: actions/checkout@', text.indexOf('./ci/lib/semgrep')); return text.slice(at, at + 500).split('- name:')[0]; };
+  const plain = model.renderPipeline('node', parseContract(ci(''))), authed = model.renderPipeline('node', parseContract(ci('      access:\n        use: ci/lib/git-auth\n        with:\n          token: ${{ secrets.ORG_READ_TOKEN }}\n')));
+  assert.match(last(authed), /GIT_CONFIG_COUNT: "0"[\s\S]*GIT_CONFIG_GLOBAL: \$\{\{ runner\.temp \}\}/);
+  assert.doesNotMatch(plain, /GIT_CONFIG_COUNT/);
+});

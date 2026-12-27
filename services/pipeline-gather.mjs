@@ -153,7 +153,11 @@ export function gather(text) {
         const v = last.job;
         const verified = !opener ? '' : ` && ${opener === last.name ? VERIFIED : `needs.${opener}.outputs.verified != 'true'`}`;
         const condition = `(${CHECKED})${verified}`;
-        v.steps.push(...security.job.steps.map((s) => when(s, condition)));
+        // git-auth sent every address of the forge to the token of the dependencies, which may not read this repository: the
+        // clean checkout reads it with the token of the job, as in a job of its own
+        const authed = v.steps.some((s) => s.some((l) => l.includes('./ci/lib/git-auth')));
+        const own = ['        env:', '          GIT_CONFIG_COUNT: "0"', '          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/checkout-gitconfig'];
+        v.steps.push(...security.job.steps.map((s) => when(authed && isCheckout(s) ? [...s, ...own] : s, condition)));
         set(v, 'permissions', permissions(v, security.job), 'timeout-minutes');
         set(v, 'timeout-minutes', [`    timeout-minutes: ${minutes(v) + minutes(security.job)}`]);
         jobs.splice(jobs.indexOf(security), 1);
