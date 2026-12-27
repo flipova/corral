@@ -42,6 +42,7 @@ The token is for the API. Git authenticates on its own: credential manager for h
 | Clone | yes | yes | yes |
 | Create a repository (organization or user) | yes | yes (group or personal namespace) | yes |
 | List the repositories missing from repos.txt | yes | yes | yes |
+| Delete a repository | yes (`delete_repo` or *Administration*) | yes (owner) | yes (owner) |
 | Publish the vault per environment | `staging`, `production` environments | `environment_scope` | the name of the environment after the key: `NPM_TOKEN__STAGING`, `NPM_TOKEN__PRODUCTION` |
 | Dependency updates offered | Dependabot | Renovate | Renovate |
 | Pipeline generated from `ci/ci.yml` | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/workflows/release.yml`, `.forgejo/workflows/release.yml` |

@@ -138,8 +138,8 @@ function createFleetForge(deps) {
   }
 
   /** Where to create a token on this forge, with the scopes Corral uses. */
-  function tokenPage(where) {
-    if (where.kind === 'github') return where.web + '/settings/tokens/new?scopes=repo,workflow,read:org&description=Corral';
+  function tokenPage(where, more = []) {
+    if (where.kind === 'github') return where.web + '/settings/tokens/new?scopes=' + ['repo', 'workflow', 'read:org', ...more].join(',') + '&description=Corral';
     if (where.kind === 'gitlab') return where.web + '/-/user_settings/personal_access_tokens?name=Corral&scopes=api';
     return where.web + '/user/settings/applications';
   }
@@ -184,6 +184,35 @@ function createFleetForge(deps) {
     const c = await client(where);
     try { return await c.call('/repos/' + where.org + '/' + name); }
     catch (e) { if (e.status === 404) return null; throw e; }
+  }
+
+  /**
+   * What a repository of the forge holds, before it is deleted: null when it is not there. A repository that was renamed
+   * answers under its new name: it is refused, so that an old name never deletes the repository that took over.
+   */
+  async function repoFacts(where, name) {
+    const c = await client(where);
+    const base = '/repos/' + where.org + '/' + name;
+    const renamed = to => Object.assign(Error(name + ' was renamed' + (to ? ' ' + to : '') + ' on ' + where.label + '. Use its present name.'), { code: 'RENAMED', to });
+    let r;
+    try { r = await c.call(base); } catch (e) {
+      if (e.status === 404) return null;
+      // redirections are never followed (see client): a renamed repository answers with one
+      if (/redirect/i.test(e.message + ' ' + (e.cause?.message || '')) || [301, 307, 308].includes(e.status)) throw renamed('');
+      throw e;
+    }
+    if (r.name && r.name.toLowerCase() !== name.toLowerCase()) throw renamed(r.name);
+    const pulls = await c.call(base + '/pulls?state=open&per_page=50').then(x => (Array.isArray(x) ? x.length : 0), () => 0);
+    return { name: r.name || name, private: !!r.private, archived: !!r.archived, pushed: r.pushed_at || r.updated_at || r.last_activity_at || '', stars: r.stargazers_count ?? r.stars_count ?? r.star_count ?? 0, forks: r.forks_count ?? 0, pulls, admin: r.permissions ? r.permissions.admin !== false : true };
+  }
+
+  /** Deletes a repository of the forge. A token without the right to do it says so with code NO_DELETE. */
+  async function deleteRepo(where, name) {
+    const c = await client(where);
+    try { await c.call('/repos/' + where.org + '/' + name, { method: 'DELETE' }); } catch (e) {
+      if (e.status === 401 || e.status === 403) throw Object.assign(e, { code: 'NO_DELETE' });
+      throw e;
+    }
   }
 
   /** The repositories of the namespace on the forge: [{ name, private, archived, url }]. */
@@ -432,7 +461,7 @@ function createFleetForge(deps) {
     const o = where.kind !== 'github' ? null : await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
-  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
+  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };

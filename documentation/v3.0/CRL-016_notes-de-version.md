@@ -5,6 +5,7 @@
 <!-- corral:section:start id="s02" type="section" title="Depuis 3.4.1" order="2" after="s01" -->
 ## Depuis 3.4.1
 
+- **Supprimer des dépôts** : le dossier de l'ordinateur, le dépôt sur la forge, ou les deux, sur GitHub, GitLab, Gitea et Forgejo. Ce qui serait perdu est montré, le nom est retapé, l'historique est archivé d'abord (`corral repos delete`).
 - Un site de documentation en plusieurs langues s'ouvre dans celle du lecteur à la première visite (l'anglais s'il ne l'a pas) ; ensuite, le menu décide. Ajouter une langue à un site existant le met maintenant à jour. Un site déjà généré reprend à la main la ligne `headTags` de [`website/docusaurus.config.ts`](https://github.com/flipova/corral/blob/main/website/docusaurus.config.ts), car ce fichier est à vous.
 - Les tableaux des plugins tiennent dans la largeur de la fenêtre : les textes vont à la ligne, et dans une fenêtre étroite chaque ligne devient une carte. *Coffre et forge* 2.6 montre tout d'un coup d'œil.
 - `corral env scan` : les clés que lit le code, dans tous les langages, et où ; les plugins ont la même recherche (`corral.code.usage`). *Coffre et forge* 2.5 s'en sert pour dire où sert une clé de la forge.

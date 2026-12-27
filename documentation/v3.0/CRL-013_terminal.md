@@ -39,6 +39,7 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 | `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
 | `corral repos add <name> [--no-clone]` | Ajouter un dépôt à repos.txt, puis le cloner ou importer le dossier local (aperçu d’abord). | fleet |
 | `corral repos rm <name>` | Retirer un dépôt de repos.txt (le dossier reste). | fleet |
+| `corral repos delete [name…] [--local \| --remote] [--no-archive]` | Supprimer des dépôts : le dossier (vers la corbeille), le dépôt sur la forge, ou les deux. L’historique est archivé d’abord, et le nom est retapé. Sans nom : les cocher. | fleet |
 | `corral repos on <name>` | Activer un dépôt. | fleet |
 | `corral repos off <name>` | Désactiver un dépôt (gardé en commentaire). | fleet |
 | `corral repos up <name>` | Monter un dépôt d’une ligne. | fleet |
