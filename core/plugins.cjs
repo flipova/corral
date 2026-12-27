@@ -231,6 +231,7 @@ async function scaffold(starter, { id, name, description = '' }) {
 /**
  * ${name || id}: a Corral plugin. Each command receives its arguments and \`corral\`, the API of Corral:
  *   corral.out(text, tone)             a line in the output (tone: ok, info, warn, bad, dim)
+ *   corral.show(view)                  the view as it is known so far, while the command goes on; what it returns replaces it
  *   corral.fleet()                     the repositories of repos.txt: [{ name, dir, cloned, enabled }]
  *   corral.env(key)                    a setting of corral.env (never a secret)
  *   corral.os                          { platform, arch, release }; corral.version: the version of Corral

@@ -253,7 +253,8 @@ function createFleetForge(deps) {
    * with the repository key. GitLab: CI/CD variables, environment_scope, secrets masked. Gitea / Forgejo: Actions
    * secrets and variables of the repository; they have no environments, so the value of one is KEY__STAGING or KEY__PRODUCTION.
    */
-  async function publish(remote, rows, stage) {
+  async function publish(remote, rows, stage) { try { return await send(remote, rows, stage); } finally { forgetKeys(remote, rows.some(r => r.level === 'organization')); } }
+  async function send(remote, rows, stage) {
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
     const target = environments.forgeName(stage) ?? '';
@@ -351,7 +352,19 @@ function createFleetForge(deps) {
    * variables (environment_scope '*' is the repository level, any other scope an environment; masked ones are the
    * secrets) and those of the group. Gitea / Forgejo: repository and organization. { keys, problems }.
    */
-  async function ciKeys(remote) {
+  const kept = new Map();
+  const placeOfKeys = remote => [remote.host, remote.org, remote.repo || ''].join('/').toLowerCase();
+  /** As readKeys, or what was read less than `maxAge` seconds ago. Publishing or deleting from here forgets it. */
+  async function ciKeys(remote, { maxAge = 0 } = {}) {
+    const id = placeOfKeys(remote), old = kept.get(id);
+    if (old && Date.now() - old.at < maxAge * 1000) return structuredClone({ ...old.value, at: new Date(old.at).toISOString() });
+    const at = Date.now(), value = await readKeys(remote);
+    if (!value.problems.length) kept.set(id, { at, value }); else kept.delete(id);
+    return structuredClone({ ...value, at: new Date(at).toISOString() });
+  }
+  /** `all`: a key of the organization moved, every repository may read it. */
+  const forgetKeys = (remote, all = !remote.repo) => { const own = placeOfKeys(remote), org = own.slice(0, own.lastIndexOf('/') + 1); for (const id of [...kept.keys()]) if (all ? id.startsWith(org) : id === own) kept.delete(id); };
+  async function readKeys(remote) {
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
     const keys = [], problems = [];
@@ -417,7 +430,8 @@ function createFleetForge(deps) {
   }
 
   /** Deletes one secret or variable of a repository ({ level, environment, key, kind }); never the organization level. */
-  async function ciRemove(remote, e) {
+  async function ciRemove(remote, e) { try { return await removeKey(remote, e); } finally { forgetKeys(remote); } }
+  async function removeKey(remote, e) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(e.key || ''))) throw Error('Not a key name: ' + e.key);
     if (e.level === 'organization') throw Error('The organization level is shared by every repository: not deleted from here');
     const where = await adapter(remote.host, remote.org);
@@ -480,7 +494,7 @@ function createFleetForge(deps) {
     const owner = where.kind === 'gitlab' ? { user: 'user', group: 'organization' }[o?.kind] : r.owner?.type ? (r.owner.type === 'User' ? 'user' : 'organization') : o ? 'organization' : refused === 404 ? 'user' : '';
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: where.kind === 'github' ? o?.plan?.name || '' : '', owner: owner || '' };
   }
-  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, mayDelete, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
+  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, mayDelete, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, forgetKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, PROTOCOLS };

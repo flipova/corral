@@ -75,7 +75,7 @@
       const done = v => { overlay.remove(); removeEventListener('keydown', onKey, true); resolve(v); };
       const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
       const { body, foot, focus } = build(done);
-      overlay = h('div', { class: 'overlay phone-overlay', onpointerdown: e => { if (e.target === overlay) done(null); } },
+      overlay = h('div', { class: 'overlay phone-overlay', onpointerdown: e => { if (e.target === overlay && !overlay.querySelector('input:not([type=search]), textarea')) done(null); } },
         h('div', { class: 'floating dialog form ' + cls, role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, title ? h('div', { class: 'panel-h' }, h('h3', null, title), h('span', { class: 'grow' }), btn('', () => done(null), { icon: 'x', kind: 'quiet', title: T('Close', 'Fermer') })) : null, body, foot ? h('div', { class: 'panel-f' }, h('span', { class: 'grow' }), ...foot) : null));
       overlay.close = done;
       document.body.append(overlay);

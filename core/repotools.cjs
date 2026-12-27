@@ -211,7 +211,9 @@ function createRepoTools(git) {
     const commits = raw.map(r => { const [sha, subject, author, date, body] = r.split(SEP); return { sha, subject, author, date, ...commitType(subject, body) }; });
     const groups = {};
     for (const c of commits) (groups[c.breaking ? 'breaking' : c.type] ||= []).push(c);
-    const bump = commits.some(c => c.breaking) ? 'major' : commits.some(c => c.type === 'feat') ? 'minor' : commits.length ? 'patch' : '';
+    // a new version of a model (`chore(model): …`) is numbered on its own: it calls for no release of the project
+    const own = commits.filter(c => !/^\w+\(model\)!?:/.test(c.subject));
+    const bump = own.some(c => c.breaking) ? 'major' : own.some(c => c.type === 'feat') ? 'minor' : own.length ? 'patch' : '';
     // What disagrees, said once, with the way out.
     const warnings = [];
     if (remote.some(t => t.series)) warnings.push({ id: 'unfetched', tags: remote.filter(t => t.series).map(t => t.name) });
