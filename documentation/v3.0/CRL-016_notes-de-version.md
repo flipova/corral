@@ -3,6 +3,11 @@
 <!-- corral:section:end id="s01" -->
 
 <!-- corral:section:start id="s02" type="section" title="Depuis 4.1.2" order="2" after="s01" -->
+## Depuis 4.1.3
+
+- ***Coffre et forge* 4.0 lit un dépôt à la fois**, choisi dans une liste en haut. Ce qui a été lu est gardé dix minutes : y revenir, ou changer la forme du tableau, ne relit rien. **Delete the selection** dit pourquoi une clé reste et demande avant de la supprimer quand même ; ce qui est supprimé quitte le tableau tout de suite.
+- **Pour les plugins** : une action avec `inline: true` et une seule liste s'affiche en liste dans la barre de son tableau.
+
 ## Depuis 4.1.2
 
 - **Où va chaque clé du coffre** : une seule place, décidée par qui la lit, dans les mots de chaque forge. Elle ne bouge plus quand une valeur change, deux valeurs pour une place sont demandées au lieu de s'écraser, et Publier retire les copies oubliées. Vos choix sont gardés dans `corral.vault-places.json`. *Coffre et forge* 3.0 a une ligne par clé.

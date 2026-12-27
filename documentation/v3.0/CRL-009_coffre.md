@@ -94,6 +94,10 @@ Sur GitHub, une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée, et
 
 ### Coffre et forge : comparer et ranger
 
+**Un dépôt à la fois** : il se choisit dans la liste en haut (celui de l'écran Coffre si vous venez de là), les autres ne sont pas lus. Ce qui a été lu est gardé dix minutes, et relu quand le coffre, les pipelines ou une clé changent depuis ici ; **Read again** interroge la forge tout de suite.
+
+**Delete the selection** relit la forge et le code, puis supprime ce que rien ne lit. Une clé cochée qui a une raison de rester (utilisée par le code, seule copie d'une valeur) est nommée avec cette raison, et ne part que si vous le confirmez.
+
 Le tableau **Coffre et forge** (plugin *vault-drift* 3.0 ; écran Coffre, à côté de Publier, ou accueil) a **une ligne par clé** : où elle va, et ce qu'il y a dans le dépôt, dans `staging` et dans `production`. Ce qui attend un choix est en tête. **Put in its place** publie la clé là où elle va. L'onglet **Every copy** a une ligne par secret ou variable de la forge :
 
 | État | Quoi faire |
@@ -106,9 +110,9 @@ Le tableau **Coffre et forge** (plugin *vault-drift* 3.0 ; écran Coffre, à cô
 | duplicate, unused environment (doublon, environnement inutilisé) | la ligne dit quelle copie est lue ; l'autre peut partir |
 | extra on the forge (en trop) | inconnue du coffre et des workflows : vérifier, puis supprimer |
 
-**In the code** vient d'une recherche que vous demandez : une clé (la loupe de sa ligne), les lignes cochées, ou tout. Rien n'est cherché à l'ouverture de l'écran. Une clé est cherchée dans le dépôt qui la contient et nulle part ailleurs, quel que soit le langage : le fichier et la ligne qui la lisent, ou ses réglages, modèles de pipeline, tests ou documents, avec la date de la recherche. **Delete selected candidates** cherche de nouveau juste avant : une telle clé ne part que si son dépôt ne s'en sert pas et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
+**In the code** vient d'une recherche que vous demandez : une clé (la loupe de sa ligne), les lignes cochées, ou tout. Rien n'est cherché à l'ouverture de l'écran. Une clé est cherchée dans le dépôt qui la contient et nulle part ailleurs, quel que soit le langage : le fichier et la ligne qui la lisent, ou ses réglages, modèles de pipeline, tests ou documents, avec la date de la recherche. **Delete the selection** cherche de nouveau juste avant : une telle clé part sans autre question si son dépôt ne s'en sert pas et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
 
-**Delete selected candidates** ne prend que ce qui peut partir sans perte : un secret dont la valeur n'est pas dans le coffre reste, car une forge ne rend jamais un secret.
+Un secret dont la valeur n'est pas dans le coffre n'est jamais supprimé sans vous le demander : une forge ne rend jamais un secret.
 
 ### Avec le plugin Forge GitHub
 

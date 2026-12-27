@@ -4,6 +4,11 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
+## Since 4.1.3
+
+- ***Vault and forge* 4.0 reads one repository at a time**, chosen in a list at the top. What was read is kept ten minutes: going back to it, or changing the form of the table, reads nothing again. **Delete the selection** says why a key stays and asks before deleting it all the same; what was deleted leaves the table at once.
+- **For plugins**: an action with `inline: true` and a single list shows as a list in the bar of its table.
+
 ## Since 4.1.2
 
 - **Where each key of the vault goes**: one place, decided by who reads it, in the words of each forge. It no longer moves when a value changes, two values for one place are asked instead of overwriting each other, and Publish removes the copies left behind. Your choices are kept in `corral.vault-places.json`. *Vault and forge* 3.0 has one line per key.

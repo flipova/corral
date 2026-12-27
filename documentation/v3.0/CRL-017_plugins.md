@@ -147,6 +147,8 @@ Un contrat en version 1 ou 2 n'est plus lu : le graphe propose **Passer en versi
 
 Une vue `table` (`{ view: { kind: 'table', title, columns, rows, actions, select } }`) s’affiche comme la vue graphe, en plein écran, toujours dans la largeur de la fenêtre (une colonne prend un `width`, sa part de la ligne ; une cellule `{ text, sub, tone, mono }` une seconde ligne ; `group` un titre par valeur d’une facette) : chaque ligne a un `id`, des `cells`, un `tone` (ok, bad, warn, run), une `url` et des `actions` ; une action de l’en-tête avec `selection: true` reçoit les `ids` des lignes choisies, `danger` et `confirm` (où `{n}` devient le nombre) demandent une confirmation, `fields` des valeurs. La réponse de l’action remplace le tableau sur place.
 
+Une action avec `inline: true` et un seul champ de type `select` s'affiche en liste dans la barre (le dépôt dont parle la vue, par exemple) : choisir lance la commande tout de suite, avec la valeur sous l'`id` du champ. Un Corral d'avant 4.1.4 montre un bouton qui ouvre la même liste.
+
 Des lignes qui se réordonnent à la main : `reorder: { command, place }` dans la vue, `move: '<clé>'` sur les lignes (celles d'une même clé bougent ensemble), `held: '<raison>'` sur celles qui gardent leur place, et que les suivantes ne peuvent pas dépasser. Chacune reçoit une poignée (souris, doigt, flèches du clavier) et un bouton **En premier** ; `place` nomme la colonne qui montre son numéro. Rien n'est envoyé avant **Appliquer** : la commande reçoit alors `order`, les clés de la première à la dernière, séparées par des virgules, et sa réponse remplace la vue. `labels: false` retire le nom des colonnes quand les lignes s'affichent en cartes.
 <!-- corral:section:end id="s11" -->
 

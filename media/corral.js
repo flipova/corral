@@ -1479,17 +1479,17 @@
    */
   /** A pattern sent by a plugin (a string): a RegExp, or nothing when it does not compile. */
   const safeRegex = p => { try { return new RegExp(p); } catch { return undefined; } };
-  async function tableAction(tv, a, ids) {
+  async function tableAction(tv, a, ids, given) {
     const key = callKey(a, ids);
     // back: the graph the table came from is still there, shown at once as it was left
     if (a.back && S.graph?.source === tv.source) { S.table = null; render(); return; }
     if (calling(tv, key) || (tv.selectionScope === 'visible' && tv.busy)) return;
-    let more = {};
-    if (a.fields?.length) {
+    let more = given || {};
+    if (!given && a.fields?.length) {
       const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields.map(f => ({ ...f, pattern: typeof f.pattern === 'string' ? safeRegex(f.pattern) : undefined, options: f.options?.map(o => (typeof o === 'object' ? o : { value: o, label: o })) })) });
       if (!r) return;
       more = r;
-    } else if (a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
+    } else if (!given && a.confirm && !await ask({ title: a.label, text: typeof a.confirm === 'string' ? a.confirm.replace('{n}', String(ids?.length || 0)) : '', confirm: a.label, danger: !!a.danger })) return;
     if (tv.selectionScope === 'visible' && (S.table !== tv || tv.busy || (a.selection && ids?.some(id => !tv.sel.has(id))))) return;
     const callId = begin(tv, key); render();
     post('plugin:call', { id: tv.source, command: a.command, callId, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
@@ -1574,11 +1574,15 @@
     // a long explanation is folded: the rows keep the height of the window
     const foot = v => (!v.foot ? null : v.foot.length <= 160 ? h('div', { class: 'gv-foot small faint' }, v.foot) : h('details', { class: 'gv-foot small faint', open: !!v.footOpen, ontoggle: e => { v.footOpen = e.target.open; } }, h('summary', null, T('How to read this table', 'Lire ce tableau')), v.foot));
     const navigation = (tv.actions || []).filter(a => a.navigation === true);
-    const commands = (tv.actions || []).filter(a => a.navigation !== true);
+    // what the view is about, in a list of the bar: `inline` on an action whose only field is a list
+    const choice = a => a.inline === true && !a.selection && a.fields?.length === 1 && a.fields[0].type === 'select';
+    const choices = (tv.actions || []).filter(choice), commands = (tv.actions || []).filter(a => a.navigation !== true && !choice(a));
     const nav = navigation.length ? h('nav', { class: 'tv-navigation', 'aria-label': T('Sections', 'Sections') },
       ...navigation.map(a => h('button', { type: 'button', class: a.active ? 'on' : '', 'aria-current': a.active ? 'page' : undefined,
         disabled: !!tv.busy, onclick: () => tableAction(tv, a) }, a.icon ? ic(a.icon) : null, a.label))) : null;
     const controls = [
+      ...choices.map(a => { const f = a.fields[0]; return h('select', { class: 'input tv-filter tv-choice', 'aria-label': f.label, title: a.title || f.label, disabled: !!tv.busy, onchange: e => tableAction(tv, a, null, { [f.id]: e.target.value }) },
+        ...(f.options || []).map(o => { const v = typeof o === 'object' ? o : { value: o, label: o }; return h('option', { value: String(v.value), selected: String(v.value) === String(f.value ?? '') }, v.label || v.value); })); }),
       // a filter with a single value says nothing
       ...(tv.filters || []).filter(f => tv.filter[f.id] || new Set((tv.rows || []).flatMap(r => facet(r, f))).size > 1).map(f => h('select', { class: 'input tv-filter', 'aria-label': f.label, title: f.label, onchange: e => { tv.filter[f.id] = e.target.value; render(); } },
         h('option', { value: '', selected: !tv.filter[f.id] }, f.label + T(': all', ' : tous')),
