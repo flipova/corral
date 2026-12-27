@@ -11,6 +11,33 @@
     "$schema": {
       "type": "string"
     },
+    "shared": {
+      "description": "The keys whose place is chosen for every repository.",
+      "default": {},
+      "type": "object",
+      "x-key": "key",
+      "additionalProperties": {
+        "description": "The choice for a key.",
+        "type": "object",
+        "properties": {
+          "place": {
+            "description": "repository: one value, read by every job. environment: a value per environment, read by the deliveries only. organization: one value for several repositories, where the plan of the forge allows it (the repository otherwise). Empty: where the pipelines read it.",
+            "default": "",
+            "enum": [
+              "",
+              "repository",
+              "environment",
+              "organization"
+            ]
+          },
+          "from": {
+            "description": "The environment of the vault whose value the repository gets, when they differ.",
+            "default": "",
+            "type": "string"
+          }
+        }
+      }
+    },
     "repos": {
       "description": "Repository → the keys whose place is chosen.",
       "default": {},
@@ -25,23 +52,19 @@
           "type": "object",
           "properties": {
             "place": {
-              "description": "repository: one value, read by every job. environment: a value for staging, another for production, read by the deliveries only. Empty: where the pipelines read it.",
+              "description": "repository: one value, read by every job. environment: a value per environment, read by the deliveries only. organization: one value for several repositories, where the plan of the forge allows it (the repository otherwise). Empty: where the pipelines read it.",
               "default": "",
               "enum": [
                 "",
                 "repository",
-                "environment"
+                "environment",
+                "organization"
               ]
             },
             "from": {
               "description": "The environment of the vault whose value the repository gets, when they differ.",
               "default": "",
-              "enum": [
-                "",
-                "dev",
-                "staging",
-                "prod"
-              ]
+              "type": "string"
             }
           }
         }

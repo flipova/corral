@@ -604,6 +604,8 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .v-table .tag { white-space: nowrap; }
 .v-env { min-width: 128px; }
 .v-table td.v-key { min-width: 14ch; max-width: 46ch; }
+/* more than four environments: the tools of a value go under it, the columns stay in the window */
+.v-many :is(th, td) { padding-inline: 7px; } .v-many .v-env { min-width: 0; } .v-many .v-val { flex-wrap: wrap; gap: 0 2px; } .v-many .v-text { flex: 1 0 100%; min-width: 0; } .v-many .v-tools .btn { padding-inline: 3px; }
 /* narrow: each key becomes a card, each cell a line with its label */
 @media (max-width: 640px) {
   .v-table thead { display: none; }
@@ -656,6 +658,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
   .tv-table:not(.tv-diff) td:is(.tv-check, .tv-actions)::before, .tv-table:not(.tv-diff) td.tv-check + td::before { content: none; }
   .tv-table:not(.tv-diff) td:is(.tv-check + td, .tv-actions) { grid-column: 1 / -1; }
   .tv-table:not(.tv-diff) td.tv-actions { text-align: left; }
+  .tv-table:not(.tv-diff) td.tv-none { display: none; }
   .tv-table:not(.tv-diff) tr.tv-group { display: block; padding: 0; } .tv-table:not(.tv-diff) tr.tv-group th { display: block; }
 }
 .tv-table td { vertical-align: middle; }

@@ -133,6 +133,10 @@ test('publishing the vault: GitHub sealed secrets and environments, GitLab scope
   const put = gl.calls.find(c => c.key.startsWith('PUT'));
   assert.equal(put.body.masked, false); assert.equal(put.query, '?filter%5Benvironment_scope%5D=staging');
   assert.equal((await g.publish({ host: 'gitlab.com', org: 'flipova', repo: 'app' }, [{ ...rows[0], level: 'repository' }], 'staging'))[0].scope, '*', 'one value for every environment');
+  const og = fakeFetch(key => (/^POST \/api\/v4\/groups\/flipova\/variables$|^PUT \/api\/v1\/orgs\/flipova\/actions\/secrets\/API_KEY$/.test(key) ? [201, {}] : undefined)), org = [{ ...rows[0], level: 'organization' }];
+  assert.equal((await make({ CORRAL_HOST: 'gitlab.com', GITLAB_TOKEN: 't' }, { request: og.request }).publish({ host: 'gitlab.com', org: 'flipova', repo: 'app' }, org, 'prod'))[0].scope, 'group');
+  assert.equal((await make({ CORRAL_HOST: 'git.example.org', CORRAL_FORGE: 'gitea', CORRAL_TOKEN: 'x' }, { request: og.request }).publish({ host: 'git.example.org', org: 'flipova', repo: 'app' }, org, 'prod'))[0].scope, 'organization');
+  assert.deepEqual(og.calls.map(c => c.key), ['POST /api/v4/groups/flipova/variables', 'PUT /api/v1/orgs/flipova/actions/secrets/API_KEY'], 'the group on GitLab, the organization on Gitea');
 
   const gt = fakeFetch({ 'PUT /api/v1/repos/flipova/app/actions/secrets/API_KEY': [201, undefined], 'POST /api/v1/repos/flipova/app/actions/variables/API_URL': [201, undefined] });
   const t = make({ CORRAL_HOST: 'git.example.org', GITEA_TOKEN: 't' }, { request: gt.request });

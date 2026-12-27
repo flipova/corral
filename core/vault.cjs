@@ -4,7 +4,7 @@ const { createDecipheriv, scrypt } = require('node:crypto');
 const { promisify } = require('node:util');
 
 const derive = promisify(scrypt);
-const environments = ['dev', 'staging', 'prod'];
+const { ids } = require('./environments.cjs');
 const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const projectKey = (root, environment) => 'corral:environment:' + root + ':' + environment;
 
@@ -43,7 +43,7 @@ async function decodeVault(text, passphrase) {
 }
 
 function environmentEntries(payload, repo, environment) {
-  if (!environments.includes(environment)) throw Error('Unsupported vault environment.');
+  if (!ids().includes(environment)) throw Error('Unsupported vault environment.');
   const bucket = payload.repos && Object.hasOwn(payload.repos, repo) ? payload.repos[repo] : undefined;
   const values = new Map();
   for (const entries of [payload.shared, bucket]) {
@@ -72,7 +72,7 @@ async function getEnvironment(storage, root, environment) {
 }
 
 async function updateEntry(storage, root, environment, name, value) {
-  if (!environments.includes(environment) || typeof name !== 'string' || !secretName.test(name))
+  if (!ids().includes(environment) || typeof name !== 'string' || !secretName.test(name))
     throw Error('Invalid environment or variable name.');
   const entries = await getEnvironment(storage, root, environment);
   if (value === null) entries.delete(name);
@@ -82,4 +82,4 @@ async function updateEntry(storage, root, environment, name, value) {
   }
   await storage.store(projectKey(root, environment), JSON.stringify([...entries]));
 }
-module.exports = { updateEntry, decodeVault, environments, environmentEntries, getEnvironment, importEnvironment };
+module.exports = { updateEntry, decodeVault, get environments() { return ids(); }, environmentEntries, getEnvironment, importEnvironment };

@@ -51,6 +51,20 @@ La forge est celle de l'origine du clone.
 
 Une variable qui existe déjà est mise à jour. Les environnements GitHub manquants sont créés.
 
+### Vos propres environnements
+
+`dev`, `staging` et `prod` sont ceux d'un coffre neuf. **Coffre ▸ ⋮ ▸ Environnements…** change la liste, gardée dans `corral.env` :
+
+```
+CORRAL_ENVIRONMENTS=dev, qa, staging, eu=production-eu, prod
+```
+
+- L'ordre est celui des écrans. Chacun a sa colonne dans l'écran Coffre, dans *Coffre et forge* et dans la grille des environnements ; `--env qa` marche dans le terminal.
+- Le nom sur la forge est le même, sauf `prod`, nommé `production`. `eu=production-eu` en donne un autre : ce doit être celui que le pipeline utilise, celui de `environments:` dans `ci/ci.yml` (`environments: { rc: qa }`).
+- `dev` est l'ordinateur et n'a pas d'environnement sur la forge. `dev` et `prod` sont toujours là.
+- Sur Gitea et Forgejo, la fin du nom suit : `CLÉ__QA`, `CLÉ__PRODUCTION_EU`.
+- Un environnement retiré de la liste garde ses valeurs dans le coffre, sans les montrer ; remettez-le et elles sont là.
+
 ### Où va chaque clé
 
 Une clé a **une seule place, décidée par qui la lit**, pas par sa valeur ni par l'environnement publié. Elle ne bouge pas quand une valeur change.
@@ -58,16 +72,18 @@ Une clé a **une seule place, décidée par qui la lit**, pas par sa valeur ni p
 | Qui la lit | Place | GitHub | GitLab | Gitea, Forgejo |
 |---|---|---|---|---|
 | un job sans environnement : vérifications, installations (`ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`) | **une valeur pour tout le dépôt** | secrets et variables du dépôt | portée `*` | la clé sous son nom |
+| vous avez choisi l'organisation | **une valeur pour plusieurs dépôts** | secrets et variables de l'organisation | variables du groupe | secrets et variables de l'organisation |
 | les livraisons seulement | **une valeur par environnement** | environnements `staging`, `production` | portée `staging`, `production` | `CLÉ__STAGING`, `CLÉ__PRODUCTION` |
 | les deux, avec des valeurs différentes | **les deux** | les deux | sans objet | les deux |
 
 GitLab nomme ses variables comme celles du shell : impossible de dire qui en lit une. Là, une même valeur partout va dans `*`, deux valeurs dans deux portées.
 
-- **Une place, deux valeurs.** Le dépôt contient une seule valeur, et le coffre en a une pour staging et une autre pour prod : Publier demande laquelle, une fois, au lieu de laisser chaque publication remplacer l'autre.
+- **Une place, plusieurs valeurs.** Le dépôt contient une seule valeur, et le coffre en a une pour staging et une autre pour prod : Publier demande laquelle, une fois, au lieu de laisser chaque publication remplacer l'autre.
 - **Votre choix passe d'abord.** Il est gardé dans `corral.vault-places.json`, dans le dossier de départ (des noms, aucune valeur), donc il vaut pour toute l'équipe. *Coffre et forge* le change aussi.
 - **Pas de copie oubliée.** Quand une clé change de place, Publier propose de retirer l'ancienne copie. Seulement quand chaque place a sa valeur, et que les workflows nomment toutes les clés qu'ils prennent.
 - Une valeur de `dev` ne remplace jamais celle de staging ou de prod dans le dépôt.
-- **Organisation** (GitHub, sur demande) : ce dépôt est ajouté aux dépôts choisis. Proposé seulement là où GitHub le permet : dépôt public, ou plan payant.
+- **Organisation** (le groupe sur GitLab) : jamais décidée par Corral, choisie par vous, dans *Coffre et forge* (changer sa place) ou dans Publier. Le choix vaut pour tous les dépôts, pour une clé de la portée **partagée** ; un dépôt qui a sa propre valeur la garde. Sur GitHub, chaque dépôt qui publie la clé est ajouté aux dépôts choisis ; sur GitLab, Gitea et Forgejo, tous les dépôts du groupe ou de l'organisation la lisent.
+- **Pas encore de plan payant ?** GitHub ne donne les clés de l'organisation à un dépôt privé que sur un plan payant. Choisissez-la quand même : la clé reste au dépôt, la ligne dit pourquoi, et la première publication après le changement de plan la déplace. Seul un propriétaire de l'organisation peut lire le plan.
 - **Dependabot** (GitHub) : en plus, les secrets que nomme `.github/dependabot.yml`, car Dependabot ne lit pas ceux d'Actions.
 
 La liste de Publier est rangée par place et donne la raison de chacune. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).

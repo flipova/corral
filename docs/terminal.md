@@ -9,7 +9,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 - **Tab** completes the command, the subcommand, the name of a repository after `--repo` and the environment after `--env`.
 - **Up and down arrows** browse the history (200 lines, kept between sessions).
 - **Ctrl+C** cancels the running command (git and gh processes are stopped), **Ctrl+L** clears.
-- A repository is always named with `--repo <name>`, an environment with `--env dev|staging|prod`.
+- A repository is always named with `--repo <name>`, an environment with `--env dev|staging|prod`, or any other of the vault (`CORRAL_ENVIRONMENTS`).
 - Everything after `--` is passed as is (`exec`, `vault run`, `script save`).
 - The values of the vault and the sensitive keys of `corral.env` **are never typed** in the command: they are asked in a hidden input. A value given as an argument for a sensitive key is ignored, with a warning, and the value is asked.
 - Commands that write ask for a confirmation in VS Code; file fixes open a preview.

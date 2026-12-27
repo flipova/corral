@@ -14,8 +14,12 @@ const F = (key, type, value, en, fr, extra = {}) => ({ key, type, value, en, fr,
 /** The value of a map entry or of a nested key without a name of its own: { type, en, fr, ... }. */
 const V = (type, en, fr, extra = {}) => ({ type, en, fr, ...extra });
 const LEVELS = ['read', 'write', 'admin'];
+const PLACE = () => [
+  F('place', 'enum', '', 'repository: one value, read by every job. environment: a value per environment, read by the deliveries only. organization: one value for several repositories, where the plan of the forge allows it (the repository otherwise). Empty: where the pipelines read it.', 'repository : une valeur, lue par tous les jobs. environment : une valeur par environnement, lues par les livraisons seulement. organization : une valeur pour plusieurs dépôts, là où le plan de la forge le permet (le dépôt sinon). Vide : là où les pipelines la lisent.', { options: ['', 'repository', 'environment', 'organization'] }),
+  F('from', 'string', '', 'The environment of the vault whose value the repository gets, when they differ.', 'L’environnement du coffre dont le dépôt reçoit la valeur, quand elles diffèrent.'),
+];
 const KEYSPEC = () => [
-  F('envs', 'list', ['dev', 'staging', 'prod'], 'Environments that need it.', 'Environnements qui en ont besoin.', { options: ['dev', 'staging', 'prod'] }),
+  F('envs', 'list', ['dev', 'staging', 'prod'], 'Environments that need it (CORRAL_ENVIRONMENTS; dev, staging, prod by default).', 'Environnements qui en ont besoin.'),
   F('secret', 'boolean', false, 'A secret (masked, published as a secret of the forge) rather than a plain variable.', 'Un secret (masqué, publié comme secret de la forge) plutôt qu’une variable.'),
   F('note', 'string', '', 'What it is and where to get it.', 'Ce que c’est et où l’obtenir.'),
   F('url', 'string', '', 'Page where the value is found.', 'Page où trouver la valeur.'),
@@ -135,10 +139,8 @@ const SCHEMAS = {
     file: 'corral.vault-places.json', scope: 'starter',
     en: 'Where the keys of the vault go on the forge, when you chose it (Vault and forge, or Publish): names only, no value. A key that is not here goes where the pipelines read it.', fr: 'Où vont les clés du coffre sur la forge, quand vous l’avez choisi (Coffre et forge, ou Publier) : des noms seulement, aucune valeur. Une clé absente d’ici va là où les pipelines la lisent.',
     fields: [
-      F('repos', 'object', {}, 'Repository → the keys whose place is chosen.', 'Dépôt → les clés dont la place est choisie.', { type: 'map', keyLabel: 'repository', of: V('map', 'The keys of this repository.', 'Les clés de ce dépôt.', { keyLabel: 'key', of: V('object', 'The choice for a key.', 'Le choix pour une clé.', { fields: [
-        F('place', 'enum', '', 'repository: one value, read by every job. environment: a value for staging, another for production, read by the deliveries only. Empty: where the pipelines read it.', 'repository : une valeur, lue par tous les jobs. environment : une valeur pour staging, une autre pour production, lues par les livraisons seulement. Vide : là où les pipelines la lisent.', { options: ['', 'repository', 'environment'] }),
-        F('from', 'enum', '', 'The environment of the vault whose value the repository gets, when they differ.', 'L’environnement du coffre dont le dépôt reçoit la valeur, quand elles diffèrent.', { options: ['', 'dev', 'staging', 'prod'] }),
-      ] }) }) }),
+      F('shared', 'object', {}, 'The keys whose place is chosen for every repository.', 'Les clés dont la place est choisie pour tous les dépôts.', { type: 'map', keyLabel: 'key', of: V('object', 'The choice for a key.', 'Le choix pour une clé.', { fields: PLACE() }) }),
+      F('repos', 'object', {}, 'Repository → the keys whose place is chosen.', 'Dépôt → les clés dont la place est choisie.', { type: 'map', keyLabel: 'repository', of: V('map', 'The keys of this repository.', 'Les clés de ce dépôt.', { keyLabel: 'key', of: V('object', 'The choice for a key.', 'Le choix pour une clé.', { fields: PLACE() }) }) }),
     ],
   },
   'vault-template': {

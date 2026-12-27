@@ -10,7 +10,7 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 - **Tab** complète la commande, la sous-commande, le nom de dépôt après `--repo` et l'environnement après `--env`.
 - **Flèches haut et bas** parcourent l'historique (200 lignes, conservé entre les sessions).
 - **Ctrl+C** annule la commande en cours (les processus git et gh sont arrêtés), **Ctrl+L** efface.
-- Un dépôt se désigne toujours par `--repo <nom>`, un environnement par `--env dev|staging|prod`.
+- Un dépôt se désigne toujours par `--repo <nom>`, un environnement par `--env dev|staging|prod`, ou tout autre du coffre (`CORRAL_ENVIRONMENTS`).
 - Tout ce qui suit `--` est passé tel quel (`exec`, `vault run`, `script save`).
 - Les valeurs du coffre et les clés sensibles de `corral.env` **ne se tapent jamais** dans la commande : elles sont demandées dans une saisie masquée. Une valeur passée en argument pour une clé sensible est ignorée, avec un avertissement, et la valeur est demandée.
 - Les commandes qui écrivent demandent confirmation dans VS Code ; les corrections de fichiers ouvrent un aperçu.

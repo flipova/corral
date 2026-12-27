@@ -21,7 +21,7 @@
         "type": "object",
         "properties": {
           "envs": {
-            "description": "Environments that need it.",
+            "description": "Environments that need it (CORRAL_ENVIRONMENTS; dev, staging, prod by default).",
             "default": [
               "dev",
               "staging",
@@ -29,11 +29,7 @@
             ],
             "type": "array",
             "items": {
-              "enum": [
-                "dev",
-                "staging",
-                "prod"
-              ]
+              "type": "string"
             }
           },
           "secret": {
@@ -68,7 +64,7 @@
           "type": "object",
           "properties": {
             "envs": {
-              "description": "Environments that need it.",
+              "description": "Environments that need it (CORRAL_ENVIRONMENTS; dev, staging, prod by default).",
               "default": [
                 "dev",
                 "staging",
@@ -76,11 +72,7 @@
               ],
               "type": "array",
               "items": {
-                "enum": [
-                  "dev",
-                  "staging",
-                  "prod"
-                ]
+                "type": "string"
               }
             },
             "secret": {

@@ -47,7 +47,7 @@ function parseArgs(tokens, booleans = []) {
   return args;
 }
 
-const ENV_CHOICES = ['dev', 'staging', 'prod'];
+const environments = require('./environments.cjs');
 
 /**
  * The commands: `words` is the command path, `use` the arguments shown in the help, `bool` the flags without value,
@@ -186,7 +186,7 @@ function complete(line, names = []) {
   const part = tokens[tokens.length - 1] || '';
   const previous = done[done.length - 1];
   if (previous === '--repo' || ['repos rm', 'repos on', 'repos off', 'repos up', 'repos down', 'repo'].includes(done.join(' '))) return names.filter(n => n.startsWith(part)).sort();
-  if (previous === '--env') return ['dev', 'staging', 'prod', 'all'].filter(e => e.startsWith(part));
+  if (previous === '--env') return [...environments.ids(), 'all'].filter(e => e.startsWith(part));
   const next = new Set();
   for (const c of COMMANDS) {
     if (c.words.length <= done.length) continue;
@@ -213,8 +213,8 @@ async function run(line, ctx) {
     return null;
   }
   const args = parseArgs(tokens.slice(command.words.length), command.bool || []);
-  if (args.flags.env && args.flags.env !== 'all' && !ENV_CHOICES.includes(args.flags.env))
-    throw Error(l === 'fr' ? 'Environnement inconnu : dev, staging ou prod.' : 'Unknown environment: dev, staging or prod.');
+  if (args.flags.env && args.flags.env !== 'all' && !environments.ids().includes(args.flags.env))
+    throw Error((l === 'fr' ? 'Environnement inconnu : ' : 'Unknown environment: ') + args.flags.env + ' (' + environments.ids().join(', ') + (l === 'fr' ? ' ; CORRAL_ENVIRONMENTS dans corral.env)' : '; CORRAL_ENVIRONMENTS in corral.env)'));
   if (command.api === 'help') { for (const row of helpText(ctx.language, args._.join(' '))) ctx.out(row); return command; }
   const fn = ctx.api[command.api];
   if (!fn) throw Error('Not available here: corral ' + command.words.join(' '));
@@ -225,4 +225,4 @@ async function run(line, ctx) {
 /** A script: commands separated by `;` (or lines). */
 const splitScript = text => String(text).split(/;|\r?\n/).map(s => s.trim()).filter(Boolean);
 
-module.exports = { COMMANDS, tokenize, parseArgs, match, run, helpText, complete, splitScript, ENV_CHOICES };
+module.exports = { COMMANDS, tokenize, parseArgs, match, run, helpText, complete, splitScript };

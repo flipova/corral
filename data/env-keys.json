@@ -278,6 +278,14 @@
     "process": true
   },
   {
+    "key": "CORRAL_ENVIRONMENTS",
+    "default": "",
+    "description": "Environments of the vault, in order: dev, staging, prod when empty; add yours (dev, qa, staging, eu=production-eu, prod)",
+    "help": "",
+    "group": "workspace",
+    "secret": false
+  },
+  {
     "key": "CORRAL_CHROME",
     "default": "",
     "description": "path of Chrome or Edge for the PDF, when it is not found by itself; read from the system environment only",

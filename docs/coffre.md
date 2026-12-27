@@ -44,6 +44,20 @@ The forge is the one of the origin of the clone.
 
 A variable that already exists is updated. Missing GitHub environments are created.
 
+### Environments of your own
+
+`dev`, `staging` and `prod` are the ones of a new vault. **Vault ▸ ⋮ ▸ Environments…** changes the list, kept in `corral.env`:
+
+```
+CORRAL_ENVIRONMENTS=dev, qa, staging, eu=production-eu, prod
+```
+
+- The order is the one of the screens. Each has its column in the Vault screen, in *Vault and forge* and in the grid of environments; `--env qa` works in the terminal.
+- The name on the forge is the same, except `prod`, named `production`. `eu=production-eu` gives another one: it must be the name the pipeline uses, the one of `environments:` in `ci/ci.yml` (`environments: { rc: qa }`).
+- `dev` is the computer and has no environment on the forge. `dev` and `prod` are always there.
+- On Gitea and Forgejo, the end of the name follows: `KEY__QA`, `KEY__PRODUCTION_EU`.
+- An environment taken off the list keeps its values in the vault, unseen; put it back and they are there again.
+
 ### Where each key goes
 
 A key has **one place, decided by who reads it**, not by its value nor by the environment being published. It does not move when a value changes.
@@ -51,16 +65,18 @@ A key has **one place, decided by who reads it**, not by its value nor by the en
 | Who reads it | Place | GitHub | GitLab | Gitea, Forgejo |
 |---|---|---|---|---|
 | a job without an environment: checks, installs (`ORG_READ_TOKEN`, `CORRAL_PACKAGES_TOKEN`) | **one value for the whole repository** | Repository secrets and variables | scope `*` | the key under its name |
+| you chose the organization | **one value for several repositories** | Organization secrets and variables | variables of the group | secrets and variables of the organization |
 | the deliveries only | **one value per environment** | Environments `staging`, `production` | scope `staging`, `production` | `KEY__STAGING`, `KEY__PRODUCTION` |
 | both, with values that differ | **both** | both | does not apply | both |
 
 GitLab names its variables like those of the shell: who reads one cannot be told. There, the same value everywhere goes to `*`, two values to two scopes.
 
-- **One place, two values.** The repository holds one value, and the vault has one for staging and another for prod: Publish asks which one, once, instead of letting each publication replace the other.
+- **One place, several values.** The repository holds one value, and the vault has one for staging and another for prod: Publish asks which one, once, instead of letting each publication replace the other.
 - **Your choice comes first.** It is kept in `corral.vault-places.json` in the starter folder (names, no value), so it holds for the whole team. *Vault and forge* changes it too.
 - **No copy left behind.** When a key changes place, Publish offers to remove the former copy. It does so only when every place has its value, and when the workflows name every key they take.
 - A value of `dev` never replaces the one of staging or prod in the repository.
-- **Organization** (GitHub, on request): this repository is added to the selected ones. Offered only where GitHub allows it: public repository, or paid plan.
+- **Organization** (the group on GitLab): never decided by Corral, chosen by you, in *Vault and forge* (Change its place) or in Publish. The choice holds for every repository, for a key of the **shared** scope; a repository with a value of its own keeps it. On GitHub each repository that publishes the key is added to the selected ones; on GitLab, Gitea and Forgejo, every repository of the group or organization reads it.
+- **Not on a paid plan yet?** GitHub gives the organization keys to a private repository on a paid plan only. Choose it all the same: the key stays at the repository, the line says why, and the first Publish after the change of plan moves it. The plan is only readable by an owner of the organization.
 - **Dependabot** (GitHub): in addition, the secrets named by `.github/dependabot.yml`, since Dependabot does not read those of Actions.
 
 The list of Publish is sorted by place and gives the reason of each. A key read by the pipeline but missing from the vault is reported (`corral vault set <KEY>`).
