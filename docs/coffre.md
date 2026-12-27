@@ -87,25 +87,23 @@ On GitHub, a key of the vault that no workflow names is not sent, and Publish sa
 
 ### Vault and forge: compare and tidy
 
-**One repository at a time**: it is chosen in the list at the top (the one of the Vault screen when you come from there), and the others are not read. What was read is kept ten minutes, and read again when the vault, the pipelines or a key changed from here; **Read again** asks the forge now.
+**The template of the vault decides.** `corral.vault-template.json`, in the starter folder, says everything about a key but its value: who needs it, where it goes on the forge, and the exceptions. The vault has the values. The forge gets exactly that. Nothing is guessed: as soon as one key of the template has a `place`, the pipelines are no longer read to choose, for **Publish** either, and `corral.vault-places.json` no longer counts.
 
-**Delete the selection** reads the forge and the code again, then deletes what nothing reads. A ticked key that has a reason to stay (used by the code, only copy of a value) is named with it, and goes only if you say so.
-
-The **Vault and forge** table (*vault-drift* plugin 3.0; Vault screen, next to Publish, or home) has **one line per key**: where it goes, and what stands in the repository, in `staging` and in `production`. What waits for a choice comes first. **Put in its place** publishes the key where it belongs. The tab **Every copy** has one line per secret or variable of the forge:
-
-| State | What to do |
+| Field of a key | Meaning |
 |---|---|
-| missing on the forge | **Publish** |
-| not at its level, different value | **Publish**, then delete the other copy |
-| not in the vault | **Copy to the vault**: a variable with its value, a secret pasted again |
-| not read by the pipelines | look at **In the code**: used there, keep it; found nowhere, it can go |
-| read by the pipeline | set on the forge itself (`CORRAL_RUNS_ON`): keep it |
-| duplicate, unused environment | the line says which copy is read; the other can go |
-| extra on the forge | known neither to the vault nor to a workflow: check, then delete |
+| `place` | `repository` (one value every job reads), `environment` (one per environment, for the deliveries), `both`, `organization` (shared keys), `vault` (never on the forge) |
+| `from` | the environment whose value the repository gets, when they differ |
+| `repos`, `dependabot` | of a shared key: the repositories that receive it; those where Dependabot gets it too |
+| `optional` | nothing to say when it has no value |
 
-**In the code** comes from a search you ask for: one key (the magnifier of its line), the ticked rows, or everything. Nothing is searched when the screen opens. A key is searched in the repository that holds it and nowhere else, whatever the language: the file and the line that read it, or its settings, pipeline templates, tests or documents, with the date of the search. **Delete the selection** searches again just before: such a key goes without another question when its repository does not use it and the vault keeps its value. The same search, for every key the code reads: `corral env scan`.
+`keep`, at the top of the file, lists the **exceptions**: names (`CORRAL_RUNS_ON`, `*_VERSION`) set on the forge itself, never sent nor deleted.
 
-A secret whose value is not in the vault is never deleted without asking: a forge never gives a secret back.
+**Vault and forge** (*vault-drift* plugin 5.0; Vault screen, next to Publish, or home) shows one repository at a time, chosen in a list: one line per key, its state at each place.
+
+- **Bring to the template** sends what is missing or different, sends the secrets again (a forge does not let them be compared), then deletes what is out of place or not in the template. One confirmation names everything, and says which values are nowhere else.
+- **Rebuild everything** deletes everything but the exceptions, then sends it again from the vault. The name of the repository is typed first.
+- A key with no value in the vault is left as it is, copies included: **Fill** it. A key to keep: **Add to the template**, or **Add to the exceptions**.
+- A template without places: **Write the places** fills them once from the pipelines, to be read and corrected.
 
 ### With the GitHub forge plugin
 

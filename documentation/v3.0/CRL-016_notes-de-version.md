@@ -5,7 +5,9 @@
 <!-- corral:section:start id="s02" type="section" title="Depuis 4.1.2" order="2" after="s01" -->
 ## Depuis 4.1.3
 
-- ***Coffre et forge* 4.0 lit un dépôt à la fois**, choisi dans une liste en haut. Ce qui a été lu est gardé dix minutes : y revenir, ou changer la forme du tableau, ne relit rien. **Delete the selection** dit pourquoi une clé reste et demande avant de la supprimer quand même ; ce qui est supprimé quitte le tableau tout de suite.
+- **Le modèle du coffre décide où va chaque clé** (`place`, `from`, `repos`, `keep` dans `corral.vault-template.json`), pour Publier et pour *Coffre et forge* 5.0, qui ne devine plus rien d'après les pipelines ni le code. Un dépôt à la fois, **Bring to the template** remet sa forge en ordre, **Rebuild everything** repart du coffre, et les exceptions sont une liste. Un modèle qui ne donne aucune place ne change rien.
+- **Ce qui vient d'être supprimé** d'une forge ne revient plus à la lecture suivante.
+- Pour les plugins : `corral.forge.check(dépôt)`, `corral.forge.apply(dépôt, { keys, reset })`, `corral.vault.keep`, `corral.vault.expect`, `corral.vault.describe`.
 - **Pour les plugins** : une action avec `inline: true` et une seule liste s'affiche en liste dans la barre de son tableau.
 
 ## Depuis 4.1.2

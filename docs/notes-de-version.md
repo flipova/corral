@@ -6,7 +6,9 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 4.1.3
 
-- ***Vault and forge* 4.0 reads one repository at a time**, chosen in a list at the top. What was read is kept ten minutes: going back to it, or changing the form of the table, reads nothing again. **Delete the selection** says why a key stays and asks before deleting it all the same; what was deleted leaves the table at once.
+- **The template of the vault decides where each key goes** (`place`, `from`, `repos`, `keep` in `corral.vault-template.json`), for Publish and for *Vault and forge* 5.0, which no longer guesses from the pipelines nor the code. One repository at a time, **Bring to the template** puts its forge in order, **Rebuild everything** starts it again from the vault, and the exceptions are a list. A template that gives no place changes nothing.
+- **What was just deleted** on a forge does not come back in the next reading.
+- For plugins: `corral.forge.check(repository)`, `corral.forge.apply(repository, { keys, reset })`, `corral.vault.keep`, `corral.vault.expect`, `corral.vault.describe`.
 - **For plugins**: an action with `inline: true` and a single list shows as a list in the bar of its table.
 
 ## Since 4.1.2
