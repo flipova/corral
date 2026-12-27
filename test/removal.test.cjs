@@ -63,7 +63,7 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
   const say = async line => { msgs.length = 0; await h.handle(view, { type: 'term:run', line }); for (let i = 0; i < 100 && !msgs.some(m => m.type === 'term:out' && /supprimés|deleted|Rien|départ|corbeille ;/.test(m.text)) && !msgs.some(m => m.tone === 'bad'); i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); return msgs.filter(m => m.type === 'term:out').map(m => m.text).join('\n'); };
   const answer = v => { vscode.window.showInputBox = async () => v; };
   const archives = async () => (await fs.readdir(path.join(ws, '.corral', 'out', 'backups', 'repos')).catch(() => fs.readdir(path.join(st, '.corral', 'out', 'backups', 'repos')).catch(() => []))).sort();
-  return { ws, st, calls, alive, trash, asked, say, answer, archives, list: () => fs.readFile(path.join(st, 'repos.txt'), 'utf8') };
+  return { ws, st, calls, alive, trash, asked, msgs, say, answer, archives, list: () => fs.readFile(path.join(st, 'repos.txt'), 'utf8') };
 }
 
 test('the folder says what exists nowhere else, and a bundle holds the whole history', async t => {
@@ -111,6 +111,18 @@ test('a repository another one needs stays on the forge; its folder alone may go
   await f.say('repos delete two --local');
   assert.match(f.asked[0], /three \(two\)/);
   assert.deepEqual(f.trash, [['two', true]]);
+});
+
+test('a repository that repos.txt does not list is deleted too, and leaves the list of the forge', async t => {
+  const f = await fleet(t);
+  await fs.writeFile(path.join(f.st, 'repos.txt'), 'two\nthree\n');
+  await fs.writeFile(path.join(f.st, 'repos.deps.txt'), 'two\nthree\n');
+  await fs.rm(path.join(f.ws, 'one'), { recursive: true });
+  f.answer('acme/one');
+  const said = await f.say('repos delete one');
+  assert.deepEqual([...f.alive], ['two'], said);
+  assert.deepEqual(f.msgs.find(m => m.type === 'remote:gone')?.names, ['one']);
+  assert.equal(await f.list(), 'two\nthree\n');
 });
 
 test('nothing goes away when the name is not typed again', async t => {

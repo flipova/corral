@@ -51,7 +51,7 @@ Retirer un dépôt de `repos.txt` ne supprime jamais son clone. Le dossier de d�
 
 ### Supprimer un dépôt
 
-Le menu d'un dépôt, la barre de la sélection et le menu de l'écran proposent **Supprimer…** ; en commande, `corral repos delete`. Sans nom, la liste réunit les dépôts de `repos.txt`, les clones de l'ordinateur et ceux de la forge, archivés compris. Au choix : le dossier de cet ordinateur, le dépôt sur la forge, ou les deux.
+Le menu d'un dépôt, la barre de la sélection et le menu de l'écran proposent **Supprimer…** ; en commande, `corral repos delete`. Un dépôt absent de `repos.txt` se supprime depuis **Depuis la forge**, sur sa ligne. Sans nom, la liste réunit les dépôts de `repos.txt`, les clones de l'ordinateur et ceux de la forge, archivés compris. Au choix : le dossier de cet ordinateur, le dépôt sur la forge, ou les deux.
 
 1. **Ce qui serait perdu est montré** : fichiers non commités, commits présents seulement ici, remises, pull requests ouvertes, dépôts de la flotte qui en ont encore besoin.
 2. **Le nom est retapé** : `<organisation>/<dépôt>` pour un seul, `supprimer <nombre>` pour plusieurs.

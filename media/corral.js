@@ -573,8 +573,8 @@
             ],
           });
         })) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, T('Nothing matches.', 'Rien ne correspond.'))),
-      S.remote ? panel({ title: t('fleet.remoteTitle', { forge: S.remote.label }) }, S.remote.repos.length ? rows(...S.remote.repos.map(r => row({ icon: r.private ? 'lock' : 'globe', title: r.name, sub: [h('span', null, r.private ? T('private', 'privé') : 'public')], actions: [btn(t('fleet.add'), () => post('fleet:add', { name: r.name, clone: true }), { icon: 'plus', small: true })] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('fleet.remoteNone'))) : null,
-      s.strays?.length ? panel({ title: t('fleet.strays') }, rows(...s.strays.map(n => row({ icon: 'folder', title: n, actions: [btn(t('fleet.addStray'), () => post('fleet:add', { name: n, clone: false }), { icon: 'plus', small: true })] })))) : null);
+      S.remote ? panel({ title: t('fleet.remoteTitle', { forge: S.remote.label }), actions: S.remote.repos.length ? [btn(t('fleet.delete'), () => post('fleet:delete'), { icon: 'trash', small: true, title: t('act.deleteHint') })] : [] }, S.remote.repos.length ? rows(...S.remote.repos.map(r => row({ icon: r.private ? 'lock' : 'globe', title: r.name, sub: [h('span', null, r.private ? T('private', 'privé') : 'public')], actions: [btn(t('fleet.add'), () => post('fleet:add', { name: r.name, clone: true }), { icon: 'plus', small: true }), btn('', () => post('fleet:delete', { name: r.name }), { icon: 'trash', kind: 'quiet', small: true, title: t('act.delete') })] }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('fleet.remoteNone'))) : null,
+      s.strays?.length ? panel({ title: t('fleet.strays') }, rows(...s.strays.map(n => row({ icon: 'folder', title: n, actions: [btn(t('fleet.addStray'), () => post('fleet:add', { name: n, clone: false }), { icon: 'plus', small: true }), btn('', () => post('fleet:delete', { name: n }), { icon: 'trash', kind: 'quiet', small: true, title: t('act.delete') })] })))) : null);
   }
 
   const CHECK_TITLES = {
@@ -1842,6 +1842,7 @@
       case 'vault:value': { const id = m.scope + '|' + m.key + '|' + m.env; if (m.value === undefined) delete S.revealed[id]; else S.revealed[id] = m.value ?? '∅'; render(); break; }
       case 'vault:resolved': S.resolved = m; render(); break;
       case 'remote:repos': S.remote = m; if (S.screen === 'fleet') render(); break;
+      case 'remote:gone': if (S.remote) { S.remote = { ...S.remote, repos: S.remote.repos.filter(r => !m.names.includes(r.name)) }; if (S.screen === 'fleet') render(); } break;
       case 'outputs': S.outputs = m; if (S.screen === 'outputs') render(); break;
       case 'look:catalog': S.look = m.data; if (!S.lookDraft || m.data?.saved || S.lookPack !== m.data?.dir) S.lookDraft = null; S.lookPack = m.data?.dir; if (S.screen === 'style') render(); break;
       case 'plugins:repo': S.pluginsRepo = m.data; if (S.screen === 'plugins') render(); break;

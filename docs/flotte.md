@@ -52,7 +52,7 @@ Removing a repository from `repos.txt` never deletes its clone. The starter fold
 
 ### Delete a repository
 
-The menu of a repository, the selection bar and the menu of the screen have **Delete…**; as a command, `corral repos delete`. Without a name, the list gathers the repositories of `repos.txt`, the clones of the computer and those of the forge, archived ones included. Your choice: the folder of this computer, the repository on the forge, or both.
+The menu of a repository, the selection bar and the menu of the screen have **Delete…**; as a command, `corral repos delete`. A repository that `repos.txt` does not list is deleted from **From the forge**, on its line. Without a name, the list gathers the repositories of `repos.txt`, the clones of the computer and those of the forge, archived ones included. Your choice: the folder of this computer, the repository on the forge, or both.
 
 1. **What would be lost is shown**: files not committed, commits that are only here, stashes, open pull requests, repositories of the fleet that still need it.
 2. **The name is typed again**: `<organization>/<repository>` for one, `delete <number>` for several.

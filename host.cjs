@@ -1450,6 +1450,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       for (const p of plan) if (done.includes(p.n) && (onForge || (online && !p.remote)) && !await starter.exists(p.dir)) gone.push(p.n);
       if (gone.length) await writeRepos(text => { let cur = text, changed = false; for (const n of gone) { const r = starter.edit.remove(cur, n); if (r.changed) { cur = r.text; changed = true; } } return { text: cur, changed }; });
       if (done.length) {
+        if (onForge) post({ type: 'remote:gone', names: done });
         await record?.('Deleted ' + (scope === 'both' ? 'here and on ' + fw.label : scope === 'local' ? 'here' : 'on ' + fw.label) + ': ' + done.join(', '));
         if (onForge) out(fw.kind === 'github' ? t('GitHub can bring most of them back for 90 days: ', 'GitHub sait en ramener la plupart pendant 90 jours : ') + fw.web + '/organizations/' + fw.org + '/settings/deleted_repositories' : fw.kind === 'gitlab' ? t('GitLab may keep them a few days, marked for deletion, before they really go.', 'GitLab peut les garder quelques jours, marqués à supprimer, avant leur vraie disparition.') : t('This forge does not bring a deleted repository back: the archive is what is left.', 'Cette forge ne ramène pas un dépôt supprimé : il reste l’archive.'), 'dim');
         if (archive) out(t('To read an archive again: git clone <file> <folder>', 'Pour rouvrir une archive : git clone <fichier> <dossier>'), 'dim');
