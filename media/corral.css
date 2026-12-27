@@ -729,3 +729,13 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .tv-grip { flex: none; display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--muted); cursor: grab; touch-action: none; } .tv-grip:hover:not(:disabled) { background: var(--hover); color: var(--fg); } .tv-grip:disabled { cursor: default; opacity: .6; } .tv-grip svg { pointer-events: none; stroke-width: 2.6; } .tv-grip:disabled svg { stroke-width: 1.8; width: 14px; }
 .tv-table tr.tv-drag { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); box-shadow: inset 2px 0 0 var(--accent); cursor: grabbing; user-select: none; }
 .tv-order { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--accent); background: var(--float); }
+
+/* several choices side by side, and the form of an import */
+.checks { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 4px 0; }
+.dialog.wide .field > .checks { grid-column: 1 / -1; }
+.imp-list { max-height: 44vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-panel); }
+.imp-list .v-table thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.imp-list tr.off td { opacity: .55; }
+.imp-list .v-key .tag { margin-inline-start: 8px; }
+.imp-list .warn { color: var(--warn); }
+@media (max-width: 640px) { .imp-list .v-table tr { display: flex; flex-wrap: wrap; padding: 6px 0; } .imp-list .v-table td.v-key { display: block; flex: 1 0 100%; max-width: none; } .imp-list td.v-key::before { content: none; } .imp-list .v-table td.v-env { display: flex; width: auto; gap: 6px; } .imp-list tbody tr:hover td { background: none; } }

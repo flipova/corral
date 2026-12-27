@@ -1441,6 +1441,21 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => mobile.dispose() });
   if (alone) alone.started = mobile.apply().then(() => mobile);
   else if (mobile.config().enabled) void mobile.apply();
+  // the command `corral` in every terminal of this window (the phone has its own)
+  if (!alone && context.environmentVariableCollection) try {
+    const shell = require('./core/shell.cjs').createShell({
+      storage: context.globalStorageUri.fsPath, language: require('./core/lang.cjs').isFr() ? 'fr' : 'en',
+      name: vscode.workspace.workspaceFile?.fsPath || (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath).join('|') || 'no folder ' + process.pid,
+      run: (args, { out, cwd, token }) => host.execute(args, out, { cwd, token }),
+    });
+    const set = context.environmentVariableCollection, late = { applyAtProcessCreation: true, applyAtShellIntegration: true };
+    set.description = 'corral';
+    set.clear();
+    // again once the profile of the shell has run: many of them rewrite PATH
+    set.prepend('PATH', shell.bin + path.delimiter, late);
+    for (const [k, v] of Object.entries(shell.env)) set.replace(k, v);
+    context.subscriptions.push(shell);
+  } catch (e) { console.error('Corral: no corral command in the terminals', e); }
   const sidebar = createSidebar(context, host);
   const launcher = vscode.window.createStatusBarItem('corral.open', vscode.StatusBarAlignment.Left, 20);
   launcher.name = 'Corral';

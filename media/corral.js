@@ -159,7 +159,16 @@
     return { el: h('div', { class: 'picker' }, btnEl, box, input), input };
   }
 
-  function ask({ title, text, fields: defs = [], confirm = t('save'), danger = false, wide = false }) {
+  /** Several choices side by side: its value is the list of those ticked, separated by commas. */
+  function checks(options, value = '') {
+    const on = new Set(String(value).split(',').filter(Boolean));
+    const el = h('div', { class: 'checks' }, ...options.map(o => { const v = o.value ?? o; return h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: on.has(v), onchange: e => (e.target.checked ? on.add(v) : on.delete(v)) }), h('span', null, o.label ?? o)); }));
+    Object.defineProperty(el, 'value', { get: () => options.map(o => o.value ?? o).filter(v => on.has(v)).join(',') });
+    el.focus = () => el.querySelector('input')?.focus();
+    return el;
+  }
+
+  function ask({ title, text, fields: defs = [], confirm = t('save'), danger = false, wide = false, check = null }) {
     return new Promise(resolve => {
       closeFloating();
       const controls = {};
@@ -169,15 +178,16 @@
         let c;
         if (f.type === 'picker') { const pk = picker(f); c = pk.input; controls[f.id] = c; body.append(field(f.label, pk.el, f.hint)); continue; }
         if (f.type === 'select') c = h('select', { class: 'input' }, ...f.options.map(o => h('option', { value: o.value ?? o, selected: (o.value ?? o) === f.value }, o.label ?? o)));
+        else if (f.type === 'checks') c = checks(f.options, f.value);
         else if (f.type === 'textarea') c = h('textarea', { class: 'input' + (f.mono ? ' mono' : ''), rows: f.rows || 5, placeholder: f.placeholder || '' });
         else c = h('input', { class: 'input' + (f.mono ? ' mono' : ''), type: f.type === 'password' ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off', spellcheck: 'false' });
-        if (f.value !== undefined && f.type !== 'select') c.value = f.value;
+        if (f.value !== undefined && !['select', 'checks'].includes(f.type)) c.value = f.value;
         controls[f.id] = c;
         body.append(field(f.label, c, f.hint));
       }
       // a field may follow another one (a reference that follows the template chosen, for example)
       for (const f of defs) if (f.onchange) controls[f.id].addEventListener(f.type === 'select' ? 'change' : 'input', () => f.onchange(controls[f.id].value, controls));
-      body.append(error);
+      body.append(error); body.addEventListener('change', () => { error.textContent = ''; });
       let overlay;
       const done = v => { overlay.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
       const submit = () => {
@@ -186,9 +196,11 @@
           if (f.required && !values[f.id]) { error.textContent = f.label + ' · ' + T('required', 'obligatoire'); controls[f.id].focus(); return; }
           if (f.pattern && values[f.id] && !f.pattern.test(values[f.id])) { error.textContent = f.patternHint || (f.label + ' · ' + T('invalid', 'invalide')); controls[f.id].focus(); return; }
         }
+        const wrong = check?.(values);
+        if (wrong) { error.textContent = wrong; error.scrollIntoView({ block: 'nearest' }); return; }
         done(values);
       };
-      const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } };
+      const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); submit(); } };
       document.addEventListener('keydown', onKey, true);
       const dialog = h('div', { class: 'floating dialog form' + (wide ? ' wide' : ''), role: 'dialog', 'aria-label': title },
         h('div', { class: 'panel-h' }, h('h3', null, title)), body,
@@ -664,8 +676,43 @@
   }
 
   async function addVaultKey() {
-    const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: t('vault.allEnvs') }, ...ENVS()] }] });
+    const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: T('Environments', 'Environnements'), type: 'checks', value: ENVS().join(','), options: ENVS(), required: true }] });
     if (r) post('vault:set', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope, key: r.key, env: r.env });
+  }
+
+  /** The form of an import: the scope, then for each key of the file the environments it goes into. Names only: the values stay with Corral. */
+  async function importVault(plan) {
+    const inv = f()?.vault?.inventory || [], ENV = ENVS(), rows = plan.keys.filter(k => !k.empty), empty = plan.keys.filter(k => k.empty);
+    const st = { scope: plan.scope, keep: false, picks: new Map(rows.map(k => [k.key, new Set(plan.envs)])), secret: new Map(rows.map(k => [k.key, k.secret])) };
+    const there = key => inv.find(x => x.scope === st.scope)?.keys.find(k => k.key === key);
+    const box = (on, some, fn, label) => { const c = h('input', { type: 'checkbox', checked: on, 'aria-label': label, title: label, onchange: e => { fn(e.target.checked); draw(); } }); c.indeterminate = !on && some; return c; };
+    const holder = h('div', { class: 'stack sm' });
+    const draw = () => {
+      const at = holder.querySelector('.imp-list')?.scrollTop || 0;
+      let replaced = 0;
+      const body = rows.map(k => {
+        const mine = st.picks.get(k.key), old = there(k.key);
+        return h('tr', { class: mine.size ? '' : 'off' },
+          h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, k.key), old ? null : h('button', { type: 'button', class: 'tag action', title: T('Change', 'Changer'), onclick: () => { st.secret.set(k.key, !st.secret.get(k.key)); draw(); } }, st.secret.get(k.key) ? t('vault.secretOn') : t('vault.secretOff'))),
+          ...ENV.map(e => { const has = !!old?.envs.includes(e), on = mine.has(e); if (has && on) replaced++;
+            return h('td', { class: 'v-env', 'data-label': e }, h('label', { class: 'check' }, box(on, false, v => (v ? mine.add(e) : mine.delete(e)), k.key + ' · ' + e), has ? h('span', { class: 'small ' + (on && !st.keep ? 'warn' : 'faint') }, on && !st.keep ? T('replaced', 'remplacée') : T('there', 'déjà là')) : null)); }));
+      });
+      const all = e => rows.every(k => st.picks.get(k.key).has(e)), some = e => rows.some(k => st.picks.get(k.key).has(e));
+      const setAll = (e, v) => { for (const k of rows) v ? st.picks.get(k.key).add(e) : st.picks.get(k.key).delete(e); };
+      holder.replaceChildren(
+        h('p', { class: 'muted', style: 'margin:0' }, plan.file + ' · ' + rows.length + ' ' + T(rows.length === 1 ? 'key' : 'keys', rows.length === 1 ? 'clé' : 'clés') + '. ' + T('Tick the environments of the whole file, then change a key if it needs another one.', 'Cochez les environnements de tout le fichier, puis changez une clé si elle en demande d’autres.')),
+        field(t('vault.scope'), h('select', { class: 'input', onchange: e => { st.scope = e.target.value; draw(); } }, ...['shared', ...new Set([...inv.map(x => x.scope), ...f().repos.map(r => r.name)].filter(x => x !== 'shared'))].map(sc => h('option', { value: sc, selected: sc === st.scope }, sc === 'shared' ? t('vault.shared') : sc)))),
+        field(T('Whole file', 'Tout le fichier'), h('div', { class: 'checks' }, ...ENV.map(e => h('label', { class: 'check' }, box(all(e), some(e), v => setAll(e, v), T('Every key in ', 'Toutes les clés en ') + e), h('span', null, e))))),
+        h('div', { class: 'v-wrap imp-list' }, h('table', { class: 'v-table' + (ENV.length > 4 ? ' v-many' : '') }, h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), ...ENV.map(e => h('th', null, e)))), h('tbody', null, ...body))),
+        replaced || st.keep ? h('label', { class: 'check' }, box(st.keep, false, v => { st.keep = v; }, T('Keep the values already there', 'Garder les valeurs déjà là')), h('span', null, T('Keep the values already there', 'Garder les valeurs déjà là') + (st.keep ? '' : ' (' + replaced + ' ' + T('would be replaced', replaced === 1 ? 'serait remplacée' : 'seraient remplacées') + ')'))) : null,
+        empty.length ? h('p', { class: 'faint small', style: 'margin:0' }, T('Without a value in the file, left out: ', 'Sans valeur dans le fichier, laissées de côté : ') + empty.map(k => k.key).join(', ')) : null);
+      const list = holder.querySelector('.imp-list'); if (list) list.scrollTop = at;
+    };
+    draw();
+    const r = await ask({ title: t('vault.import'), text: holder, confirm: T('Import', 'Importer'), wide: true, check: () => ([...st.picks.values()].some(x => x.size) ? '' : T('Tick at least one environment.', 'Cochez au moins un environnement.')) });
+    if (!r) return post('vault:importCancel', { ask: plan.ask });
+    post('vault:importApply', { ask: plan.ask, scope: st.scope, keep: st.keep, keys: Object.fromEntries(rows.map(k => [k.key, { envs: [...st.picks.get(k.key)], ...(there(k.key) ? {} : { secret: st.secret.get(k.key) }) }])) });
+    S.vaultScope = st.scope; S.resolved = null; render();
   }
 
   function vaultScreen() {
@@ -706,7 +753,7 @@
     const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
     return h('div', { class: 'stack' },
       h('div', { class: 'toolbar' }, state(t('vault.unlocked') + (v.source ? ' · ' + v.source : ''), 'ok'), h('span', { class: 'grow' }),
-        btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
+        btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => { S.importAsk = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); post('vault:import', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope, ask: S.importAsk }); }, { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
         menuBtn([[T('Environments…', 'Environnements…'), 'layers', editEnvironments], 'sep', [T('Export to a protected file', 'Exporter dans un fichier protégé'), 'export', () => post('vault:exportFile')], [T('Import a protected file', 'Importer un fichier protégé'), 'import', () => post('vault:importFile')], 'sep', [t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
       s.environmentProblems?.length ? note(T('CORRAL_ENVIRONMENTS, not understood: ', 'CORRAL_ENVIRONMENTS, pas compris : ') + s.environmentProblems.join(', ') + T(' (small letters, digits and -)', ' (minuscules, chiffres et -)'), 'warn', btn(T('Correct', 'Corriger'), editEnvironments, { icon: 'edit', small: true })) : null,
       h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...scopes].map(sc => { const n = sc === '*' ? inv.reduce((a, x) => a + x.keys.length, 0) : inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: 'v-scope' + (S.vaultScope === sc ? ' active' : ''), role: 'tab', 'aria-selected': S.vaultScope === sc ? 'true' : 'false', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === '*' ? 'table' : sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === '*' ? T('All', 'Tout') : scopeName(sc)), n ? h('span', { class: 'count' }, n) : null); })),
@@ -2098,6 +2145,7 @@
       case 'conformity:all': S.conformity = m.results || {}; if (S.screen === 'conformity') render(); break;
       case 'vault:value': { const id = m.scope + '|' + m.key + '|' + m.env; if (m.value === undefined) delete S.revealed[id]; else S.revealed[id] = m.value ?? '∅'; render(); break; }
       case 'vault:resolved': S.resolved = m; render(); break;
+      case 'vault:importPlan': if (m.ask === S.importAsk) { S.importAsk = null; void importVault(m); } break; // the window that asked, not the others
       case 'remote:repos': S.remote = m; if (S.screen === 'fleet') render(); break;
       case 'remote:gone': if (S.remote) { S.remote = { ...S.remote, groups: S.remote.groups.map(g => ({ ...g, repos: g.repos.filter(r => !m.ids.includes((g.place + '/' + r.name).toLowerCase())) })) }; if (S.screen === 'fleet') render(); } break;
       case 'outputs': S.outputs = m; if (S.screen === 'outputs') render(); break;

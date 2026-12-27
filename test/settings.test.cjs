@@ -22,8 +22,8 @@ test('settings: every key offered is read by the code, every key read is in the 
   const unread = envfile.KNOWN.filter(k => !new RegExp('\\b' + k.key + '\\b').test(text)).map(k => k.key);
   assert.deepEqual(unread, [], 'read by nothing: mark them retired in data/env-keys.json');
   const read = new Set([...text.matchAll(/(?:\benv|processEnv|process\.env|settings\(\))\??\.(CORRAL_[A-Z_]+)/g)].map(m => m[1]));
-  // of the pipelines, of the tests and of the hooks: not settings of a workspace
-  const other = new Set(['CORRAL_PLUGINS_DIR', 'CORRAL_VERSION_SYNC', 'CORRAL_ALLOW_DEFAULT']);
+  // of the pipelines, of the tests, of the hooks and of the terminals: not settings of a workspace
+  const other = new Set(['CORRAL_LANG', 'CORRAL_SESSION', 'CORRAL_PLUGINS_DIR', 'CORRAL_VERSION_SYNC', 'CORRAL_ALLOW_DEFAULT']);
   assert.deepEqual([...read].filter(k => !other.has(k) && !envfile.ALL.some(x => x.key === k)), [], 'add them to data/env-keys.json');
   assert.equal(new Set(envfile.ALL.map(k => k.key)).size, envfile.ALL.length, 'one line per key');
   const get = require('../data/where-to-get.json').env;

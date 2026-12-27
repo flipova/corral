@@ -267,12 +267,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
 
   /** git grep of core/envscan.cjs: exit code 1 is "nothing found". */
   const grep = (dir, args, input) => runProcess(gitPath(), args, { cwd: dir, timeout: 60000, ...(input === undefined ? {} : { input }) }).catch(e => { if (e.exitCode === 1) return ''; throw e; });
-  /** Where the code of every cloned repository uses these keys, one search per clone; a clone that cannot be searched is named. */
-  async function codeUsage(keys) {
+  /**
+   * Where the code uses these keys, one search per clone; a clone that cannot be searched is named. `repos`: these
+   * repositories only (a list), or each with its own keys ({ name: [keys] }); without it, the whole fleet.
+   */
+  async function codeUsage(keys, repos) {
+    const own = repos && !Array.isArray(repos) ? repos : null, names = own ? Object.keys(own) : repos;
     const usage = Object.fromEntries(keys.map(k => [k, []])), computed = {}, failed = [], searched = [];
-    await pool((await pluginFleet()).filter(r => r.cloned), 4, async r => {
+    await pool((await pluginFleet()).filter(r => r.cloned && (!names || names.includes(r.name))), 4, async r => {
       try {
-        const [found, unknown] = await Promise.all([envscan.usage(grep, r.dir, keys), envscan.computed(grep, r.dir)]);
+        const [found, unknown] = await Promise.all([envscan.usage(grep, r.dir, own ? own[r.name].filter(k => keys.includes(k)) : keys), envscan.computed(grep, r.dir)]);
         if (unknown.length) computed[r.name] = unknown.slice(0, 5);
         for (const [k, rows] of Object.entries(found)) for (const x of rows) usage[k].push({ repo: r.name, ...x });
         searched.push(r.name);
@@ -929,7 +933,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       readFile: async ({ file }) => { const f = inWorkspace(file); const st = await fs.stat(f); if (st.size > 2 * 1024 * 1024) throw Error('readFile: file too large'); return fs.readFile(f, 'utf8'); },
       list: async ({ dir }) => (await fs.readdir(inWorkspace(dir), { withFileTypes: true })).map(e => e.name + (e.isDirectory() ? '/' : '')).map(n => n.replace(/\/$/, '')),
       writeFile: async ({ file, text }) => { const f = inWorkspace(file); if (!await confirm(name + t(' wants to write ', ' veut écrire ') + path.relative(where.workspace, f), String(text).slice(0, 600), t('Write', 'Écrire'))) return false; await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, String(text)); return true; },
-      codeUsage: async ({ keys }) => codeUsage((Array.isArray(keys) ? keys : []).map(String).slice(0, 3000)),
+      codeUsage: async ({ keys, repos }) => codeUsage((Array.isArray(keys) ? keys : []).map(String).slice(0, 3000), Array.isArray(repos) ? repos.map(String) : repos && typeof repos === 'object' ? Object.fromEntries(Object.entries(repos).map(([r, l]) => [r, [].concat(l).map(String)])) : null),
       connector: async ({ id, action, args }) => connectorRun(String(id), String(action), args || {}, x => out(x, 'dim')),
       whereToGet: ({ kind, key }) => whereToGet(String(kind), String(key), { lang: lang(), host: forgeCache.value?.host }),
       offerLink: ({ url, label }) => { const u = String(url || ''); if (!/^https:\/\//.test(u)) return false; void vscode.window.showInformationMessage(name + ' · ' + String(label || u), t('Open', 'Ouvrir')).then(x => { if (x) void vscode.env.openExternal(vscode.Uri.parse(u)); }); return true; },
@@ -1354,7 +1358,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   }
 
   const scopeOf = args => (args.flags.shared ? 'shared' : args.flags.repo || null);
-  const envsOf = (value, fallback = 'dev') => (value === 'all' ? vaultfile.ENVS : [value || fallback]);
+  /** The environments of --env (one, several, all); asked when it is not given: nothing goes into dev without a word. */
+  const envsOf = async (value, title, picked = []) => {
+    if (value === 'all') return vaultfile.ENVS;
+    if (value) return [...new Set(String(value).split(',').map(x => x.trim()).filter(Boolean))];
+    const items = environments.list().map(e => ({ label: e.id, description: e.forge ? t('on the forge: ', 'sur la forge : ') + e.forge : t('this computer', 'cet ordinateur'), picked: picked.includes(e.id) }));
+    return ((await vscode.window.showQuickPick(items, { canPickMany: true, ignoreFocusOut: true, title, placeHolder: t('One or several environments', 'Un ou plusieurs environnements') })) || []).map(x => x.label);
+  };
 
   // ---- the services (one per command; the screens call the same) ----------------------------------------------------
 
@@ -2530,7 +2540,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const scope = scopeOf(a) || await pickScope();
       if (!scope) return out(t('Cancelled.', 'Annulé.'), 'dim');
       if (a._.length > 1) out(t('The value is never taken from the command line: it is asked, hidden.', 'La valeur n’est jamais prise sur la ligne de commande : elle est demandée, masquée.'), 'warn');
-      const envs = envsOf(a.flags.env);
+      const envs = await envsOf(a.flags.env, key + ' · ' + scope);
+      if (!envs.length) return out(t('Cancelled.', 'Annulé.'), 'dim');
       const payload = await unlock();
       const value = await vscode.window.showInputBox({ prompt: key + ' · ' + scope + ' · ' + envs.join(', '), password: !a.flags.plain, ignoreFocusOut: true, validateInput: v => (v ? null : t('Required.', 'Obligatoire.')) });
       if (!value) return out(t('Cancelled.', 'Annulé.'), 'dim');
@@ -2564,23 +2575,15 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(repo + ' · ' + env + ' · ' + rows.length + t(' key(s)', ' clé(s)'), 'head');
       for (const r of rows) out('  ' + r.key.padEnd(30) + ' ' + (r.secret ? envfile.mask(r.value) : r.value).padEnd(18) + ' ' + r.origin, 'ok');
     },
-    async vaultImport(a, { out }) {
-      let file = a._[0];
-      if (!file) {
-        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, title: t('A .env file to import', 'Un fichier .env à importer') });
-        if (!picked) return out(t('Cancelled.', 'Annulé.'), 'dim');
-        file = picked[0].fsPath;
-      }
+    async vaultImport(a, { out, cwd }) {
+      const file = await envFileOf(a._[0], cwd);
+      if (!file) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const text = await fs.readFile(file, 'utf8');
       const scope = scopeOf(a) || await pickScope();
-      if (!scope) return;
-      const env = a.flags.env && a.flags.env !== 'all' ? a.flags.env : 'dev';
-      const text = await fs.readFile(path.resolve(where?.starter || '.', file), 'utf8');
-      const r = vaultfile.importDotenv(await unlock(), scope, env, text, envfile.parse);
-      if (!r.count) return out(t('No key found in ', 'Aucune clé trouvée dans ') + file, 'warn');
-      await saveVault(r.payload);
-      out(r.count + t(' key(s) imported into ', ' clé(s) importée(s) dans ') + scope + ' · ' + env, 'ok');
-      out(t('The file is unchanged: delete it once the repository runs from the vault.', 'Le fichier est intact : supprimez-le une fois que le dépôt tourne avec le coffre.'), 'dim');
-      await push(false);
+      if (!scope) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const envs = await envsOf(a.flags.env, path.basename(file) + ' → ' + scope, vaultfile.envsOfFile(file));
+      if (!envs.length) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      await importInto(scope, envs, text, file, { keep: !!a.flags.keep }, out);
     },
     async vaultExport(a, { out }) {
       const repo = a.flags.repo || a._[0];
@@ -2654,11 +2657,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await record?.('Vault: published ' + chosen.length + ' entries of ' + repo + ' (' + env + ')');
       if (chosen.some(e => e.level !== 'organization')) for (const e of await tidyPlaces(remote, fw, repo, chosen.map(e => e.key))) out(e.key + t(': former copy removed · ', ' : ancienne copie retirée · ') + placeLabel(fw, e), 'ok');
     },
-    async vaultExportFile(a, { out }) {
+    async vaultExportFile(a, { out, cwd = '' }) {
       const w = needStarter();
       const payload = await unlock();
       const stamp = new Date().toISOString().slice(0, 10);
-      let file = a._[0] ? path.resolve(String(a._[0])) : (await vscode.window.showSaveDialog({ title: t('Export the vault', 'Exporter le coffre'), defaultUri: vscode.Uri.file(path.join(w.out, 'backups', 'corral-vault-' + stamp + '.corral-vault')), filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault'] } }))?.fsPath;
+      let file = a._[0] ? path.resolve(cwd, String(a._[0])) : (await vscode.window.showSaveDialog({ title: t('Export the vault', 'Exporter le coffre'), defaultUri: vscode.Uri.file(path.join(w.out, 'backups', 'corral-vault-' + stamp + '.corral-vault')), filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault'] } }))?.fsPath;
       if (!file) return out(t('Cancelled.', 'Annulé.'), 'dim');
       if (!file.endsWith('.corral-vault')) file += '.corral-vault';
       const rel = path.relative(w.workspace, file);
@@ -2675,9 +2678,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       out(t('Give the password by another way than the file (a call, a password manager). Delete the file once imported.', 'Donnez le mot de passe par un autre moyen que le fichier (un appel, un gestionnaire de mots de passe). Supprimez le fichier une fois importé.'), 'warn');
       await record?.('Vault: exported to a protected file');
     },
-    async vaultImportFile(a, { out }) {
+    async vaultImportFile(a, { out, cwd = '' }) {
       const w = needStarter();
-      const file = a._[0] ? path.resolve(String(a._[0])) : (await vscode.window.showOpenDialog({ title: t('Import a vault export', 'Importer un export de coffre'), canSelectMany: false, filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault', 'json'] } }))?.[0]?.fsPath;
+      const file = a._[0] ? path.resolve(cwd, String(a._[0])) : (await vscode.window.showOpenDialog({ title: t('Import a vault export', 'Importer un export de coffre'), canSelectMany: false, filters: { [t('Corral vault export', 'Export de coffre Corral')]: ['corral-vault', 'json'] } }))?.[0]?.fsPath;
       if (!file) return out(t('Cancelled.', 'Annulé.'), 'dim');
       const envelope = JSON.parse(await fs.readFile(file, 'utf8'));
       const password = await askPassphrase(t('Password of the export', 'Mot de passe de l’export'));
@@ -2829,6 +2832,32 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     await push();
   }
 
+  /** The .env file to import: the one given (from the folder of the terminal, then the starter), or chosen. */
+  async function envFileOf(file, cwd) {
+    if (file) {
+      const places = [...new Set([cwd, where?.starter].filter(Boolean).map(d => path.resolve(d, file)))];
+      for (const p of places) if (await starter.exists(p)) return p;
+      throw Error(t('File not found: ', 'Fichier introuvable : ') + (places[0] || file));
+    }
+    return (await vscode.window.showOpenDialog({ canSelectMany: false, title: t('A .env file to import', 'Un fichier .env à importer') }))?.[0]?.fsPath || '';
+  }
+  async function importInto(scope, envs, text, file, options, out) {
+    const r = vaultfile.importDotenv(await unlock(), scope, envs, text, envfile.parse, options);
+    const said = () => {
+      if (r.kept.length) out(t('Already there, kept: ', 'Déjà là, gardées : ') + r.kept.join(', '), 'dim');
+      if (r.empty.length) out(t('Without a value in the file, left out: ', 'Sans valeur dans le fichier, laissées de côté : ') + r.empty.join(', '), 'warn');
+    };
+    if (!r.count) { out(r.kept.length ? t('Nothing to import.', 'Rien à importer.') : t('No key with a value to import from ', 'Aucune clé avec une valeur à importer de ') + path.basename(file), 'warn'); return said(); }
+    await saveVault(r.payload);
+    out(r.count + t(' key(s) imported into ', ' clé(s) importée(s) dans ') + scope + ' · ' + envs.join(', '), 'ok');
+    said();
+    out(t('The file is unchanged: delete it once the repository runs from the vault.', 'Le fichier est intact : supprimez-le une fois que le dépôt tourne avec le coffre.'), 'dim');
+    await record?.('Vault: ' + r.count + ' key(s) imported into ' + scope + ' (' + envs.join(', ') + ')');
+    await push(false);
+  }
+  // files read for the import form: their values stay here, the page only gets the names
+  const imports = new Map();
+
   async function pickScope() {
     const items = [{ label: 'shared', description: t('every repository', 'tous les dépôts') }, ...fleet.map(r => ({ label: r.name }))];
     return (await vscode.window.showQuickPick(items, { title: t('Scope of the key', 'Portée de la clé') }))?.label;
@@ -2842,10 +2871,10 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** Runs one line; `out(text, tone)` receives the lines. One command at a time. */
   const termQueue = createQueue();
   /** Commands run one after the other; the same line typed again while it waits or runs is not run twice. */
-  function execute(line, out) {
-    const id = String(line).trim().replace(/^corral\s+/, '').replace(/\s+/g, ' ');
-    if (termQueue.busy('term')) out(t('Queued after the running command: ', 'En attente de la commande en cours : ') + id, 'dim');
-    return termQueue.run('term', () => executeNow(line, out), { id });
+  function execute(line, out, from = null) {
+    const id = (from ? from.cwd + '> ' + JSON.stringify(line) : String(line)).trim().replace(/^corral\s+/, '').replace(/\s+/g, ' ');
+    if (termQueue.busy('term')) out(t('Queued after the running command: ', 'En attente de la commande en cours : ') + (from ? line.join(' ') : id), 'dim');
+    return termQueue.run('term', () => executeNow(line, out, from), { id });
   }
   async function runFlowCommand(dir, line) {
     const tokens = cli.tokenize(String(line || '').trim());
@@ -2866,16 +2895,28 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return rows.length ? rows : [{ name:'Command returned; review outcome before marking done.' }];
   }
 
-  async function executeNow(line, out) {
+  // what gives the values of the vault away: any program started in a terminal can type `corral`, so VS Code asks first
+  const GIVES = { vaultGet: a => !!a.flags.reveal, vaultExport: () => true, vaultRun: () => true, vaultKeySet: () => true };
+  const allowFromTerminal = (command, args) => !GIVES[command.api]?.(args) || confirm(t('A terminal asks for values of the vault. Allow it?', 'Un terminal demande des valeurs du coffre. Autoriser ?'),
+    'corral ' + command.words.join(' ') + ' ' + [...args._, ...Object.entries(args.flags).map(([k, v]) => '--' + k + (v === true ? '' : ' ' + v)), ...(args.rest.length ? ['--', ...args.rest] : [])].join(' ') + '\n\n' + t('Accept only if you have just typed this command.', 'N’acceptez que si vous venez de taper cette commande.'), t('Allow', 'Autoriser'));
+  /** true when the command went to its end without an error. `from`: { cwd, token } for a command typed in a terminal of VS Code. */
+  async function executeNow(line, out, from) {
+    if (from?.token.isCancellationRequested) return false;
     const source = new vscode.CancellationTokenSource();
     running = source;
-    const ctx = { api, out, token: source.token, language: fr() ? 'fr' : 'en' };
+    const letGo = from?.token.onCancellationRequested(() => source.cancel());
+    let good = true;
+    const say = (text, tone) => { if (tone === 'bad') good = false; out(text, tone); };
+    const ctx = { api, out: say, token: source.token, language: fr() ? 'fr' : 'en', ...(from ? { cwd: from.cwd, allow: allowFromTerminal } : {}) };
     try {
       await cli.run(line, ctx);
+      return good;
     } catch (e) {
       if (e.code === 'CANCELLED') out(t('Cancelled.', 'Annulé.'), 'dim');
       else out(e.message, 'bad');
+      return false;
     } finally {
+      letGo?.dispose();
       running = null;
       source.dispose();
     }
@@ -3699,7 +3740,24 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         post({ type: 'toast', tone: 'ok', text: t('Copied (clear the clipboard when done).', 'Copié (videz le presse-papiers ensuite).') });
       }); break;
       case 'vault:secret': await act(async () => { await saveVault(vaultfile.setSecret(await unlock(), m.scope, m.key, m.secret)); await push(false); }); break;
-      case 'vault:import': await act(api.vaultImport, A([], m.scope === 'shared' ? { shared: true } : m.scope ? { repo: m.scope } : {})); break;
+      case 'vault:import': await act(async () => {
+        await unlock();
+        const file = await envFileOf();
+        if (!file) return;
+        const text = await fs.readFile(file, 'utf8'), rows = Object.entries(envfile.parse(text)).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
+        if (!rows.some(([, v]) => v)) throw Error(t('No key with a value in ', 'Aucune clé avec une valeur dans ') + path.basename(file));
+        imports.clear(); imports.set(m.ask, { file, text });
+        post({ type: 'vault:importPlan', ask: m.ask, file: path.basename(file), scope: m.scope || 'shared', envs: vaultfile.envsOfFile(file), keys: rows.map(([key, value]) => ({ key, empty: !value, secret: vaultfile.looksSecret(key, value) })) });
+      }); break;
+      case 'vault:importCancel': imports.delete(m.ask); break;
+      case 'vault:importApply': await act(async () => {
+        const plan = imports.get(m.ask);
+        if (!plan) throw Error(t('This import is over: choose the file again.', 'Cet import est terminé : choisissez de nouveau le fichier.'));
+        const only = Object.fromEntries(Object.entries(m.keys || {}).map(([k, x]) => [k, { envs: (x.envs || []).filter(e => environments.ids().includes(e)), secret: x.secret === undefined ? undefined : !!x.secret }]).filter(([, x]) => x.envs.length));
+        const envs = environments.ids().filter(e => Object.values(only).some(x => x.envs.includes(e)));
+        await importInto(String(m.scope), envs, plan.text, plan.file, { keep: !!m.keep, only }, (text, tone) => { say(text, tone); if (tone === 'ok') post({ type: 'toast', tone, text }); });
+        imports.delete(m.ask);
+      }); break;
       case 'vault:export': await act(api.vaultExport, A([], { repo: m.repo, env: m.env })); break;
       case 'vault:resolve': await act(async () => { const rows = vaultfile.resolve(await unlock(), m.repo, m.env || 'dev'); post({ type: 'vault:resolved', repo: m.repo, env: m.env, rows: rows.map(r => ({ key: r.key, origin: r.origin, secret: r.secret, shown: r.secret ? envfile.mask(r.value) : r.value })) }); }); break;
       case 'vault:doc': await act(api.vaultDoc, A(m.repo)); break;

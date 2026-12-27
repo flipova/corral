@@ -292,16 +292,33 @@ function get(payload, scope, key, env) {
 
 const looksSecret = (key, value = '') => /TOKEN|SECRET|PASSWORD|PRIVATE|_KEY$|CREDENTIAL/i.test(key) || /^(sk|pk|rk|ghp|gho|github_pat|xox[abp])[-_]/.test(value) || value.length >= 32 && /^[A-Za-z0-9+/=_-]+$/.test(value);
 
-/** Imports a .env text into one scope and environment (existing keys are replaced). Returns { payload, count }. */
-function importDotenv(payload, scope, env, text, parse) {
+/**
+ * Imports a .env text into one scope, in one or several environments. `keep`: a value already there stays; otherwise it
+ * is replaced. `only`: { KEY: { envs, secret } }, the choice key by key (a key left out is not imported).
+ * Returns { payload, count, kept: ['KEY (env)'], empty: [keys without a value in the file] }.
+ */
+function importDotenv(payload, scope, envs, text, parse, { keep = false, only = null } = {}) {
   let next = normalize(payload);
   let count = 0;
+  const kept = [], empty = [];
   for (const [key, value] of Object.entries(parse(text))) {
-    if (!KEY.test(key) || value === '') continue;
-    next = setEntry(next, scope, key, [env], value, bucket(next, scope, false)?.[key]?.secret ?? looksSecret(key, value));
+    if (!KEY.test(key) || (only && !Object.hasOwn(only, key))) continue;
+    if (value === '') { empty.push(key); continue; }
+    const entry = bucket(next, scope, false)?.[key];
+    const wanted = only ? only[key].envs : [].concat(envs);
+    const to = keep ? wanted.filter(e => (valueOf(entry, e) === undefined ? true : (kept.push(key + ' (' + e + ')'), false))) : wanted;
+    if (!to.length) continue;
+    next = setEntry(next, scope, key, to, value, only && typeof only[key].secret === 'boolean' ? only[key].secret : entry?.secret ?? looksSecret(key, value));
     count++;
   }
-  return { payload: next, count };
+  return { payload: next, count, kept, empty };
+}
+
+/** The environments the name of a file speaks of: .env.production, keys.prod.env. [] when it says nothing. */
+function envsOfFile(file) {
+  const words = String(file).toLowerCase().split(/[\\/]/).pop().split(/[^a-z0-9-]+/).filter(Boolean);
+  const other = { dev: ['development', 'local'], staging: ['stage', 'preprod'], prod: ['production'] };
+  return environments.list().filter(e => [e.id, String(e.forge || '').toLowerCase(), ...(other[e.id] || [])].some(n => n && words.includes(n))).map(e => e.id);
 }
 
 const shellQuote = v => "'" + String(v).replace(/'/g, "'\\''") + "'";
@@ -384,5 +401,5 @@ function mergePayload(base, incoming, mode = 'keep') {
 module.exports = {
   TRANSPORT, exportSealed, importSealed, mergePayload,
   get ENVS() { return environments.ids(); }, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
-  setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
+  setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, envsOfFile, exportLines, dotenvLines, environmentDoc, looksSecret,
 };

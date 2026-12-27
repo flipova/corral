@@ -44,6 +44,12 @@ test('where a key stands: code before example, test and docs; pipelines, lock fi
   assert.deepEqual(Object.keys(s.keys).sort(), ['A_KEY', 'A_KEY_LONG']); assert.equal(s.prefixes[0].prefix, 'VITE_'); assert.deepEqual(s.computed, [{ file: 'src/b.ts', line: 1 }]);
 });
 
+test('a pipeline template the repository ships for others is not its code', async t => {
+  const dir = await repo(t, { 'data/ci-lib/pages/action.yml': 'run: x ${{ secrets.CF_TOKEN }} ${CF_ID}\n', 'data/ci-lib/pages/meta.json': '{"secrets":["CF_TOKEN"]}', 'compose.yml': 'a: ${REAL_KEY}\n' });
+  const u = await S.usage(git, dir, ['CF_TOKEN', 'CF_ID', 'REAL_KEY']);
+  assert.deepEqual(Object.values(u).map(x => x[0].how), ['pipeline', 'pipeline', 'read']); assert.deepEqual(Object.keys((await S.scan(git, dir)).keys), ['REAL_KEY']);
+});
+
 test('corral env scan: each key with its place; a clone git cannot search does not hide the others', async t => {
   const { vscode, context } = require('./helpers/vscode-mock.cjs');
   const { createHost } = require('../host.cjs');
