@@ -81,6 +81,7 @@ export function pipelineJobs(contract) {
     jobs.push({ id: 'docs', title: 'documentation site', stage: 'docs', needs: ['integrity'], when: 'pull request, tag', steps: [['docs', stages[0].steps.docs]] });
     jobs.push({ id: 'pages', title: 'publish the documentation', stage: 'docs', needs: ['docs', ...before], when: 'tag', steps: [], what: 'GitHub Pages' });
   }
+  if (active(stages[0].steps?.train)) jobs.push({ id: 'train', title: 'train a model', stage: 'train', needs: verifies, when: 'manual run with a model', steps: [['train', stages[0].steps.train]] });
   return jobs;
 }
 
@@ -89,7 +90,7 @@ export function pipelineMermaid(contract) {
   const jobs = pipelineJobs(contract).filter((j) => !j.idle);
   const text = (s) => String(s).replace(/"/g, '#quot;').replace(/[<>]/g, ' ').replace(/[\r\n]+/g, ' ');
   const out = ['flowchart TB', '  start(["push of a tag · pull request · manual run"])'];
-  const classes = { verify: [], security: [], deliver: [], docs: [], integrity: [], skip: [], advisory: [] };
+  const classes = { verify: [], security: [], deliver: [], docs: [], train: [], integrity: [], skip: [], advisory: [] };
   for (const j of jobs) {
     out.push(`  subgraph ${j.id}["${text(j.title)}${j.when === 'tag' ? ' (tag only)' : ''}"]`, '    direction LR');
     const steps = j.steps.length ? j.steps : [['_', { note: j.what || 'nothing declared' }]];
@@ -111,7 +112,7 @@ export function pipelineMermaid(contract) {
   for (const j of jobs) { const far = new Set(j.needs.flatMap(above)); for (const n of j.needs) if (by.has(n) && !far.has(n)) out.push(`  ${n} --> ${j.id}`); }
   const last = jobs.filter((j) => j.stage === 'deliver' && !jobs.some((x) => x.stage === 'deliver' && x.needs.includes(j.id)));
   for (const j of last) out.push(`  ${j.id} --> done`);
-  const color = { integrity: 'fill:#eef0f4,stroke:#8a8fa3,color:#1f2333', verify: 'fill:#e6edff,stroke:#4a63d8,color:#17205c', security: 'fill:#fff0dc,stroke:#c77d1a,color:#4d2f05', deliver: 'fill:#dff5e6,stroke:#2f9a5a,color:#0d3d21', docs: 'fill:#f1e6ff,stroke:#8453c9,color:#331657', skip: 'fill:#f7f7f8,stroke:#b5b8c2,color:#70747f,stroke-dasharray:4 3', advisory: 'fill:#ffffff,stroke:#4a63d8,color:#17205c,stroke-dasharray:4 3' };
+  const color = { integrity: 'fill:#eef0f4,stroke:#8a8fa3,color:#1f2333', verify: 'fill:#e6edff,stroke:#4a63d8,color:#17205c', security: 'fill:#fff0dc,stroke:#c77d1a,color:#4d2f05', deliver: 'fill:#dff5e6,stroke:#2f9a5a,color:#0d3d21', docs: 'fill:#f1e6ff,stroke:#8453c9,color:#331657', train: 'fill:#e0f5f5,stroke:#1f8a8a,color:#0b3a3a', skip: 'fill:#f7f7f8,stroke:#b5b8c2,color:#70747f,stroke-dasharray:4 3', advisory: 'fill:#ffffff,stroke:#4a63d8,color:#17205c,stroke-dasharray:4 3' };
   for (const [k, ids] of Object.entries(classes)) if (ids.length) out.push(`  classDef ${k} ${color[k]}`, `  class ${ids.join(',')} ${k}`);
   return out.join('\n');
 }
@@ -129,6 +130,7 @@ export function contractNeeds(contract) {
 
 const VARIABLES = [
   ['CORRAL_RUNS_ON', 'variable', 'The runners of every job, as JSON: `["self-hosted","corral"]`. Not set: GitHub’s machines. A pull request from a fork always runs on GitHub’s machines. The plugin *CI runners* sets it.'],
+  ['CORRAL_TRAIN_RUNS_ON', 'variable', 'The runner of the step `train` alone, as JSON: a machine with a graphics card. Not set: the one of the other jobs.'],
   ['CORRAL_KEEP_VERSIONS', 'variable', '`true`: the `update` step leaves the versions of the lock file (pass it to `keep`).'],
   ['CORRAL_UPDATE_TAGS', 'variable', 'Rules of the `update` step without editing the contract, when the contract passes it to `tags`: `@scope/lib=rc`.'],
   ['CORRAL_REVERIFY_TAGS', 'variable', '`true`: a tag runs the checks again even when its pull request passed them on the same files.'],
@@ -156,6 +158,7 @@ function general(L, forge) {
       ['*Run workflow* with a new version', 'the next version is computed from the tags, written into the manifests, committed and tagged; the pipeline then starts on the tag'],
       ['tag', 'the same checks (skipped when the pull request already passed them on the very same files), then the deliveries, then the GitHub release with its files and `SHA256SUMS`'],
       ['*Run workflow*, checks only', 'as a pull request'],
+      ['*Run workflow* with the name of a model', 'the checks, then the step `train` alone: on a runner, a server, Google Colab or Kaggle'],
     ]), '',
     'A tag says its channel: `-alpha.N`, `-beta.N`, `-rc.N` are prereleases, anything else is `latest`. The deliveries receive `RELEASE_VERSION`, `RELEASE_CHANNEL` and `RELEASE_TAG`.', '',
     '### The contract', '', '```yaml', s.example.trimEnd(), '```', '',

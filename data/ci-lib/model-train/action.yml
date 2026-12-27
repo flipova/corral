@@ -1,0 +1,102 @@
+name: model-train
+description: 'Trains a model, then publishes it. Where is chosen at each start: this runner, a server of yours over SSH, Google Colab or Kaggle. The project is copied there (the committed files, no secret), trained, and the model comes back to the runner, which publishes it.'
+inputs:
+  run:
+    description: 'The command that trains, at the root of the project; it reads TRAIN_MODEL and TRAIN_MINUTES'
+    default: ''
+  setup:
+    description: 'The command that installs what the training needs, on the machine that trains'
+    default: ''
+  output:
+    description: 'The folder the training writes, brought back from the other machine'
+    default: 'runs'
+  publish:
+    description: 'The command that publishes the model, on the runner; it reads TRAIN_MODEL, TRAIN_PUBLISH (private or public) and HF_TOKEN'
+    default: ''
+  publish-setup:
+    description: 'What the publication needs, when the training ran elsewhere'
+    default: ''
+  report:
+    description: 'Files shown in the summary of the run, separated by spaces; {model} is the name of the model'
+    default: ''
+  sheets:
+    description: 'Where the settings of each model are, {model} its name - what the screen Models of Corral lists'
+    default: 'configs/{model}.yml'
+  model:
+    description: 'The model, when the pipeline does not say it'
+    default: ''
+  where:
+    description: 'Where to train, when the pipeline does not say it - runner, server, colab or kaggle'
+    default: 'runner'
+  minutes:
+    description: 'Minutes of learning, when the pipeline does not say it (empty - the whole training)'
+    default: ''
+  hours:
+    description: 'How long the job may last (six on the machines of GitHub)'
+    default: '6'
+  hf-token:
+    description: 'The token of Hugging Face'
+    default: ''
+  ssh-host:
+    description: 'The server, user@machine'
+    default: ''
+  ssh-key:
+    description: 'The private key that opens it'
+    default: ''
+  ssh-known-hosts:
+    description: 'The line of ssh-keyscan that proves the server is yours'
+    default: ''
+  ssh-port:
+    description: 'The port of SSH'
+    default: ''
+  ssh-folder:
+    description: 'Where the project is copied on the server, from the home of the user'
+    default: 'corral-training'
+  colab-credentials:
+    description: 'The connection to Google Colab (connect.py)'
+    default: ''
+  gpu:
+    description: 'The graphics card asked to Colab - T4, L4, G4, A100 or H100'
+    default: 'T4'
+  colab-version:
+    description: 'google-colab-cli'
+    default: '0.8.1'
+  kaggle-username:
+    description: 'The account of Kaggle'
+    default: ''
+  kaggle-token:
+    description: 'Its API token'
+    default: ''
+  kaggle-version:
+    description: 'The kaggle command line'
+    default: '2.2.6'
+runs:
+  using: composite
+  steps:
+    - name: Train the model
+      shell: bash
+      env:
+        MT_RUN: ${{ inputs.run }}
+        MT_SETUP: ${{ inputs.setup }}
+        MT_OUTPUT: ${{ inputs.output }}
+        MT_PUBLISH: ${{ inputs.publish }}
+        MT_PUBLISH_SETUP: ${{ inputs.publish-setup }}
+        MT_REPORT: ${{ inputs.report }}
+        MT_MODEL: ${{ inputs.model }}
+        MT_WHERE: ${{ inputs.where }}
+        MT_MINUTES: ${{ inputs.minutes }}
+        MT_HOURS: ${{ inputs.hours }}
+        MT_HF: ${{ inputs.hf-token }}
+        MT_SSH_HOST: ${{ inputs.ssh-host }}
+        MT_SSH_KEY: ${{ inputs.ssh-key }}
+        MT_SSH_KNOWN: ${{ inputs.ssh-known-hosts }}
+        MT_SSH_PORT: ${{ inputs.ssh-port }}
+        MT_SSH_FOLDER: ${{ inputs.ssh-folder }}
+        MT_COLAB: ${{ inputs.colab-credentials }}
+        MT_GPU: ${{ inputs.gpu }}
+        MT_COLAB_VERSION: ${{ inputs.colab-version }}
+        MT_KAGGLE_USER: ${{ inputs.kaggle-username }}
+        MT_KAGGLE: ${{ inputs.kaggle-token }}
+        MT_KAGGLE_VERSION: ${{ inputs.kaggle-version }}
+      run: |
+        #@include train.sh

@@ -1,0 +1,25 @@
+{
+  "id": "hf-publish",
+  "title": "Hugging Face Hub (a model, a dataset, a space)",
+  "description": "Publishes a folder on the Hugging Face Hub (a model, a dataset or a space) and tags it with the released version. A tag already published is never changed.",
+  "step": "deliver",
+  "version": 1,
+  "needs": "a token of Hugging Face as a secret (HF_TOKEN) and Python on the runner",
+  "thirdParty": [],
+  "inputs": {
+    "folder": "The folder to publish",
+    "repository": "owner/name on the Hub",
+    "type": "model, dataset or space (default model)",
+    "public": "true or false (default false)",
+    "tag": "The tag of this version (empty - v followed by the released version); a published tag never changes",
+    "hf-token": "The token of Hugging Face, allowed to write there",
+    "version": "huggingface-hub (default 1.0.0)"
+  },
+  "images": [],
+  "example": {
+    "folder": "dist",
+    "repository": "my-org/my-dataset",
+    "type": "dataset",
+    "hf-token": "${{ secrets.HF_TOKEN }}"
+  }
+}

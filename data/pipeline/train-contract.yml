@@ -1,0 +1,19 @@
+  # Run workflow with the name of a model: the checks, then the training, where it was asked. Never on a tag or a pull
+  # request. CORRAL_TRAIN_RUNS_ON: the runner of this job alone (one with a graphics card).
+  train:
+    name: train${{ inputs.train && format(' ({0}, {1})', inputs.train, inputs.where) || '' }}
+    needs: [integrity, verify]
+    if: github.event_name == 'workflow_dispatch' && inputs.train != ''
+    runs-on: ${{ fromJSON(vars.CORRAL_TRAIN_RUNS_ON || vars.CORRAL_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: @TRAIN_TIMEOUT@
+    permissions:
+      contents: write
+    env:
+      TRAIN_MODEL: ${{ inputs.train }}
+      TRAIN_WHERE: ${{ inputs.where }}
+      TRAIN_MINUTES: ${{ inputs.minutes }}
+      TRAIN_PUBLISH: ${{ inputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+@TRAIN_SETUP@
+@TRAIN_STEP@

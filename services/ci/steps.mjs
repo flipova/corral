@@ -43,6 +43,8 @@ export const STEPS = [
     { id: 'deliver', stage: 'deliver', label: 'publish the package (replaces the model’s default publication)', blocking: true, optional: true },
     // the documentation site: built on every pull request and tag (its own job), published to GitHub Pages after the delivery of any tag, prereleases included
     { id: 'docs', stage: 'docs', label: 'build the documentation site (published to GitHub Pages after the delivery of a tag)', blocking: true, optional: true },
+    // the training of a model: its own job, started by hand with the name of a model, never by a tag nor a pull request
+    { id: 'train', stage: 'train', label: 'train a model and publish it (started by hand, on a runner, a server, Colab or Kaggle)', blocking: true, optional: true, proposeUse: 'ci/lib/model-train' },
 ];
 export const STEP_IDS = STEPS.map((s) => s.id);
 export const MODES = ['run', 'script', 'use', 'skip'];

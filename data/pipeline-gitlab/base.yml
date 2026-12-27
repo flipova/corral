@@ -147,6 +147,7 @@ deliver:
     reports:
       dotenv: release.env
 @DOCS_JOBS@
+@TRAIN_JOB@
 
 release:
   # the release of the tag, with what was merged since the one before and the files of the delivery (SHA256SUMS beside them)

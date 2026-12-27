@@ -163,7 +163,8 @@ export function giteaPipeline(text, forge, { env }) {
     return wholeUses(repairs(out).join('\n'))
         .replaceAll('.github/workflows/release.yml', WORKFLOW_FILE[forge])
         // a pull request from a fork waits for the approval of a maintainer; there are no machines of the forge to send it to
-        .replace(/^( {4}runs-on: ).*$/gm, `$1\${{ fromJSON(vars.CORRAL_RUNS_ON || '"${DEFAULT_RUNNER[forge]}"') }}`)
+        .replace(/^( {4}runs-on: )(?!.*CORRAL_TRAIN_RUNS_ON).*$/gm, `$1\${{ fromJSON(vars.CORRAL_RUNS_ON || '"${DEFAULT_RUNNER[forge]}"') }}`)
+        .replace(/(vars\.CORRAL_TRAIN_RUNS_ON \|\| vars\.CORRAL_RUNS_ON \|\| )'"ubuntu-latest"'/, `$1'"${DEFAULT_RUNNER[forge]}"'`)
         .replaceAll('sends nothing to GitHub: no extra token permission, no results endpoint that can refuse it', 'sends nothing anywhere')
         .replaceAll('the tag and the GitHub release are the delivery', 'the tag and the release are the delivery');
 }

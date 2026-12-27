@@ -11,7 +11,7 @@ import { isGithubCom, wholeUses } from './pipeline-forges.mjs';
 /** What needs a service only GitHub has: the sub-workflow that does the same work elsewhere. */
 export const INSTEAD = { codeql: 'semgrep', 'dependency-review': 'trivy' };
 /** Translated from action.yml (the others of GitLab have their own gitlab.yml). */
-export const TRANSLATED = ['actionlint', 'docs-site', 'expo-eas-build', 'expo-eas-update', 'expo-web', 'git-auth', 'publish-github-packages', 'supabase-db', 'supabase-deploy'];
+export const TRANSLATED = ['actionlint', 'docs-site', 'hf-publish', 'model-train', 'expo-eas-build', 'expo-eas-update', 'expo-web', 'git-auth', 'publish-github-packages', 'supabase-db', 'supabase-deploy'];
 export const forgesOf = (meta) => (INSTEAD[meta.id] ? ['github'] : ['github', 'gitlab', 'gitea', 'forgejo']);
 
 /** Replaces, and says when the text to replace is gone: a sub-workflow that changed must not silently stay GitHub's. */
@@ -127,7 +127,7 @@ const GITLAB = {
         ['this token lacks Contents: read, it', 'this token lacks read_repository, it'],
     ],
 };
-const IMAGES = { 'docs-site': 'node:22-bookworm', 'expo-eas-build': 'node:22-bookworm', 'expo-eas-update': 'node:22-bookworm', 'expo-web': 'node:22-bookworm', 'supabase-db': 'node:22-bookworm', 'supabase-deploy': 'node:22-bookworm', 'publish-github-packages': 'node:22-bookworm' };
+const IMAGES = { 'docs-site': 'node:22-bookworm', 'hf-publish': 'python:3.12-bookworm', 'model-train': 'python:3.12-bookworm', 'expo-eas-build': 'node:22-bookworm', 'expo-eas-update': 'node:22-bookworm', 'expo-web': 'node:22-bookworm', 'supabase-db': 'node:22-bookworm', 'supabase-deploy': 'node:22-bookworm', 'publish-github-packages': 'node:22-bookworm' };
 const shell = (v) => `'${String(v).replaceAll("'", `'\\''`)}'`;
 const inputName = (k) => `INPUT_${k.toUpperCase().replace(/-/g, '_')}`;
 /** The value of a key of the action as a shell word: text, ${{ inputs.x }}, ${{ github.token }}. */

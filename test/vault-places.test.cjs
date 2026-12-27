@@ -37,6 +37,12 @@ test('the place comes from who reads the key, whatever its values and the enviro
   assert.deepEqual([places(chosen.staging), places(chosen.prod)], [['API_URL:repository', 'API_URL:staging'], ['API_URL:production', 'DB:repository']]); assert.deepEqual(chosen.staging.held, [{ key: 'DB', from: 'prod' }]); assert.deepEqual(chosen.prod.conflicts, []);
 });
 
+test('what chooses the machine of a job is read before its environment: the repository, even for a delivery', () => {
+  const r = refsOf({ workflows: ["jobs:\n  save:\n    runs-on: ${{ fromJSON(vars.RUNS_ON || vars.OTHER) }}\n    environment: production\n    env:\n      A: ${{ vars.IN_ENV }}\n    steps:\n      - if: vars.IN_STEP\n        run: x ${{ secrets.TOKEN }}\n"] });
+  assert.deepEqual(['RUNS_ON', 'OTHER', 'IN_ENV', 'IN_STEP', 'TOKEN'].map(k => [r[k].outsideEnvJob, r[k].inEnvJob]), [[true, false], [true, false], [false, true], [false, true], [false, true]]);
+  assert.deepEqual(places(plan({ rows: rows({ RUNS_ON: '"ubuntu-latest"', TOKEN: 't' }), refs: r, env: 'prod' })), ['RUNS_ON:repository', 'TOKEN:production']);
+});
+
 test('a value of development never takes the place of the others; a choice comes first; GitLab goes by the values', () => {
   const p = plan({ rows: rows({ INSTALL_TOKEN: 'dev', DEPLOY_TOKEN: 'dev' }), others: { staging: rows({ INSTALL_TOKEN: 'a' }), prod: rows({ INSTALL_TOKEN: 'a', DEPLOY_TOKEN: 'x' }) }, refs, env: 'dev' });
   assert.deepEqual(p.entries, []); assert.deepEqual(p.held.map(h => h.key), ['INSTALL_TOKEN', 'DEPLOY_TOKEN']);

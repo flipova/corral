@@ -9,6 +9,9 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 - **Where each key of the vault goes**: one place, decided by who reads it, in the words of each forge. It no longer moves when a value changes, two values for one place are asked instead of overwriting each other, and Publish removes the copies left behind. Your choices are kept in `corral.vault-places.json`. *Vault and forge* 3.0 has one line per key.
 - **As many environments as you need**: `CORRAL_ENVIRONMENTS=dev, qa, staging, eu=production-eu, prod` (Vault ▸ ⋮ ▸ Environments…). Every screen, command and plugin of the vault follows the list. Without it, nothing changes.
 - **Organization keys** on every forge (the group on GitLab): chosen for a key, for all the repositories that share it. On GitHub, chosen before the paid plan, the key stays at the repository and moves by itself the day the plan allows it.
+- **Train a model** in the pipeline (`ci/lib/model-train`, step `train`): on a runner, a server of yours, Google Colab or Kaggle, chosen at each start. The *models* plugin starts the trainings and connects each place in a click. `ci/lib/hf-publish` publishes on Hugging Face.
+- **What chooses the machine of a job** (`runs-on`, `if`) is read before its environment: such a key now goes to the repository, where the forge reads it.
+- **Back to the flow** returns to the graph, as it was left.
 - **GitLab**: a value common to every environment goes to the scope `*`, as announced, and no longer to each one.
 - **Publish** no longer offers to put everything in the repository or in the environment: this is what mixed them. The place of a key is chosen for that key.
 - **Deleting a repository** without the right: a window gives the `gh auth refresh` command and runs it.
