@@ -23,6 +23,15 @@ Aucun autre service, aucun compte à créer. Désactivé par défaut.
 | **Mon adresse** | de partout | oui | une adresse https qui mène à `http://127.0.0.1:7717` : tunnel Cloudflare, proxy inverse. Qui gère le tunnel peut lire ce qui passe |
 | **Même Wi-Fi** | sur place | non | rien à installer ; le navigateur avertit une fois pour le certificat de cet ordinateur |
 
+### Même Wi-Fi : « site inaccessible »
+
+Tant qu'aucun téléphone n'a atteint l'ordinateur, l'écran **Téléphone** le dit et liste ce qu'il faut vérifier :
+
+1. **Le pare-feu de l'ordinateur.** Windows bloque VS Code par défaut, et pour de bon une fois sa question fermée. **Autoriser** ouvre ce port seulement, au réseau local seulement (règle *Corral (phone)*), et désactive les règles qui bloquent VS Code ; Windows demande l'accord d'un administrateur. Sur un ordinateur géré par une entreprise, ou avec le pare-feu d'un antivirus, cela se règle là. macOS et Linux : l'écran dit où.
+2. **Une autre adresse**, quand l'ordinateur en a plusieurs (câble et Wi-Fi, machines virtuelles).
+3. **Le réseau** : le même Wi-Fi, pas les données mobiles, ni un réseau invité, qui isole les appareils ; pas de VPN.
+4. Sinon **Tailscale**, qui se passe de tout cela.
+
 VS Code doit être ouvert avec l'espace de travail : Corral tourne dedans. Une seule fenêtre à la fois sert le téléphone.
 <!-- corral:section:end id="s02" -->
 
@@ -53,7 +62,7 @@ Tout l'espace de travail est dans les fichiers du téléphone, et Corral y tourn
 
 1. Sur l'ordinateur, écran **Téléphone**, activé comme plus haut. Puis **Installer**, là ou sur le téléphone relié. L'ordinateur demande votre accord.
 2. Sur le téléphone, installez **Termux** depuis [F-Droid](https://f-droid.org/packages/com.termux/). Celui du Play Store est une autre version.
-3. Copiez la commande affichée (elle sert une fois, pendant 20 minutes), collez-la dans Termux, Entrée. Elle installe Node.js, git et GitHub CLI, puis Corral, le dossier de départ, `corral.env` et le coffre.
+3. Scannez le QR code affiché avec l'appareil photo du téléphone : la commande y apparaît, avec un bouton **Copier** (elle sert une fois, pendant 20 minutes). Collez-la dans Termux, Entrée. Elle installe Node.js, git et GitHub CLI, puis Corral, le dossier de départ, `corral.env` et le coffre.
 4. Corral s'ouvre dans le navigateur : **Sur l'écran d'accueil**. Écran **Synchronisation**, choisissez les dépôts à copier.
 
 Le dossier de départ de l'ordinateur doit être suivi par git.

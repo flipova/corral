@@ -1432,7 +1432,7 @@ function activate(context) {
     mode: () => (['simple', 'full'].includes(cfg().get('mode')) ? cfg().get('mode') : ''),
     isTrusted: () => vscode.workspace.isTrusted,
     confirmAtComputer: (message, detail, buttons) => vscode.atComputer(() => vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
-    exec: (program, args) => new Promise(resolve => require('node:child_process').execFile(program, args, { timeout: 30000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') }))),
+    exec: (program, args, { timeout = 30000 } = {}) => new Promise(resolve => require('node:child_process').execFile(program, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') }))),
     pack: () => host.offlinePack(),
     changed: () => { const s = mobile?.state(); if (s) for (const v of boundViews) if (!v.remote) Promise.resolve(v.postMessage(s)).catch(() => undefined); },
   });

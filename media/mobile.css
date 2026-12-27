@@ -93,3 +93,7 @@ body.phone { display: flex; flex-direction: column; height: 100dvh; overscroll-b
 .phone .dialog.full { height: 92dvh; } .phone .dialog.full > .panel-b { flex: 1; } .phone .dialog.full .ask-list { max-height: none; flex: 1; }
 .file-row { display: flex; align-items: center; flex: none; } .file-row .ask-item { flex: 1; min-width: 0; }
 .term-out { flex: 1; min-height: 40vh; margin: 0; padding: 10px; overflow: auto; background: var(--vscode-terminal-background); color: var(--vscode-terminal-foreground); border-radius: var(--r); font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* the page of the QR code of the installation */
+.install-page { max-width: 520px; margin: 0 auto; padding: 24px 18px; gap: 14px; overflow: auto; height: 100dvh; } .install-page h1 { font-size: 20px; margin: 0; } .install-page ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 20px; line-height: 1.5; }
+.install-page textarea { display: block; width: 100%; height: auto; margin: 10px 0; padding: 10px; font: 12px/1.5 var(--mono, monospace); resize: none; word-break: break-all; } .install-page .btn { width: 100%; min-height: 48px; justify-content: center; font-size: 15px; } .install-page [hidden] { display: none; }

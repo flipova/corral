@@ -4,7 +4,12 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
-## Since 4.0.0
+## Since 4.1.0
+
+- **Same Wi-Fi**: a phone that does not get through is helped: firewall of Windows opened from the screen **Phone**, choice of the address, `http://` led to `https://`; the address of the real network comes before those of virtual machines.
+- **Install on Android**: a QR code opens the command on the phone, with its **Copy** button.
+
+## 4.1.0
 
 - **Corral on the phone itself** (Android, in Termux): one button installs it from the computer, with the workspace in the files of the phone: repositories, git, plugins, files, terminals, without VS Code and without the computer. `docs/telephone.md`.
 - **Synchronization** between the phone and the computer, by hand or by itself: branches, work in progress, `corral.env`, vault; directly, or through hidden references of the forge for the private repositories. What both changed waits for a choice, and what is replaced is kept.
