@@ -47,6 +47,7 @@ Le jeton sert à l'API. Git, lui, s'authentifie seul : gestionnaire d'identifian
 | Cloner | oui | oui | oui |
 | Créer un dépôt (organisation ou utilisateur) | oui | oui (groupe ou espace personnel) | oui |
 | Lister les dépôts absents de repos.txt | oui | oui | oui |
+| Supprimer un dépôt | oui (`delete_repo` ou *Administration*) | oui (propriétaire) | oui (propriétaire) |
 | Publier le coffre par environnement | environnements `staging`, `production` | `environment_scope` | le nom de l'environnement après la clé : `NPM_TOKEN__STAGING`, `NPM_TOKEN__PRODUCTION` |
 | Mises à jour des dépendances proposées | Dependabot | Renovate | Renovate |
 | Pipeline généré depuis `ci/ci.yml` | `.github/workflows/release.yml` | `.gitlab-ci.yml` | `.gitea/workflows/release.yml`, `.forgejo/workflows/release.yml` |

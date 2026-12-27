@@ -31,7 +31,7 @@ Corral rewrites the file line by line: comments, empty lines and line endings ar
 | **Fetch / Pull everywhere** | `git fetch --prune --force` and `git pull --ff-only --force` on each clone (a tag moved on the forge replaces the local one: no `would clobber existing tag`); a quiet fetch also runs every `corral.fetchMinutes` minutes (setting of the extension, default 15, 0: never) |
 | **All on main** | every enabled clone back on its default branch and forward to origin; a clone with local changes is left as it is and said (`corral main`) |
 | **Branches waiting** | the branches not merged into main, per repository: local, on the forge (◦) or both, the update bots counted apart; a click opens the Branches screen |
-| Menu of a repository | open in Source, add to the VS Code workspace, open in a new window, show the folder, enable or disable, move up, move down, remove from `repos.txt` |
+| Menu of a repository | open in Source, add to the VS Code workspace, open in a new window, show the folder, enable or disable, move up, move down, remove from `repos.txt`, delete |
 | **Workspace file** | writes `<CORRAL_ORG>.code-workspace` in the folder of the clones, with the starter folder and the active clones; then it follows on its own (see below) |
 
 The filters (*To clone*, *Changed*, *Behind*, *Disabled*) and the search apply to the list. The **clones missing from repos.txt** (git folders of the parent folder that are not listed) are added with one click.
@@ -50,6 +50,23 @@ Existing Git repositories are not reinitialised or retargeted. The import action
 
 Removing a repository from `repos.txt` never deletes its clone. The starter folder is never listed as a repository.
 
+### Delete a repository
+
+The menu of a repository, the selection bar and the menu of the screen have **Delete…**; as a command, `corral repos delete`. Without a name, the list gathers the repositories of `repos.txt`, the clones of the computer and those of the forge, archived ones included. Your choice: the folder of this computer, the repository on the forge, or both.
+
+1. **What would be lost is shown**: files not committed, commits that are only here, stashes, open pull requests, repositories of the fleet that still need it.
+2. **The name is typed again**: `<organization>/<repository>` for one, `delete <number>` for several.
+3. **The history is archived**, then read again: branches and tags in `.corral/out/backups/repos/<repository>-<date>.bundle`. An archive that fails stops the deletion of that repository. `git clone <file> <folder>` opens it again. `--no-archive` does without.
+4. The forge deletes, then the folder goes to the **trash** of the computer, and `repos.txt` follows.
+
+| Forge | Right needed | Way back |
+|---|---|---|
+| GitHub | administrator, token with `delete_repo` (`gh auth refresh -s delete_repo`) or a fine-grained one with *Administration* | most repositories, 90 days, in the settings of the organization |
+| GitLab | owner, token `api` | depends on the instance, a few days |
+| Gitea, Forgejo | owner, token that writes the repositories | none: the archive is what is left |
+
+The archive has no issues, pull requests, releases or wiki. A repository whose big files are in Git LFS is not deleted unless you add `--no-archive`. A repository another one needs in `repos.deps.txt` stays on the forge: update the map first. The starter folder is never deleted, and a renamed repository only under its present name. The values of the vault stay.
+
 The menu of the screen also offers **Set up another workspace**.
 
 ## As commands
@@ -60,6 +77,7 @@ corral repos add flipova.labs [--no-clone]
 corral repos off flipova.labs
 corral repos up flipova.api
 corral repos strays
+corral repos delete flipova.labs [--local | --remote] # folder, forge, or both
 corral repos remote [--all] # the repositories of the forge missing from repos.txt
 corral repos pick         # tick the repositories of the forge to add
 corral bootstrap          # clones what is missing and writes the workspace file
@@ -76,7 +94,7 @@ When the workspace is open, Corral changes its folders one by one, waiting for V
 
 The boxes appear only after **Select** (a second click hides them and clears the selection). Two filters combine with the search: the scope (**Fleet**, **Enabled**, **Cloned**) and the state (**All**, **To clone**, **Changed**, **Behind**, **Disabled**). **Select what is shown** ticks exactly what passes these filters, for example every cloned and changed repository.
 
-Tick repositories (a click on the line is enough): a bar offers **Enable**, **Disable**, **Clone**, **Fetch**, **Pull**, **Check** (conformity), **Add to VS Code**, **Clean up branches** (merged branches, local and on the forge; an unmerged branch stays and is reported) and **Remove from repos.txt** (one confirmation, one write of `repos.txt`). Long actions go from one repository to the next; a failure does not stop the next ones. As a command: `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <repository>…`.
+Tick repositories (a click on the line is enough): a bar offers **Enable**, **Disable**, **Clone**, **Fetch**, **Pull**, **Check** (conformity), **Add to VS Code**, **Clean up branches** (merged branches, local and on the forge; an unmerged branch stays and is reported), **Remove from repos.txt** (one confirmation, one write of `repos.txt`) and **Delete…**. Long actions go from one repository to the next; a failure does not stop the next ones. As a command: `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <repository>…`.
 
 ## The workspace file follows the fleet
 

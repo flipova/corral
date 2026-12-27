@@ -36,6 +36,7 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | One action on several repositories at once. | fleet |
 | `corral repos add <name> [--no-clone]` | Add a repository to repos.txt, then clone it or import the existing local folder (review first). | fleet |
 | `corral repos rm <name>` | Remove a repository from repos.txt (the folder stays). | fleet |
+| `corral repos delete [name…] [--local \| --remote] [--no-archive]` | Delete repositories: the folder (to the trash), the repository on the forge, or both. The history is archived first, and the name is typed again. Without a name: tick them. | fleet |
 | `corral repos on <name>` | Enable a repository. | fleet |
 | `corral repos off <name>` | Disable a repository (kept as a comment). | fleet |
 | `corral repos up <name>` | Move a repository one line up. | fleet |

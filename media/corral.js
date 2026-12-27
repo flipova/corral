@@ -526,7 +526,7 @@
       btn(t('act.check'), () => bulk('check'), { icon: 'shield', small: true }), btn(T('Add to VS Code', 'Ajouter à VS Code'), () => bulk('folder'), { icon: 'plus', small: true }),
       btn(T('Tidy update bots', 'Ranger les bots'), () => bulk('bots'), { icon: 'pr', small: true, title: T('Dependabot and Renovate pull requests: superseded or failing for a week closed, leftover branches deleted', 'PR Dependabot et Renovate : remplacées ou en échec depuis une semaine fermées, branches restantes supprimées') }),
       btn(T('Clean up branches', 'Nettoyer les branches'), () => bulk('prune'), { icon: 'branch', small: true, title: T('Merged branches, local and on the forge', 'Branches fusionnées, locales et sur la forge') }),
-      h('span', { class: 'grow' }), btn(t('act.remove'), () => bulk('remove'), { icon: 'trash', small: true, kind: 'danger' }), btn('', toggleSelect, { icon: 'x', kind: 'quiet', small: true, title: T('Stop selecting', 'Arrêter la sélection') })) : null;
+      h('span', { class: 'grow' }), btn(t('act.remove'), () => bulk('remove'), { icon: 'x', small: true }), btn(t('act.delete'), () => bulk('delete'), { icon: 'trash', small: true, kind: 'danger', title: t('act.deleteHint'), disabled: !picked.length }), btn('', toggleSelect, { icon: 'x', kind: 'quiet', small: true, title: T('Stop selecting', 'Arrêter la sélection') })) : null;
     const awayCount = s.repos.filter(r => r.enabled && r.cloned && r.main && r.branch && r.branch !== r.main).length;
     return h('div', { class: 'stack' }, starterGitPanel(),
       h('div', { class: 'toolbar' },
@@ -539,7 +539,7 @@
         btn(t('fleet.pullAll'), () => post('fleet:pull'), { icon: 'sync' }),
         btn(T('All on main', 'Tout sur main') + (awayCount ? ' (' + awayCount + ')' : ''), () => post('fleet:main'), { icon: 'branch', title: T('Every enabled clone back on its default branch, forward to origin; a clone with local changes is left as it is', 'Chaque clone activé revient sur sa branche par défaut, avancé jusqu’à origin ; un clone avec des modifications locales reste tel quel') }),
         ...slotButtons('fleet', { names: [...(S.fleetPick || [])] }, { placement: 'toolbar', small: false }),
-        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], 'sep', [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
+        menuBtn([...(slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }).length ? [...slotMenu('fleet', { names: [...(S.fleetPick || [])] }, { excludePlacement: 'toolbar' }), 'sep'] : []), ...(isSimple() ? [[T('Switch to the full mode', 'Passer en mode complet'), 'fleet', () => post('mode:set', { mode: 'full' })]] : [[t('fleet.edit'), 'edit', () => post('fleet:edit')], [t('fleet.workspace'), 'window', () => post('fleet:workspace')], [t('fleet.delete'), 'trash', () => post('fleet:delete')], 'sep', [T('Set up another workspace', 'Mettre en place un autre espace de travail'), 'clone', () => post('starter:init')]])], { small: false })),
       isSimple() ? note(T('Simple mode: the repositories are the git folders open in VS Code', 'Mode simple : les dépôts sont les dossiers git ouverts dans VS Code') + ' (' + s.where.workspace + ')' + T('; nothing of Corral is written in them.', ' ; rien de Corral n’y est écrit.') + (s.where.outside?.length ? T(' Left out (other parent folder): ', ' Laissés de côté (autre dossier parent) : ') + s.where.outside.map(x => x.split(/[\\/]/).pop()).join(', ') : '')) : null,
       waitingPanel(s),
       bulkBar,
@@ -567,7 +567,8 @@
                 [r.enabled ? t('act.disable') : t('act.enable'), r.enabled ? 'eyeOff' : 'eye', () => post('fleet:toggle', { name: r.name, enabled: !r.enabled })],
                 [t('act.up'), 'up', () => post('fleet:move', { name: r.name, step: -1 })],
                 [t('act.down'), 'down', () => post('fleet:move', { name: r.name, step: 1 })],
-                [t('act.remove'), 'trash', () => post('fleet:remove', { name: r.name }), 'danger'],
+                [t('act.remove'), 'x', () => post('fleet:remove', { name: r.name })],
+                !isSimple() && [t('act.delete'), 'trash', () => post('fleet:delete', { name: r.name }), 'danger'],
               ]),
             ],
           });
