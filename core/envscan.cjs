@@ -6,7 +6,7 @@
  *   usage(git, dir, keys)  where the given names stand: { KEY: [{ file, line, how }] }, the strongest place first
  *   scan(git, dir)         what the code reads by itself: { keys: { KEY: [{ file, line }] }, prefixes, computed }
  *
- * how: read (process.env.X, Deno.env.get("X"), os.getenv, ${X}…), computed (its name is built from a written start),
+ * how: pipeline (in a pipeline template the repository ships for others: action.yml, gitlab.yml), read (process.env.X, Deno.env.get("X"), os.getenv, ${X}…), computed (its name is built from a written start),
  * named (in the code, read some other way), config (a settings or example file), test, docs. The pipelines (.github, ci/…) are left out: core/vaultplan.cjs reads those.
  * A name built while the program runs cannot be found: `prefixes` holds the ones whose start is written
  * (`VITE_${name}`), `computed` the places where nothing of the name is (env[name]).
@@ -36,11 +36,12 @@ const COMPUTED = '(process\\.env|import\\.meta\\.env|Deno\\.env|Bun\\.env|os\\.e
 /** Names every system or pipeline gives: read by the code, never a key of the vault. */
 const SYSTEM = /^(CI|HOME|PATH|PWD|USER|SHELL|LANG|TERM|TZ|TMPDIR|TEMP|TMP|HOSTNAME|PORT|DEBUG|EDITOR|APPDATA|LOCALAPPDATA|USERPROFILE|COMSPEC|NODE_ENV|NODE_DEBUG|NODE_OPTIONS|NO_COLOR|FORCE_COLOR|DEV|PROD|MODE|SSR|BASE_URL|RUST_LOG|OUT_DIR|DISPLAY)$|^(GITHUB|GITEA|FORGEJO|RUNNER|GITLAB|CARGO|XDG|LC|NPM_CONFIG|VSCODE|ELECTRON|JEST|VITEST|PLAYWRIGHT|RELEASE)_/;
 
-const RANK = { read: 0, computed: 1, named: 2, config: 3, test: 4, docs: 5 };
-/** What a file is, from its path: test, docs, config or code. */
+const RANK = { read: 0, computed: 1, named: 2, config: 3, pipeline: 4, test: 5, docs: 6 };
+/** What a file is, from its path: test, docs, pipeline, config or code. */
 function kindOf(file) {
   if (/(^|\/)(tests?|__tests__|__mocks__|spec|e2e|fixtures)\/|[._-](test|spec)\.[a-z]+$|(^|\/)((vitest|jest)[.\w-]*|conftest)\.\w+$/i.test(file)) return 'test';
   if (/\.(md|mdx|rst|adoc|txt)$/i.test(file) || /(^|\/)(docs?|documentation)\//i.test(file)) return 'docs';
+  if (/(^|\/)(action|gitlab|[\w.-]*\.?gitlab-ci)\.ya?ml$|(^|\/)ci-lib\/|(^|\/)(pipeline(-\w+)?|workflows?(-templates)?)\/.*\.ya?ml$/i.test(file)) return 'pipeline';
   if (/(^|\/)\.env|\.(example|sample|template|dist|json|jsonc|ya?ml|toml|ini|cfg|conf|properties|tfvars)$/i.test(file)) return 'config';
   return 'code';
 }
@@ -60,7 +61,7 @@ async function reads(git, dir) {
 }
 
 /** Where the code reads a name nothing of which is written (env[name]): [{ file, line }]. */
-const computed = (git, dir) => git(dir, [...BASE, '-E', '-e', COMPUTED, ...PATHS]).then(o => parse(o).filter(r => !['docs', 'test'].includes(kindOf(r.file))).map(r => ({ file: r.file, line: r.line })));
+const computed = (git, dir) => git(dir, [...BASE, '-E', '-e', COMPUTED, ...PATHS]).then(o => parse(o).filter(r => !['docs', 'test', 'pipeline'].includes(kindOf(r.file))).map(r => ({ file: r.file, line: r.line })));
 
 async function scan(git, dir) {
   const [found, starts, unknown] = await Promise.all([
@@ -71,12 +72,12 @@ async function scan(git, dir) {
   const keys = {};
   for (const r of found) {
     const kind = kindOf(r.file);
-    if (kind === 'docs' || kind === 'test') continue;
+    if (['docs', 'test', 'pipeline'].includes(kind)) continue;
     // a shell script sets most of its ${X} itself: its own names are not keys to provide
     if (/^\$[{(]/.test(r.text) && kind === 'code') continue;
     for (const k of namesIn(r.text)) if (k !== 'ENV' && !SYSTEM.test(k)) (keys[k] ||= []).push({ file: r.file, line: r.line });
   }
-  const code = rows => rows.filter(r => !['docs', 'test'].includes(kindOf(r.file)));
+  const code = rows => rows.filter(r => !['docs', 'test', 'pipeline'].includes(kindOf(r.file)));
   return {
     keys,
     prefixes: startsIn(code(starts)),
@@ -96,7 +97,7 @@ async function usage(git, dir, keys, { max = 5 } = {}) {
     if (!wanted.has(r.text)) continue;
     const kind = kindOf(r.file);
     const at = isRead.has(r.file + '\0' + r.line + '\0' + r.text);
-    out[r.text].push({ file: r.file, line: r.line, how: ['docs', 'test'].includes(kind) ? kind : at ? 'read' : kind === 'config' ? 'config' : 'named' });
+    out[r.text].push({ file: r.file, line: r.line, how: ['docs', 'test', 'pipeline'].includes(kind) ? kind : at ? 'read' : kind === 'config' ? 'config' : 'named' });
   }
   for (const k of list) {
     const p = prefixes.find(x => k.startsWith(x.prefix) && k !== x.prefix);

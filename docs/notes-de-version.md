@@ -12,6 +12,9 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 - **Train a model** in the pipeline (`ci/lib/model-train`, step `train`): on a runner, a server of yours, Google Colab or Kaggle, chosen at each start. The *models* plugin starts the trainings and connects each place in a click. `ci/lib/hf-publish` publishes on Hugging Face.
 - **What chooses the machine of a job** (`runs-on`, `if`) is read before its environment: such a key now goes to the repository, where the forge reads it.
 - **Back to the flow** returns to the graph, as it was left.
+- **`corral` in every terminal of VS Code**, PowerShell included: nothing to install, open a new terminal.
+- **Import of a `.env`**: the environments are chosen, for the whole file or key by key; nothing goes into `dev` by default any more, from the screen or the command (`--env staging,prod`, `--keep`). Adding a key takes several environments too.
+- **The search in the code is asked for** (*Vault and forge* 3.2): one key, the ticked rows or everything, in the repository of the key only. The screen opens without it. For plugins: `corral.code.usage(keys, { repos })`.
 - **GitLab**: a value common to every environment goes to the scope `*`, as announced, and no longer to each one.
 - **Publish** no longer offers to put everything in the repository or in the environment: this is what mixed them. The place of a key is chosen for that key.
 - **Deleting a repository** without the right: a window gives the `gh auth refresh` command and runs it.

@@ -99,7 +99,7 @@ The **Vault and forge** table (*vault-drift* plugin 3.0; Vault screen, next to P
 | duplicate, unused environment | the line says which copy is read; the other can go |
 | extra on the forge | known neither to the vault nor to a workflow: check, then delete |
 
-**In the code** comes from a search in the clones of the whole fleet, whatever the language: the file and the line that read the key, in this repository or in another one, or its settings, tests or documents. A key is a candidate of the cleaning only when it was found nowhere, every enabled repository being cloned, and the vault keeps its value. The same search, for every key the code reads: `corral env scan`.
+**In the code** comes from a search you ask for: one key (the magnifier of its line), the ticked rows, or everything. Nothing is searched when the screen opens. A key is searched in the repository that holds it and nowhere else, whatever the language: the file and the line that read it, or its settings, pipeline templates, tests or documents, with the date of the search. **Delete selected candidates** searches again just before: such a key goes only when its repository does not use it and the vault keeps its value. The same search, for every key the code reads: `corral env scan`.
 
 **Delete selected candidates** takes only what can go without loss: a secret whose value is not in the vault stays, since a forge never gives a secret back.
 
@@ -110,6 +110,8 @@ With the **GitHub forge** plugin enabled, the **Publish** button goes through th
 ## Carrying the vault to another computer
 
 **Export to a protected file** (Vault screen, menu ⋯, or `corral vault export-file`) writes the whole vault, every scope, key and value, into one `.corral-vault` file sealed by a **password chosen at that moment** (12 characters or more, asked twice), not by the passphrase of the vault. The seal is the same as the vault's (scrypt, then AES-256-GCM, authenticated): without the password nothing can be read, and a file changed on the way is refused. Outside the seal, the file says only what it is, when it was made and how many keys it holds; names and values are inside. Corral refuses to write it inside a repository, where it could be committed.
+
+**Import a .env** opens the list of its keys: tick the environments of the whole file, then change them for one key if needed. What is already in the vault is said, and can be kept. The name of the file helps (`.env.production` ticks `prod`); when it says nothing, nothing is ticked: a value never goes into `dev` without a word. With the command, `--env` takes several environments (`staging,prod`) or `all`; without it, they are asked.
 
 **Import a protected file** (same menu, the empty Vault screen of a new computer, or `corral vault import-file`) asks the password of the export, then what to do with a vault that already exists:
 
@@ -131,6 +133,7 @@ corral vault set SUPABASE_URL --shared --env all --plain
 corral vault get API_KEY --repo flipova.api --env prod --reveal
 corral vault resolve --repo flipova.api --env staging
 corral vault import .env.local --repo flipova.api --env dev
+corral vault import keys.env --repo flipova.api --env staging,prod --keep
 corral vault run --env dev --repo flipova.api -- npm run dev
 corral vault publish --repo flipova.api --env prod
 corral vault doc --repo flipova.api

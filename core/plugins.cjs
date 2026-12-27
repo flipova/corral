@@ -238,7 +238,7 @@ async function scaffold(starter, { id, name, description = '' }) {
  *   corral.exec(program, args, opts)   runs a program (permission "process"); corral.terminal(name, lines) shows commands in a terminal
  *   corral.fetchJson(url)              (permission "network")
  *   corral.readFile(path), corral.list(dir), corral.writeFile(path, text)   in the starter or a repository (permission "files")
- *   corral.code.usage(keys)            where the code of the cloned repositories reads these keys: { usage: { KEY: [{ repo, file, line, how }] }, computed, failed } (permission "files")
+ *   corral.code.usage(keys, { repos })  where the code reads these keys, in these repositories (a list, or { name: [its keys] }; the whole fleet without it): { usage: { KEY: [{ repo, file, line, how }] }, computed, failed } (permission "files")
  *   corral.run(line)                   a corral command (permission "corral")
  *   corral.storage.get(key), corral.storage.set(key, value)   the plugin's own small state
  *   corral.secrets.get(key), corral.secrets.set(key, value)   its secrets, kept by VS Code (permission "secrets")

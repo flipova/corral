@@ -11,6 +11,9 @@
 - **Entraîner un modèle** dans le pipeline (`ci/lib/model-train`, étape `train`) : sur un runner, un serveur à vous, Google Colab ou Kaggle, choisi à chaque lancement. Le plugin *models* lance les entraînements et connecte chaque endroit en un clic. `ci/lib/hf-publish` publie sur Hugging Face.
 - **Ce qui choisit la machine d'un job** (`runs-on`, `if`) est lu avant son environnement : une telle clé va maintenant au dépôt, là où la forge la lit.
 - **Back to the flow** revient au graphe, tel qu'il était.
+- **`corral` dans tous les terminaux de VS Code**, PowerShell compris : rien à installer, ouvrez un nouveau terminal.
+- **Import d'un `.env`** : les environnements se choisissent, pour tout le fichier ou clé par clé ; plus rien ne va dans `dev` par défaut, ni depuis l'écran ni en commande (`--env staging,prod`, `--keep`). L'ajout d'une clé accepte aussi plusieurs environnements.
+- **La recherche dans le code se demande** (*Coffre et forge* 3.2) : une clé, les lignes cochées ou tout, dans le seul dépôt de la clé. L'écran s'ouvre sans elle. Pour les plugins : `corral.code.usage(clés, { repos })`.
 - **GitLab** : une valeur commune à tous les environnements va dans la portée `*`, comme annoncé, et non plus dans chacune.
 - **Publier** ne propose plus de tout mettre dans le dépôt ou dans l'environnement : c'est ce qui les mélangeait. La place se choisit clé par clé.
 - **Supprimer un dépôt** sans en avoir le droit : une fenêtre donne la commande `gh auth refresh` et la lance.

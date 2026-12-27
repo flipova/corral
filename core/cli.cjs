@@ -133,11 +133,11 @@ const COMMANDS = [
   { words: ['vault'], use: '', api: 'vaultList', screen: 'vault', en: 'What the vault holds, per scope (names only).', fr: 'Ce que contient le coffre, par portée (noms seulement).' },
   { words: ['vault', 'list'], use: '', api: 'vaultList', screen: 'vault', en: 'Same as `corral vault`.', fr: 'Comme `corral vault`.' },
   { words: ['vault', 'init'], use: '', api: 'vaultInit', screen: 'vault', en: 'Create the vault (the passphrase is asked twice).', fr: 'Créer le coffre (la phrase de passe est demandée deux fois).' },
-  { words: ['vault', 'set'], use: '<KEY> [--env dev|staging|prod|all] [--repo <name> | --shared] [--plain]', bool: ['shared', 'plain'], api: 'vaultSet', screen: 'vault', en: 'Set a key; its value is asked, hidden (never on the command line).', fr: 'Définir une clé ; sa valeur est demandée, masquée (jamais sur la ligne de commande).' },
+  { words: ['vault', 'set'], use: '<KEY> [--env <env>[,<env>…] | all] [--repo <name> | --shared] [--plain]', bool: ['shared', 'plain'], envs: true, api: 'vaultSet', screen: 'vault', en: 'Set a key; its value is asked, hidden (never on the command line). Without --env, the environments are asked.', fr: 'Définir une clé ; sa valeur est demandée, masquée (jamais sur la ligne de commande). Sans --env, les environnements sont demandés.' },
   { words: ['vault', 'unset'], use: '<KEY> [--env <env>] [--repo <name> | --shared]', bool: ['shared'], api: 'vaultUnset', screen: 'vault', en: 'Remove a key (one environment, or all).', fr: 'Retirer une clé (un environnement, ou tous).' },
   { words: ['vault', 'get'], use: '<KEY> [--env <env>] [--repo <name> | --shared] [--reveal]', bool: ['shared', 'reveal'], api: 'vaultGet', screen: 'vault', en: 'Read one key (masked unless --reveal).', fr: 'Lire une clé (masquée sauf --reveal).' },
   { words: ['vault', 'resolve'], use: '[--env <env>] --repo <name>', api: 'vaultResolve', screen: 'vault', en: 'What a repository sees in an environment, and where each value comes from.', fr: 'Ce que voit un dépôt dans un environnement, et la provenance de chaque valeur.' },
-  { words: ['vault', 'import'], use: '<file> [--env <env>] [--repo <name> | --shared]', bool: ['shared'], api: 'vaultImport', screen: 'vault', en: 'Import a .env file into the vault.', fr: 'Importer un fichier .env dans le coffre.' },
+  { words: ['vault', 'import'], use: '<file> [--env <env>[,<env>…] | all] [--repo <name> | --shared] [--keep]', bool: ['shared', 'keep'], envs: true, api: 'vaultImport', screen: 'vault', en: 'Import a .env file into the vault, in one or several environments (asked without --env). --keep: a value already there stays. The Vault screen also chooses key by key.', fr: 'Importer un fichier .env dans le coffre, dans un ou plusieurs environnements (demandés sans --env). --keep : une valeur déjà là reste. L’écran Coffre permet aussi de choisir clé par clé.' },
   { words: ['vault', 'export'], use: '[--env <env>] --repo <name>', api: 'vaultExport', screen: 'vault', en: 'Copy `export KEY=…` lines for one repository to the clipboard.', fr: 'Copier dans le presse-papiers les lignes `export CLE=…` d’un dépôt.' },
   { words: ['vault', 'run'], use: '--env <env> --repo <name> -- <command>', api: 'vaultRun', screen: 'vault', en: 'Run a command in the repository with its environment injected (a VS Code terminal).', fr: 'Lancer une commande dans le dépôt avec son environnement injecté (un terminal VS Code).' },
   { words: ['vault', 'doc'], use: '--repo <name>', api: 'vaultDoc', screen: 'vault', en: 'Write the ENVIRONMENT.md of a repository from the vault (names only).', fr: 'Écrire l’ENVIRONMENT.md d’un dépôt depuis le coffre (noms seulement).' },
@@ -186,7 +186,7 @@ function complete(line, names = []) {
   const part = tokens[tokens.length - 1] || '';
   const previous = done[done.length - 1];
   if (previous === '--repo' || ['repos rm', 'repos on', 'repos off', 'repos up', 'repos down', 'repo'].includes(done.join(' '))) return names.filter(n => n.startsWith(part)).sort();
-  if (previous === '--env') return [...environments.ids(), 'all'].filter(e => e.startsWith(part));
+  if (previous === '--env') { const at = part.lastIndexOf(',') + 1; return [...environments.ids(), ...(at ? [] : ['all'])].filter(e => e.startsWith(part.slice(at))).map(e => part.slice(0, at) + e); }
   const next = new Set();
   for (const c of COMMANDS) {
     if (c.words.length <= done.length) continue;
@@ -196,11 +196,12 @@ function complete(line, names = []) {
 }
 
 /**
- * Runs one line. `ctx`: { api: { [name]: async (args, ctx) => void }, out(text, tone), language }.
+ * Runs one line, or its words. `ctx`: { api: { [name]: async (args, ctx) => void }, out(text, tone), language, allow? }.
+ * `allow(command, args)` may refuse it (false).
  * Returns the command found (or null). `corral` in front is optional.
  */
 async function run(line, ctx) {
-  let tokens = tokenize(String(line).trim());
+  let tokens = Array.isArray(line) ? [...line] : tokenize(String(line).trim());
   if (tokens[0] === 'corral') tokens = tokens.slice(1);
   if (!tokens.length) tokens = ['help'];
   const command = match(tokens);
@@ -213,11 +214,13 @@ async function run(line, ctx) {
     return null;
   }
   const args = parseArgs(tokens.slice(command.words.length), command.bool || []);
-  if (args.flags.env && args.flags.env !== 'all' && !environments.ids().includes(args.flags.env))
-    throw Error((l === 'fr' ? 'Environnement inconnu : ' : 'Unknown environment: ') + args.flags.env + ' (' + environments.ids().join(', ') + (l === 'fr' ? ' ; CORRAL_ENVIRONMENTS dans corral.env)' : '; CORRAL_ENVIRONMENTS in corral.env)'));
+  const unknown = args.flags.env === undefined || args.flags.env === 'all' ? [] : (command.envs ? String(args.flags.env).split(',') : [args.flags.env]).map(e => (command.envs ? e.trim() : e)).filter(e => !environments.ids().includes(e));
+  if (unknown.length)
+    throw Error((l === 'fr' ? 'Environnement inconnu : ' : 'Unknown environment: ') + unknown.join(', ') + ' (' + environments.ids().join(', ') + (l === 'fr' ? ' ; CORRAL_ENVIRONMENTS dans corral.env)' : '; CORRAL_ENVIRONMENTS in corral.env)'));
   if (command.api === 'help') { for (const row of helpText(ctx.language, args._.join(' '))) ctx.out(row); return command; }
   const fn = ctx.api[command.api];
   if (!fn) throw Error('Not available here: corral ' + command.words.join(' '));
+  if (ctx.allow && !await ctx.allow(command, args)) throw Object.assign(Error('cancelled'), { code: 'CANCELLED' });
   await fn(args, ctx);
   return command;
 }

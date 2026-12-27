@@ -106,7 +106,7 @@ Le tableau **Coffre et forge** (plugin *vault-drift* 3.0 ; écran Coffre, à cô
 | duplicate, unused environment (doublon, environnement inutilisé) | la ligne dit quelle copie est lue ; l'autre peut partir |
 | extra on the forge (en trop) | inconnue du coffre et des workflows : vérifier, puis supprimer |
 
-**In the code** vient d'une recherche dans les clones de toute la flotte, quel que soit le langage : le fichier et la ligne qui lisent la clé, dans ce dépôt ou dans un autre, ou ses réglages, tests ou documents. Une clé n'est candidate au nettoyage que si elle n'a été trouvée nulle part, tous les dépôts activés étant clonés, et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
+**In the code** vient d'une recherche que vous demandez : une clé (la loupe de sa ligne), les lignes cochées, ou tout. Rien n'est cherché à l'ouverture de l'écran. Une clé est cherchée dans le dépôt qui la contient et nulle part ailleurs, quel que soit le langage : le fichier et la ligne qui la lisent, ou ses réglages, modèles de pipeline, tests ou documents, avec la date de la recherche. **Delete selected candidates** cherche de nouveau juste avant : une telle clé ne part que si son dépôt ne s'en sert pas et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
 
 **Delete selected candidates** ne prend que ce qui peut partir sans perte : un secret dont la valeur n'est pas dans le coffre reste, car une forge ne rend jamais un secret.
 
@@ -119,6 +119,8 @@ Avec le plugin **Forge GitHub** activé, le bouton **Publier** passe par la CLI 
 ## Emporter le coffre sur un autre ordinateur
 
 **Exporter dans un fichier protégé** (écran Coffre, menu ⋯, ou `corral vault export-file`) écrit tout le coffre dans un seul fichier `.corral-vault`, scellé par un **mot de passe choisi à ce moment-là** (12 caractères ou plus, demandé deux fois), pas par la phrase de passe du coffre. Le sceau est celui du coffre (scrypt, puis AES-256-GCM authentifié) : sans le mot de passe rien n'est lisible, et un fichier modifié en route est refusé. Corral refuse de l'écrire dans un dépôt, où il pourrait être commité.
+
+**Importer un .env** ouvre la liste de ses clés : cochez les environnements de tout le fichier, puis changez-les pour une clé si besoin. Ce qui est déjà dans le coffre est signalé, et peut être gardé. Le nom du fichier aide (`.env.production` coche `prod`) ; s'il ne dit rien, rien n'est coché : une valeur ne va jamais dans `dev` sans le dire. En commande, `--env` accepte plusieurs environnements (`staging,prod`) ou `all` ; sans lui, ils sont demandés.
 
 **Importer un fichier protégé** (même menu, écran Coffre vide d'un nouvel ordinateur, ou `corral vault import-file`) demande le mot de passe de l'export, puis quoi faire d'un coffre déjà là :
 
@@ -142,6 +144,7 @@ corral vault set SUPABASE_URL --shared --env all --plain
 corral vault get API_KEY --repo flipova.api --env prod --reveal
 corral vault resolve --repo flipova.api --env staging
 corral vault import .env.local --repo flipova.api --env dev
+corral vault import cles.env --repo flipova.api --env staging,prod --keep
 corral vault run --env dev --repo flipova.api -- npm run dev
 corral vault publish --repo flipova.api --env prod
 corral vault doc --repo flipova.api
