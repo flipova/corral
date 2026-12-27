@@ -159,8 +159,22 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   }
   let starterOnForge = ''; // the remote of the starter folder, once something was sent there or came from there
   let originCache = { dir: '', at: 0, value: '' };
+  /** The remote of a folder, '' when it has none. A git that failed for another reason has said nothing: asked again, then thrown. */
+  async function readOrigin(dir) {
+    for (let attempt = 0; ; attempt++) {
+      try { return (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 })).trim(); } catch (e) {
+        if (/no such remote|not a git repository/i.test(e.message) || e.exitCode === 2) return '';
+        if (attempt === 2) throw e;
+        await new Promise(r => setTimeout(r, 150 * (attempt + 1)));
+      }
+    }
+  }
   async function originOf(dir) {
-    if (originCache.dir !== dir || Date.now() - originCache.at > 30000) originCache = { dir, at: Date.now(), value: (await runProcess(gitPath(), ['remote', 'get-url', 'origin'], { cwd: dir, timeout: 15000 }).catch(() => '')).trim() };
+    if (originCache.dir === dir && Date.now() - originCache.at <= 30000) return originCache.value;
+    try { originCache = { dir, at: Date.now(), value: await readOrigin(dir) }; } catch {
+      // a failure is not "no remote": what was known stays, and the next call asks again
+      return originCache.dir === dir ? originCache.value : '';
+    }
     return originCache.value;
   }
   async function locate() {

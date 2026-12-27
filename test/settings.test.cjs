@@ -79,3 +79,24 @@ test('settings: corral env clean moves each value to its place, keeps a copy, an
   assert.deepEqual([rows.find(r => r.key === 'CORRAL_ORG').source, rows.filter(r => r.clean).length], ['derived', 0]);
   assert.equal(msgs.filter(m => m.type === 'fleet').at(-1).env.org, true, 'the organization is still known');
 });
+
+test('settings: a git that fails once does not make Corral forget the forge and the organization', { skip: process.platform === 'win32' }, async t => {
+  const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-origin-'));
+  t.after(() => fs.rm(ws, { recursive: true, force: true }));
+  const st = path.join(ws, 'starter');
+  await fs.mkdir(st);
+  execFileSync('git', ['init', '-q'], { cwd: st }); execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/starter.git'], { cwd: st });
+  await fs.writeFile(path.join(st, 'repos.txt'), 'api\n');
+  await fs.writeFile(path.join(st, 'corral.env'), 'CORRAL_ORG=acme\n');
+  // the first reading of the remote is refused, as on a computer short of processes
+  const git = path.join(ws, 'git');
+  await fs.writeFile(git, '#!/bin/sh\nif [ "$1 $2" = "remote get-url" ] && [ ! -f "' + ws + '/failed" ]; then touch "' + ws + '/failed"; echo "fatal: unable to create thread: Resource temporarily unavailable" >&2; exit 128; fi\nexec git "$@"\n', { mode: 0o755 });
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(st) }];
+  const msgs = [];
+  const view = { postMessage: async m => { msgs.push(m); return true; } };
+  const host = createHost(context, { engine: () => ({ status: async () => ({ files: [] }) }), ghPath: () => 'gh', gitPath: () => git, onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
+  await host.handle(view, { type: 'fleet:refresh' });
+  await host.handle(view, { type: 'env:state' });
+  assert.ok(await fs.stat(path.join(ws, 'failed')));
+  assert.equal(msgs.filter(m => m.type === 'env').at(-1).rows.find(r => r.key === 'CORRAL_ORG').clean, 'same');
+});
