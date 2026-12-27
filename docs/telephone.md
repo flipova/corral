@@ -55,6 +55,7 @@ VS Code has to be open with the workspace: Corral runs in it. One window at a ti
 
 - **Every screen of Corral**, and the tables and graphs of the plugins. What VS Code would ask (a confirmation, a name, a choice, a folder of the computer) shows on the phone that asked. A file opens on the phone and can be saved, unless it changed on the computer meanwhile.
 - **Watch**, also on the computer: the pipelines and the open pull requests of the whole fleet. Run again, cancel, merge (the commit on the screen, or nothing), and the state of the computer. It reads itself again every two minutes while it is open.
+- **On a small screen**, the main button stays and the others are behind `⋯`; a long explanation shows three lines, a touch opens it.
 - What only has a meaning on the computer (a VS Code terminal, a window, a folder in the file manager) opens there, and the phone says so.
 
 ## With the computer off

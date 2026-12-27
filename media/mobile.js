@@ -293,6 +293,7 @@
     if (why) try { sessionStorage.setItem('corral.why', why); } catch { /* said once, or not */ }
     location.reload();
   }
+  window.corralFit({ T, ic, h, btn, dialog })(document.getElementById('shell'));
   const tools = window.corralTools({ T, ic, h, btn, dialog, ask, link, dirOf, isLocal: LOCAL });
   /** What the screens may ask of the phone (the Phone screen of corral.js). */
   window.corralPhone = { local: LOCAL, android: /Android/.test(navigator.userAgent), copy, files: () => tools.explore(), terminals: () => tools.terminals(), get state() { return link.state; }, get computer() { return link.computer; }, get offline() { return host.usable(); }, queue, run: offerQueue, drop: id => { store.set('queue', queue().filter(q => q.id !== id)); draw(); show({ type: 'mobile:queue' }); }, forget: async () => { if (await ask('message', { text: T('Forget this computer?', 'Oublier cet ordinateur ?'), detail: T('What this phone keeps is erased, forge tokens included. Remove the phone on the computer as well.', 'Ce que garde ce téléphone est effacé, jetons de forge compris. Retirez aussi le téléphone sur l’ordinateur.'), buttons: [T('Forget', 'Oublier')] }) === 0) await forget(); }, kept: () => vault.set('probe', 1), installed: () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
