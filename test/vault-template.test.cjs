@@ -8,6 +8,10 @@ const { vscode, context } = require('./helpers/vscode-mock.cjs');
 const { bench } = require('./helpers/forge-bench.cjs');
 const { refsOf } = require('../core/vaultplan.cjs');
 const T = require('../core/vaulttemplate.cjs');
+const environments = require('../core/environments.cjs');
+
+// the pipeline runs every file in one process: the environments of another one do not count here
+const alone = () => environments.use(() => '');
 
 const S = (place, more = {}) => ({ envs: ['staging', 'prod'], secret: true, place, ...more }), V = (place, more) => ({ ...S(place, more), secret: false });
 const read = t => T.read(JSON.stringify(t));
@@ -16,6 +20,7 @@ const F = (key, at = '', kind = 'secret', value) => ({ key, kind, level: at === 
 const cells = r => Object.fromEntries(r.cells.map(c => [c.environment || c.level, c.state])), short = l => l.map(x => x.key + '@' + (x.environment || x.level)).sort();
 
 test('what the template says is what each publication sends, whatever the pipelines read', () => {
+  alone();
   const template = read({ shared: { ORG: S('repository', { from: 'prod', dependabot: ['api'], repos: ['api'] }), OTHER: S('environment', { repos: ['site'] }) }, repos: { api: { DEPLOY: S('environment'), URL: V('both', { from: 'staging' }), LOCAL: S('vault'), LEFT: S('environment') } } });
   const values = rows({ dev: { DEPLOY: 'd' }, staging: { ORG: 'o1', DEPLOY: 's', URL: 'us', LOCAL: 'x' }, prod: { ORG: 'o2', DEPLOY: 'p', URL: 'up', LOCAL: 'y' } });
   const of = env => T.plan({ template, repo: 'api', rows: values, env }), names = p => p.entries.map(e => `${e.key}@${e.environment || e.level}=${e.value}${e.dependabot ? '+dep' : ''}`).sort();
@@ -27,6 +32,7 @@ test('what the template says is what each publication sends, whatever the pipeli
 });
 
 test('the three side by side, and the steps back: exceptions stay, the only copy of a value too', () => {
+  alone();
   const template = read({ shared: {}, repos: { api: { DEPLOY: S('environment'), URL: V('repository'), GONE: S('vault'), EMPTY: S('repository'), OPT: S('repository', { optional: true }), TWO: V('repository') } } });
   const found = [F('DEPLOY', 'staging'), F('DEPLOY'), F('URL', '', 'variable', 'old'), F('GONE'), F('EMPTY'), F('EMPTY', 'staging'), F('OLD'), F('CORRAL_RUNS_ON', '', 'variable'), F('NODE_VERSION', '', 'variable'), F('URL', 'organization', 'variable', 'x')];
   const list = T.review({ template, repo: 'api', rows: rows({ staging: { DEPLOY: 's', URL: 'u', TWO: 'a' }, prod: { DEPLOY: 'p', URL: 'u', TWO: 'b', GONE: 'g' } }), found }), of = k => cells(list.find(r => r.key === k));
@@ -41,6 +47,7 @@ test('the three side by side, and the steps back: exceptions stay, the only copy
 });
 
 test('a template without places is described once from the pipelines, and what is written stays', () => {
+  alone();
   const refs = { api: refsOf({ workflows: ["jobs:\n  a:\n    steps:\n      - run: ${{ secrets.ORG }} ${{ vars.URL }}\n  b:\n    environment: production\n    steps:\n      - run: ${{ secrets.DEPLOY }} ${{ vars.URL }}\n"], dependabot: 'token: ${{ secrets.ORG }}' }), site: {} };
   const t = { shared: { ORG: { envs: ['staging', 'prod'], secret: true } }, repos: { api: { URL: { envs: ['staging', 'prod'] }, DEPLOY: { envs: ['prod'], secret: true, place: 'both' }, LOCAL: { envs: ['dev'] } }, absent: { X: {} } } };
   assert.equal(T.describe(t, refs, (r, k) => (k === 'URL' ? { staging: 'a', prod: 'b' } : {})), 3);
