@@ -851,7 +851,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   }
 
   /** What a plugin may ask Corral (each call is checked against the permissions the plugin declared). */
-  function pluginHost(plugin, out) {
+  let viewRuns = 0;
+  function pluginHost(plugin, out, show) {
     const name = plugin.manifest.name;
     const SAFE = /^[\w@%+=:,./\\-]*$/;
     /** The program to run: gh and git as configured, otherwise looked up in the PATH (with PATHEXT on Windows). */
@@ -867,10 +868,12 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     };
     return {
       out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
+      // a view shown while the command still works on it: { kind: 'table' | 'graph', ... }; its final answer replaces it
+      show: async ({ view }) => { if (!show || !['table', 'graph'].includes(view?.kind)) return false; await show(view); return true; },
       fleet: pluginFleet,
       env: ({ key }) => (envfile.isSecret(key) ? null : settings()[key] ?? process.env[key] ?? null),
-      pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many }); return r ? JSON.parse(JSON.stringify(r)) : null; },
-      input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password })) ?? null,
+      pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many, ignoreFocusOut: true }); return r ? JSON.parse(JSON.stringify(r)) : null; },
+      input: async ({ prompt, value, password }) => (await vscode.window.showInputBox({ title: name, prompt: String(prompt || ''), value: value ? String(value) : '', password: !!password, ignoreFocusOut: true })) ?? null,
       confirm: async ({ message, detail }) => (await vscode.window.showWarningMessage(name + ' · ' + String(message), { modal: true, detail: detail ? String(detail).slice(0, 4000) : undefined }, t('Continue', 'Continuer'))) === t('Continue', 'Continuer'),
       exec: ({ program, args = [], cwd, timeout = 60000, input }) => new Promise(resolve => {
         if (!/^[\w.+-]+$/.test(String(program)) && !path.isAbsolute(String(program))) throw Error('exec: a program name, without shell syntax');
@@ -1015,7 +1018,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       accountSelect: async ({ repo, id }) => {
         const fw=await accountWhere(String(repo||'')), p=id?(await workAccountById(String(id))).p:null;
         if(!await confirm(name+' · Switch forge account?',fw.host+'/'+fw.org+' · '+(p?.login||'Primary account'),t('Switch','Changer'))) return false;
-        await workAccounts.select(fw,id?String(id):'');forgeCache.at=0;organizationCache.clear();
+        await workAccounts.select(fw,id?String(id):'');forge.forgetKeys?.(fw);forgeCache.at=0;organizationCache.clear();
         await record?.('Forge account switched: '+fw.host+'/'+fw.org+' · '+(p?.login||'primary'));return true;
       },
       accountRotate: async ({ id }) => {
@@ -1063,7 +1066,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const settings = fw.kind === 'gitlab' ? fw.web + '/' + remote.org + '/' + remote.repo + '/-/settings/ci_cd' : fw.kind === 'github' ? fw.web + '/' + remote.org + '/' + remote.repo + '/settings/secrets/actions' : fw.web + '/' + remote.org + '/' + remote.repo + '/settings/actions/secrets';
         return { kind: fw.kind, label: fw.label, host: remote.host, org: remote.org, repo: remote.repo, web: fw.web + '/' + remote.org + '/' + remote.repo, settings, environments: fw.forge.supports('environments') || ['gitea', 'forgejo'].includes(fw.kind), orgLevel: reach.allowed, orgWhy: reach.why || '', caps: [...fw.forge.caps] };
       },
-      forgeKeys: async ({ repo }) => { const { remote, fw } = await forgeOf(String(repo)); return { kind: fw.kind, label: fw.label, ...(await forge.ciKeys(remote)) }; },
+      forgeKeys: async ({ repo, maxAge }) => { const { remote, fw } = await forgeOf(String(repo)); return { kind: fw.kind, label: fw.label, ...(await forge.ciKeys(remote, { maxAge: Math.min(Number(maxAge) || 0, 3600) })) }; },
       forgePublish: async ({ repo, env, keys, purpose }) => {
         if (!environments.ids().includes(env)) throw Error('forge.publish: env ' + environments.ids().join(', '));
         const only = [].concat(keys || []).map(String).filter(k => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
@@ -2396,18 +2399,34 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const p = await findPlugin(id);
       const args = { ...a.flags };
       ctx.out('▸ ' + p.manifest.name + ' · ' + command, 'info');
-      const value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }), { token: ctx.token });
-      if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
       // a table or a graph opens in a window of its own (a tab that can be moved, pinned, put in the side bar), unless
-      // corral.pluginWindows is false: then over the screen, as before
-      const v = value?.view;
-      if (v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && (vscode.remote() || cfg().get('pluginWindows') !== false)) {
+      // corral.pluginWindows is false: then over the screen, as before. What the command shows while it works opens it at
+      // once, and what follows lands in the same view (`run`), as long as nobody acted in it.
+      const run = 'r' + (++viewRuns);
+      let shown = 0, windowTitle = '';
+      const windowed = v => v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && (vscode.remote() || cfg().get('pluginWindows') !== false);
+      const open = async (value, partial) => {
+        const v = value.view, update = shown++ > 0;
+        if (!windowed(v)) return post({ type: 'plugin:result', id, command, value, run, partial, update });
         const title = (fr() ? p.manifest?.l10n?.fr?.name : '') || p.manifest.name;
         const cmd = (p.manifest.contributes?.commands || []).find(c => c.id === command);
         const ctitle = (fr() ? p.manifest?.l10n?.fr?.commands?.[command]?.title : '') || cmd?.title || command;
-        await openPluginView({ id, command, title: ctitle === title ? title : title + ' · ' + ctitle, value });
-        post({ type: 'plugin:result', id, command, value: { ...value, view: undefined }, windowed: true });
-      } else post({ type: 'plugin:result', id, command, value });
+        windowTitle ||= v.title || command;
+        await openPluginView({ id, command, title: ctitle === title ? title : title + ' · ' + ctitle, value, run, partial, update, window: windowTitle });
+        if (!update) post({ type: 'plugin:result', id, command, value: { ...value, view: undefined }, windowed: true, partial });
+        else if (!partial) post({ type: 'plugin:done', id, command });
+      };
+      let value;
+      try {
+        value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }, v => open({ view: v }, true)), { token: ctx.token });
+      } catch (e) {
+        // what was shown stays, no longer waiting
+        if (shown) await open({ view: null }, false).catch(() => undefined);
+        throw e;
+      }
+      if (value?.rows) for (const r of value.rows.slice(0, 200)) ctx.out('  ' + String(r.name).padEnd(28) + (r.status ? String(r.status).padEnd(18) : '') + (r.detail || ''), r.state === 'bad' ? 'bad' : r.state === 'warn' ? 'warn' : r.state === 'ok' ? 'ok' : 'dim');
+      if (value?.view || !shown) await open(value || { view: undefined }, false);
+      else await open({ view: null }, false);
       // a plugin that changed a repository says which one: its screens read it again
       if (value?.refresh && typeof value.refresh === 'string') { post({ type: 'repo:changed', dir: value.refresh }); await push(); }
       return value;
@@ -3656,7 +3675,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
         // the answer goes to the view that asked (its own window, or the panel), not to every view of the same plugin
         const reply = x => webview.postMessage(x).then(undefined, () => undefined);
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true });
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); }, async v => { reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: { view: v }, quiet: true, partial: true }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true });
           if (value?.refreshFleet === true || typeof value?.refresh === 'string') {
             // The action's view is already answered. Refresh the host independently and only notify real fleet paths.
             try {

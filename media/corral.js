@@ -205,7 +205,7 @@
       const dialog = h('div', { class: 'floating dialog form' + (wide ? ' wide' : ''), role: 'dialog', 'aria-label': title },
         h('div', { class: 'panel-h' }, h('h3', null, title)), body,
         h('div', { class: 'panel-f' }, h('span', { class: 'grow' }), btn(t('cancel'), () => done(null)), btn(confirm, submit, { kind: danger ? 'danger' : 'primary' })));
-      overlay = h('div', { class: 'overlay', onpointerdown: e => { if (e.target === overlay) done(null); } }, dialog);
+      overlay = h('div', { class: 'overlay', onpointerdown: e => { if (e.target !== overlay) return; if (defs.length) dialog.querySelector('input, select, textarea')?.focus(); else done(null); } }, dialog); // a form is left with Cancel or Escape: a click beside it, coming back from a browser, loses nothing
       document.body.append(overlay);
       setTimeout(() => (Object.values(controls)[0] || dialog.querySelector('.btn.primary'))?.focus(), 20);
     });
@@ -1023,8 +1023,23 @@
   let callSeq = 0;
   const callKey = (a, ids) => a.command + ' ' + JSON.stringify({ ...(a.args || {}), ...(ids ? { ids } : {}) });
   const calling = (v, key) => !!v.calls && [...v.calls.values()].includes(key);
-  function begin(v, key) { const id = ++callSeq; (v.calls ||= new Map()).set(id, key); v.busy = true; return id; }
-  function settle(v, m) { if (m.callId && v.calls) v.calls.delete(m.callId); v.busy = !!v.calls?.size; }
+  function begin(v, key) { v.run = undefined; v.loading = false; const id = ++callSeq; (v.calls ||= new Map()).set(id, key); v.busy = true; return id; }
+  /**
+   * What follows the first look of a view (`run`): it replaces that view, unless someone acted in it since (its own answer
+   * is newer). A last message without a view only says that nothing more comes. True when there was nothing to open.
+   */
+  function follows(m) {
+    if (!m.update) return false;
+    const v = m.value?.view, now = S.table?.run === m.run ? S.table : S.graph?.run === m.run ? S.graph : null;
+    if (!now) return true;
+    if (v?.kind === 'table' && now === S.table) S.table = { ...nextTable(now, v, m.id), run: m.run, loading: !!m.partial, line: v.line || '' };
+    else if (v?.kind === 'graph' && now === S.graph) S.graph = { ...newGraph(v, m.id), pos: { ...(v.pos || {}) }, zoom: now.zoom, pan: now.pan, fitted: now.fitted, pick: now.pick, run: m.run, loading: !!m.partial };
+    else if (v) return false;
+    else now.loading = !!m.partial;
+    render();
+    return true;
+  }
+  function settle(v, m) { if (m.partial) return; if (m.callId && v.calls) v.calls.delete(m.callId); v.busy = !!v.calls?.size; }
   function graphCall(g, command, args = {}) {
     if (!g.editor) return;
     const callId = command === 'layout' ? undefined : begin(g, command + ' editor');
@@ -1576,7 +1591,7 @@
       ] : []),
       ...commands.map(a => btn(a.selection ? a.label + (ids.length ? ' (' + ids.length + ')' : '') : a.label, () => tableAction(tv, a, a.selection ? ids : null), { small: true, kind: a.kind || '', icon: a.icon || 'play', busy: calling(tv, callKey(a, a.selection ? ids : null)), disabled: (a.selection && !ids.length) || (tv.selectionScope === 'visible' && !!tv.busy), title: a.title })),
     ];
-    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy ? h('span', { class: 'faint small row' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || T('working…', 'en cours…'))) : null,
+    const head = h('div', { class: 'gv-head' }, ic(tv.icon || 'list'), h('strong', null, tv.title), pluginBadge((S.plugins?.items || []).find(x => x.id === tv.source)?.name || tv.source), tv.busy || tv.loading ? h('span', { class: 'faint small row', role: 'status' }, h('span', { class: 'spin' }), h('span', { class: 'tv-line ellipsis' }, tv.line || (tv.loading ? T('reading…', 'lecture…') : T('working…', 'en cours…')))) : null,
       ...(tv.notes || []).slice(0, 3).map(x => h('span', { class: 'faint small ellipsis' }, x)), h('span', { class: 'grow' }),
       ...(nav ? [] : controls), btn('', close, { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
     const toolbar = nav ? h('div', { class: 'tv-workspace-tools' }, ...controls) : null;
@@ -1625,7 +1640,7 @@
     return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head, nav, toolbar,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
-      h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
+      h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.loading ? T('Reading…', 'Lecture…') : tv.empty || T('Nothing to show', 'Rien à afficher')))),
       tv.order ? h('div', { class: 'tv-order', role: 'status' }, h('span', { class: 'grow' }, T('New order, not applied yet.', 'Nouvel ordre, pas encore appliqué.')), btn(t('cancel'), () => { tv.order = null; render(); }, { small: true, disabled: tv.busy }),
         btn(T('Apply', 'Appliquer'), () => tableAction(tv, { label: T('Apply', 'Appliquer'), command: tv.reorder.command, args: { ...(tv.reorder.args || {}), order: tv.order.join(',') } }), { small: true, kind: 'primary', icon: 'check', busy: !!tv.busy })) : null,
       foot(tv));
@@ -1662,7 +1677,7 @@
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
         ...visible.map(c => cellOf(r, c)),
         h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, ...(r.actions || []).map(a => btn(a.text ? a.label : '', () => tableAction(tv, a, [r.id]), { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open', 'Ouvrir') }) : null)))))))
-      : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')));
+      : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.loading ? T('Reading…', 'Lecture…') : tv.empty || T('Nothing to show', 'Rien à afficher')));
     return h('div', { class: 'stack', style: 'padding:12px 16px' },
       tv.tabs ? h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...tabs].map(x => h('button', { class: 'v-scope' + (tv.tab === x ? ' active' : ''), role: 'tab', 'aria-selected': tv.tab === x ? 'true' : 'false', onclick: () => { tv.tab = x; render(); } }, ic(x === '*' ? 'table' : x === 'shared' ? 'layers' : 'source'), h('span', null, x === '*' ? T('All', 'Tout') : x), h('span', { class: 'count' }, String(count(x)))))) : null,
       panel({ title: tv.tab === '*' ? (tv.allTitle || T('Every key', 'Toutes les clés')) : tv.tab, sub: rows.length + ' ' + T(rows.length === 1 ? 'key' : 'keys', rows.length === 1 ? 'clé' : 'clés') }, table));
@@ -2127,9 +2142,10 @@
       case 'navigate': go(m.screen); break;
       case 'solo': {
         S.solo = { id: m.id, command: m.command, title: m.title };
+        if (follows(m)) break;
         const v = m.value?.view;
-        if (v?.kind === 'graph') S.graph = newGraph(v, m.id);
-        else if (v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
+        if (v?.kind === 'graph') S.graph = { ...newGraph(v, m.id), run: m.run, loading: !!m.partial };
+        else if (v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set(), run: m.run, loading: !!m.partial };
         document.title = m.title;
         render();
         break;
@@ -2172,12 +2188,15 @@
           const el = document.querySelector('.gv-line');
           if (el) el.textContent = m.text;
         }
-        if (S.table && S.table.source === m.id && S.table.busy) { S.table.line = m.text; const el = document.querySelector('.tv-line'); if (el) el.textContent = m.text; }
+        if (S.table && S.table.source === m.id && (S.table.busy || S.table.loading)) { S.table.line = m.text; const el = document.querySelector('.tv-line'); if (el) el.textContent = m.text; }
         break;
       }
       case 'plugin:result': {
         const v = m.value?.view;
-        const done = !m.quiet && S.pending?.get(m.id + ':' + m.command);
+        // the view is there: the card of what is running leaves
+        if (m.partial && !m.quiet) S.pending?.delete(m.id + ':' + m.command);
+        if (follows(m)) break;
+        const done = !m.quiet && !m.partial && S.pending?.get(m.id + ':' + m.command);
         if (done) {
           const took = Math.round((Date.now() - done.started) / 1000);
           if (!v && !m.error) toast(done.title + T(': done', ' : terminé') + (took > 2 ? ' (' + took + ' s)' : ''), 'ok');
@@ -2212,7 +2231,7 @@
           break;
         }
         S.pluginResult = m;
-        if (v?.kind === 'graph') { S.table = null; S.graph = newGraph(v, m.id); render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set() }; render(); } else if (S.screen === 'plugins') render();
+        if (v?.kind === 'graph') { S.table = null; S.graph = { ...newGraph(v, m.id), run: m.run, loading: !!m.partial }; render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set(), run: m.run, loading: !!m.partial }; render(); } else if (S.screen === 'plugins') render();
         break;
       }
       case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;

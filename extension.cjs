@@ -1357,18 +1357,24 @@ function activate(context) {
    */
   const soloPending = new Map();
   const pluginPanels = new Map();
-  async function openPluginView({ id, command, title, value }) {
+  async function openPluginView({ id, command, title, value, run, partial, update, window: name }) {
     // on a phone, the view opens over its screen
     const phone = vscode.remote();
-    if (phone) { await phone.view.postMessage({ type: 'plugin:result', id, command, value }); return; }
+    if (phone) { await phone.view.postMessage({ type: 'plugin:result', id, command, value, run, partial, update }); return; }
     // one tab per view of a plugin (its title), not per command: a command that shows the same view again (a fill from
     // a review, a publish from a table) lands in the tab already open
-    const key = id + ':' + (value?.view?.title || command);
+    const key = id + ':' + (name || value?.view?.title || command);
     let p = pluginPanels.get(key);
-    if (p) { p.reveal(p.viewColumn, false); await p.webview.postMessage({ type: 'solo', id, command, title, value }).then(undefined, () => undefined); return; }
+    if (update) {
+      // what follows the first look: the same tab, without bringing it back to the front; closed meanwhile, it stays closed
+      const waiting = p && soloPending.get(p.webview);
+      if (waiting) { if (value?.view) waiting.value = value; waiting.partial = partial; } else if (p) await p.webview.postMessage({ type: 'solo', id, command, title, value, run, partial, update }).then(undefined, () => undefined);
+      return;
+    }
+    if (p) { p.reveal(p.viewColumn, false); await p.webview.postMessage({ type: 'solo', id, command, title, value, run, partial }).then(undefined, () => undefined); return; }
     p = vscode.window.createWebviewPanel('corral.plugin', title, { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true });
     p.iconPath = { light: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-light.svg'), dark: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral-dark.svg') };
-    soloPending.set(p.webview, { type: 'solo', id, command, title, value });
+    soloPending.set(p.webview, { type: 'solo', id, command, title, value, run, partial });
     const sub = bind(p.webview);
     pluginPanels.set(key, p);
     p.onDidDispose(() => { sub.dispose(); pluginPanels.delete(key); soloPending.delete(p.webview); });
