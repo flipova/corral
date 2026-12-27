@@ -52,6 +52,7 @@ const bots = require('./core/bots.cjs');
 const dependabot = require('./core/dependabot.cjs');
 const environments = require('./core/environments.cjs');
 const vaultplan = require('./core/vaultplan.cjs');
+const vaulttemplate = require('./core/vaulttemplate.cjs');
 
 const fr = () => require('./core/lang.cjs').isFr();
 const t = (en, frText) => (fr() ? frText : en);
@@ -979,10 +980,46 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       // where a key goes, chosen by the person: names only, kept in corral.vault-places.json
       vaultPlace: async ({ repo, key, place, from }) => {
         const [r, k, p, f] = [repo, key, place, from].map(x => String(x || ''));
-        const label = { '': t('where the pipelines read it', 'là où les pipelines la lisent'), repository: t('one value for the whole repository', 'une valeur pour tout le dépôt'), environment: t('one value per environment', 'une valeur par environnement'), organization: t('one value at the organization, for every repository that shares this key (at the repository while the plan of the forge does not allow it)', 'une valeur dans l’organisation, pour tous les dépôts qui partagent cette clé (au dépôt tant que le plan de la forge ne le permet pas)') }[p];
-        if (label === undefined) throw Error('vault.place: repository, environment, organization or empty');
+        const label = { '': t('where the pipelines read it', 'là où les pipelines la lisent'), both: t('one value for the repository and one per environment', 'une valeur pour le dépôt et une par environnement'), vault: t('in the vault only, never on the forge', 'dans le coffre seulement, jamais sur la forge'), repository: t('one value for the whole repository', 'une valeur pour tout le dépôt'), environment: t('one value per environment', 'une valeur par environnement'), organization: t('one value at the organization, for every repository that shares this key (at the repository while the plan of the forge does not allow it)', 'une valeur dans l’organisation, pour tous les dépôts qui partagent cette clé (au dépôt tant que le plan de la forge ne le permet pas)') }[p];
+        if (label === undefined) throw Error('vault.place: ' + vaulttemplate.PLACES.join(', ') + ' or empty');
+        const template = vaulttemplate.read(await starter.readText(templateFile()));
+        if (vaulttemplate.governs(template)) {
+          const shared = !template.repos[r]?.[k] && template.shared[k];
+          if (!await confirm(k + ' · ' + r, (p ? label : t('unchanged place', 'place inchangée')) + (f ? t('\nValue of the repository: the one of ', '\nValeur du dépôt : celle de ') + f : '') + (shared ? t('\n\nA shared key: this holds for every repository that receives it.', '\n\nUne clé partagée : cela vaut pour tous les dépôts qui la reçoivent.') : '') + t('\n\nWritten in the template of the vault. Nothing is sent to the forge now.', '\n\nÉcrit dans le modèle du coffre. Rien n’est envoyé à la forge maintenant.'), t('Write', 'Écrire'))) return false;
+          await setVaultPlace(r, k, { place: p, from: f }); return true;
+        }
         if (!await confirm(k + ' · ' + r, label + (f ? t('\nValue of the repository: the one of ', '\nValeur du dépôt : celle de ') + f : '') + t('\n\nKept in corral.vault-places.json. Nothing is sent to the forge now.', '\n\nGardé dans corral.vault-places.json. Rien n’est envoyé à la forge maintenant.'), t('Keep this choice', 'Garder ce choix'))) return false;
         await setVaultPlace(r, k, { place: p, from: f }); return true;
+      },
+      // the exceptions of the template: keys set on the forge itself, never sent nor removed
+      vaultKeep: async ({ keys, on, why }) => {
+        const list = [].concat(keys || []).map(String).filter(k => /^[A-Za-z_*][A-Za-z0-9_*]*$/.test(k) && /[A-Za-z]{2}/.test(k)).slice(0, 200); if (!list.length) throw Error('vault.keep: names');
+        if (!await confirm(on === false ? t('Take off the exceptions?', 'Retirer des exceptions ?') : t('Add to the exceptions?', 'Ajouter aux exceptions ?'), list.join(', ') + t('\n\nWritten in the template of the vault, for every repository. An exception is never sent, replaced nor deleted.', '\n\nÉcrit dans le modèle du coffre, pour tous les dépôts. Une exception n’est jamais envoyée, remplacée ni supprimée.'), t('Write', 'Écrire'))) return false;
+        await editTemplate(x => { x.keep ||= { ...vaulttemplate.KEEP }; for (const k of list) if (on === false) delete x.keep[k]; else x.keep[k] ||= String(why || 'set on the forge itself').slice(0, 200); });
+        await record?.('Vault template: exceptions ' + (on === false ? '- ' : '+ ') + list.join(', ')); return true;
+      },
+      // keys the template lacks, written with their place: { key, secret, place, envs, from, note }
+      vaultExpect: async ({ repo, entries }) => {
+        const r = String(repo || ''); starter.assertName(r);
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 200).map(e => ({ key: String(e?.key || ''), value: { envs: (Array.isArray(e.envs) && e.envs.length ? e.envs.map(String) : Object.keys(environments.onForge())).filter(x => environments.ids().includes(x)), secret: !!e.secret, place: vaulttemplate.PLACES.includes(e.place) && e.place !== 'organization' ? e.place : 'environment', ...(environments.ids().includes(e.from) ? { from: e.from } : {}), ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) } })).filter(e => /^[A-Za-z_][A-Za-z0-9_]*$/.test(e.key));
+        if (!list.length) throw Error('vault.expect: keys');
+        if (!await confirm(t('Add to the template of the vault?', 'Ajouter au modèle du coffre ?'), r + '\n' + list.map(e => e.key + ' · ' + e.value.place).join('\n'), t('Write', 'Écrire'))) return false;
+        await editTemplate(x => { const m = x.repos[r] ||= {}; for (const e of list) m[e.key] ||= e.value; });
+        await record?.('Vault template: ' + r + ' + ' + list.map(e => e.key).join(', ')); return true;
+      },
+      // the places a template does not give yet, filled once from the pipelines, to be corrected by hand
+      vaultDescribe: async () => {
+        const payload = await unlock(), refs = {};
+        const all = await pluginFleet(), unread = all.filter(x => !x.cloned).map(x => x.name);
+        for (const r of all.filter(x => x.cloned)) {
+          const texts = [];
+          for (const wf of ['.github', '.gitea', '.forgejo']) for (const n of (await fs.readdir(path.join(r.dir, wf, 'workflows')).catch(() => [])).filter(x => /\.ya?ml$/.test(x))) texts.push(await fs.readFile(path.join(r.dir, wf, 'workflows', n), 'utf8').catch(() => ''));
+          refs[r.name] = vaultplan.refsOf({ workflows: texts, dependabot: await fs.readFile(path.join(r.dir, '.github', 'dependabot.yml'), 'utf8').catch(() => '') });
+        }
+        const values = (repo, key) => Object.fromEntries(environments.ids().map(e => [e, vaultfile.resolve(payload, repo, e).find(x => x.key === key)?.value]).filter(([, v]) => v !== undefined));
+        if (!await confirm(t('Write the place of each key in the template?', 'Écrire la place de chaque clé dans le modèle ?'), t('Once, from what the pipelines of the ', 'Une fois, d’après ce que lisent les pipelines des ') + Object.keys(refs).length + t(' cloned repositories read. Places already given are kept. Read the file afterwards: from then on it decides, for Publish too.', ' dépôts clonés. Les places déjà données sont gardées. Relisez ensuite le fichier : c’est lui qui décide, pour Publier aussi.') + (unread.length ? t('\n\nNot cloned, not read: ', '\n\nPas clonés, pas lus : ') + unread.join(', ') : ''), t('Write', 'Écrire'))) return { described: 0 };
+        const n = await editTemplate(x => vaulttemplate.describe(x, refs, values, unread));
+        await record?.('Vault template: place of ' + n + ' keys'); return { described: n };
       },
       // values from elsewhere compared with the vault: same, different or absent, never a value back
       vaultCompare: async ({ entries }) => {
@@ -1100,6 +1137,47 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         }
         if (removed.length) await record?.('Forge: ' + removed.length + ' CI key(s) deleted by the plugin ' + plugin.id + ': ' + removed.map(e => e.repo + '/' + e.key).join(', '));
         return { removed, failed };
+      },
+      // the template, the vault and the forge side by side, without any value (core/vaulttemplate.cjs)
+      forgeCheck: async ({ repo, maxAge }) => {
+        starter.assertName(repo); const v = await vaultReview(String(repo), { maxAge: Math.min(Number(maxAge) || 0, 3600) });
+        if (!v) return { governed: false };
+        return { governed: true, kind: v.fw.kind, label: v.fw.label, at: v.found.at, problems: v.found.problems || [], rows: v.rows, org: { allowed: v.governed.org, why: v.governed.reach.why || '' } };
+      },
+      /**
+       * The forge brought to the template: one confirmation that names everything, then what is missing or different sent
+       * from the vault, and what is out of place deleted. keys: these ones only. reset: all but the exceptions deleted first,
+       * after the name of the repository is typed.
+       */
+      forgeApply: async ({ repo, keys, reset }) => {
+        starter.assertName(repo); const v = await vaultReview(String(repo)); if (!v) throw Error(t('The template of the vault gives no place yet.', 'Le modèle du coffre ne donne encore aucune place.'));
+        if (v.found.problems?.length) throw Error(t('The forge was not read completely, nothing is changed: ', 'La forge n’a pas été lue en entier, rien n’est changé : ') + v.found.problems.slice(0, 2).join('; '));
+        const s = vaulttemplate.steps(v.rows, { keys: Array.isArray(keys) && keys.length ? keys.map(String) : null, reset: !!reset }), empty = { sent: [], removed: [], failed: [], fill: s.fill, choose: s.choose, describe: s.describe };
+        if (!s.send.length && !s.remove.length) return { ...empty, nothing: true };
+        const label = e => e.key + ' · ' + (e.level === 'dependabot' ? 'Dependabot' : placeLabel(v.fw, e)), changes = s.send.filter(e => v.rows.find(r => r.key === e.key).cells.find(c => c.level === e.level && c.environment === e.environment && c.state !== 'extra').state !== 'ok'), again = s.send.length - changes.length;
+        // when only secrets already in place would be sent again, that is what is said
+        const lost = s.remove.filter(e => e.lost), some = (list, n) => list.slice(0, n).map(e => '  ' + label(e) + (e.lost ? t('  (not in the vault: lost)', '  (absente du coffre : perdue)') : '')).join('\n') + (list.length > n ? '\n  … +' + (list.length - n) : '');
+        const detail = [reset ? t('Everything but the exceptions is deleted, then sent again from the vault. A pipeline that starts meanwhile can fail.', 'Tout est supprimé sauf les exceptions, puis renvoyé depuis le coffre. Un pipeline qui démarre pendant ce temps peut échouer.') : '',
+          reset ? t('Deleted: ', 'Supprimées : ') + s.remove.length + (lost.length ? '\n' + some(lost, 20) : '') : s.remove.length ? t('Deleted, out of place or not in the template:', 'Supprimées, mal placées ou absentes du modèle :') + '\n' + some([...lost, ...s.remove.filter(e => !e.lost)], 20) : '',
+          reset ? t('Sent: ', 'Envoyées : ') + s.send.length : changes.length ? t('Sent, missing or different:', 'Envoyées, manquantes ou différentes :') + '\n' + some(changes, 20) : '',
+          !reset && again ? again + t(' secret(s) already there, sent again: a forge does not let them be compared.', ' secret(s) déjà en place, renvoyé(s) : une forge ne permet pas de les comparer.') : '',
+          s.fill.length ? t('Left alone, no value in the vault: ', 'Laissées telles quelles, sans valeur dans le coffre : ') + s.fill.join(', ') : '',
+          s.choose.length ? t('Left alone, several values for one place: ', 'Laissées telles quelles, plusieurs valeurs pour une place : ') + s.choose.join(', ') : ''].filter(Boolean).join('\n\n');
+        if (!await confirm((reset ? t('Rebuild the keys of ', 'Reconstruire les clés de ') : t('Bring to the template: ', 'Remettre au modèle : ')) + v.remote.org + '/' + v.remote.repo + ' ?', detail.slice(0, 3900), reset ? t('Continue', 'Continuer') : t('Apply', 'Appliquer'))) return { ...empty, refused: true };
+        if (reset) { const typed = await vscode.window.showInputBox({ title: t('Rebuild the keys of ', 'Reconstruire les clés de ') + v.remote.repo, prompt: t('Type the name of the repository to confirm: ', 'Tapez le nom du dépôt pour confirmer : ') + v.remote.repo, ignoreFocusOut: true }); if (typed !== v.remote.repo) return { ...empty, refused: true }; }
+        const sent = [], removed = [], failed = [], ref = e => ({ key: e.key, level: e.level, environment: e.environment, kind: e.kind });
+        const wipe = async list => { for (const e of list) try { await forge.ciRemove(v.remote, e); removed.push(ref(e)); } catch (err) { if (err.status !== 404) failed.push({ ...ref(e), why: err.message }); else removed.push(ref(e)); } };
+        if (reset) await wipe(s.remove);
+        const plans = {}; for (const env of new Set(s.send.map(e => e.env))) plans[env] = vaulttemplate.plan({ ...v.governed, env }).entries;
+        for (const [env, planned] of Object.entries(plans)) for (const e of planned) {
+          const mine = s.send.filter(x => x.key === e.key && x.env === env && (x.level === e.level && (x.environment || '') === (e.environment || '') || (x.level === 'dependabot' && e.dependabot))); if (!mine.length) continue;
+          // one at a time: a value the forge refuses does not hold back the others
+          try { await forge.publish(v.remote, [e], env); sent.push(...mine.map(ref)); } catch (err) { failed.push(...mine.map(x => ({ ...ref(x), why: err.message }))); }
+        }
+        // a copy out of place goes only once its key is where it belongs
+        if (!reset) await wipe(s.remove.filter(e => !failed.some(f => f.key === e.key)));
+        await record?.('Vault template: ' + v.remote.org + '/' + v.remote.repo + (reset ? ' rebuilt' : ' aligned') + ', ' + sent.length + ' sent, ' + removed.length + ' deleted' + (failed.length ? ', ' + failed.length + ' failed' : ''));
+        return { ...empty, sent, removed, failed };
       },
       forgeCall: async ({ repo, route, method, body }) => { const { remote } = await forgeOf(String(repo)); return forge.ciCall(remote, String(route || ''), { method: String(method || 'GET').toUpperCase(), body }); },
       // names only (never a value): every scope, its keys, their environments, what is still to fill
@@ -2652,7 +2730,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       for (const h of planned.held.filter(h => asked(h.key) && h.from)) out(h.key + t(': the repository has the value of ', ' : le dépôt a la valeur de ') + h.from + t(', this one is not sent there', ', celle-ci n’y est pas envoyée'), 'dim');
       const entries = planned.entries.filter(e => (fw.kind !== 'github' || e.referenced) && asked(e.key));
       const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
-      for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
+      for (const m of missing) out((planned.governed ? t('In the template, no value in the vault: ', 'Dans le modèle, sans valeur dans le coffre : ') : t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ')) + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
       // in the vault, named by no workflow: said, not dropped without a word
       const unread = fw.kind === 'github' ? planned.entries.filter(e => !e.referenced && (!only.length || only.includes(e.key))).map(e => e.key) : [];
       if (unread.length) out(unread.length + t(' key(s) of the vault read by no workflow, not sent: ', ' clé(s) du coffre lue(s) par aucun workflow, non envoyée(s) : ') + unread.join(', '), 'dim');
@@ -2665,7 +2743,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       {
         const reach = await orgReach(repo), org = fw.kind === 'gitlab' ? t('Group (every project of the group reads it)', 'Groupe (tous les projets du groupe la lisent)') : fw.kind === 'github' ? t('Organization (this repository added to the selected ones)', 'Organisation (ce dépôt ajouté aux dépôts choisis)') : t('Organization (every repository reads it)', 'Organisation (tous les dépôts la lisent)');
         const levels = [{ label: t('Each key at its place (recommended)', 'Chaque clé à sa place (recommandé)'), id: 'plan' },
-          ...(reach.allowed ? [{ label: org, description: t('one value: the one of ', 'une seule valeur : celle de ') + env, id: 'organization' }] : [])];
+          ...(reach.allowed && !planned.governed ? [{ label: org, description: t('one value: the one of ', 'une seule valeur : celle de ') + env, id: 'organization' }] : [])];
         const lv = levels.length > 1 ? await vscode.window.showQuickPick(levels, { title: t('Where on ', 'Où sur ') + fw.label }) : levels[0];
         if (!lv) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
         if (lv.id !== 'plan') chosen = [...new Map(chosen.map(e => [e.key, { ...e, level: lv.id, environment: '' }])).values()];
@@ -2986,6 +3064,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** The entries of the vault for a repository and an environment, each with its level on GitHub (core/vaultplan.cjs). */
   async function vaultPlanOf(repo, env) {
     const payload = await unlock();
+    // the template of the vault decides as soon as it gives places; the pipelines only without it
+    const governed = await templateOf(repo, payload);
+    if (governed) return { ...vaulttemplate.plan({ ...governed, env }), kind: governed.kind, pins: {}, org: governed.reach, sure: true, governed: true };
     const dir = repoDir(repo);
     const kind = await gitFor(dir).forge().catch(() => 'github');
     const workflows = [];
@@ -3003,6 +3084,34 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     // the organization is asked to the forge only when a key is meant for it
     const reach = Object.values(pins).some(p => p.place === 'organization') ? await orgReach(repo) : { allowed: false };
     return { ...vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env, kind, pins, org: reach.allowed }), kind, pins, org: reach, sure: vaultplan.namesAll(workflows) };
+  }
+  const templateFile = () => path.join(needStarter().starter, vaulttemplate.FILE);
+  /** The template of the vault with what it governs of a repository, or null when it gives no place: { template, repo, rows, org, reach, kind }. */
+  async function templateOf(repo, payload) {
+    const template = vaulttemplate.read(await starter.readText(templateFile()));
+    if (!vaulttemplate.governs(template)) return null;
+    const kind = await gitFor(repoDir(repo)).forge().catch(() => 'github');
+    const reach = vaulttemplate.expected(template, repo).some(e => e.place === 'organization') ? await orgReach(repo) : { allowed: false };
+    return { template, repo, rows: Object.fromEntries(environments.ids().map(e => [e, vaultfile.resolve(payload, repo, e)])), org: !!reach.allowed, reach, kind };
+  }
+  /** Changes the template: what is not touched keeps its order; the result is checked before it is written. */
+  async function editTemplate(change) {
+    return withFileLock(templateFile(), async () => {
+      const text = await starter.readText(templateFile()), t = text ? JSON.parse(text) : { $plugin: 'vault-template', $comment: 'The keys each repository needs, per environment, and where each one goes, without any value.', shared: {}, repos: {} };
+      t.shared ||= {}; t.repos ||= {};
+      const r = await change(t); if (r === false) return false;
+      const next = JSON.stringify(t, null, 2) + '\n'; vaulttemplate.read(next);
+      if (next !== text) await starter.writeAtomic(templateFile(), next);
+      return r;
+    });
+  }
+  /** The entry of a key for a repository in a template: its own first, then the shared one. */
+  const entryIn = (t, repo, key) => t.repos[repo]?.[key] || t.shared[key];
+  /** The template, the vault and the forge of one repository: { rows, problems, at, … } without any value; null when the template gives no place. */
+  async function vaultReview(repo, { maxAge = 0 } = {}) {
+    const governed = await templateOf(repo, await unlock()); if (!governed) return null;
+    const { remote, fw } = await forgeOf(repo), found = await forge.ciKeys(remote, { maxAge });
+    return { governed, remote, fw, found, rows: vaulttemplate.review({ ...governed, found: found.keys || [] }) };
   }
   /**
    * Whether the organization (group on GitLab) can hold keys for this repository: { allowed, why }. A user account has
@@ -3031,8 +3140,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   }
   /** Keeps the choice for one key; both empty, the key follows the pipelines again. */
   async function setVaultPlace(repo, key, { place = '', from = '' }) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !['', 'repository', 'environment', 'organization'].includes(place) || !['', ...environments.ids()].includes(from)) throw Error('vault place: ' + key + ' ' + place + ' ' + from);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !['', ...vaulttemplate.PLACES].includes(place) || !['', ...environments.ids()].includes(from)) throw Error('vault place: ' + key + ' ' + place + ' ' + from);
     starter.assertName(repo);
+    if (vaulttemplate.governs(vaulttemplate.read(await starter.readText(templateFile())))) {
+      await editTemplate(t => { const e = entryIn(t, repo, key); if (!e) throw Error(key + ': not in ' + vaulttemplate.FILE); if (place) e.place = place; if (from) e.from = from; else if (place) delete e.from; });
+      await record?.('Vault template: place of ' + key + ' (' + repo + '): ' + [place, from].filter(Boolean).join(', ')); return;
+    }
+    if (['both', 'vault'].includes(place)) throw Error('vault place: ' + place + ' needs a template that gives the places');
     await withFileLock(placesFile(), async () => {
       const all = await vaultPlaces(), mine = { ...all.repos[repo] }, shared = { ...all.shared };
       const sorted = o => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));

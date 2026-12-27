@@ -94,21 +94,23 @@ Sur GitHub, une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée, et
 
 ### Coffre et forge : comparer et ranger
 
-Le tableau **Coffre et forge** (plugin *vault-drift* 3.0 ; écran Coffre, à côté de Publier, ou accueil) a **une ligne par clé** : où elle va, et ce qu'il y a dans le dépôt, dans `staging` et dans `production`. Ce qui attend un choix est en tête. **Put in its place** publie la clé là où elle va. L'onglet **Every copy** a une ligne par secret ou variable de la forge :
+**Le modèle du coffre décide.** `corral.vault-template.json`, dans le dossier de départ, dit tout d'une clé sauf sa valeur : qui en a besoin, où elle va sur la forge, et les exceptions. Le coffre a les valeurs. La forge reçoit exactement cela. Rien n'est deviné : dès qu'une clé du modèle a une `place`, les pipelines ne sont plus lus pour choisir, pour **Publier** non plus, et `corral.vault-places.json` ne compte plus.
 
-| État | Quoi faire |
+| Champ d'une clé | Sens |
 |---|---|
-| missing on the forge (manque sur la forge) | **Publish** |
-| not at its level, different value (pas à son niveau, valeur différente) | **Publish**, puis supprimer l'autre copie |
-| not in the vault (absente du coffre) | **Copy to the vault** : une variable avec sa valeur, un secret recollé |
-| not read by the pipelines (pas lue par les pipelines) | regarder la colonne **In the code** : utilisée, la garder ; trouvée nulle part, elle peut partir |
-| read by the pipeline (lue par le pipeline) | posée sur la forge même (`CORRAL_RUNS_ON`) : la garder |
-| duplicate, unused environment (doublon, environnement inutilisé) | la ligne dit quelle copie est lue ; l'autre peut partir |
-| extra on the forge (en trop) | inconnue du coffre et des workflows : vérifier, puis supprimer |
+| `place` | `repository` (une valeur que tous les jobs lisent), `environment` (une par environnement, pour les livraisons), `both` (les deux), `organization` (clés partagées), `vault` (jamais sur la forge) |
+| `from` | l'environnement dont le dépôt reçoit la valeur, quand elles diffèrent |
+| `repos`, `dependabot` | d'une clé partagée : les dépôts qui la reçoivent ; ceux où Dependabot la reçoit aussi |
+| `optional` | rien à signaler quand elle n'a pas de valeur |
 
-**In the code** vient d'une recherche que vous demandez : une clé (la loupe de sa ligne), les lignes cochées, ou tout. Rien n'est cherché à l'ouverture de l'écran. Une clé est cherchée dans le dépôt qui la contient et nulle part ailleurs, quel que soit le langage : le fichier et la ligne qui la lisent, ou ses réglages, modèles de pipeline, tests ou documents, avec la date de la recherche. **Delete selected candidates** cherche de nouveau juste avant : une telle clé ne part que si son dépôt ne s'en sert pas et si le coffre garde sa valeur. La même recherche, pour toutes les clés que lit le code : `corral env scan`.
+`keep`, en haut du fichier, liste les **exceptions** : des noms (`CORRAL_RUNS_ON`, `*_VERSION`) posés sur la forge, jamais envoyés ni supprimés.
 
-**Delete selected candidates** ne prend que ce qui peut partir sans perte : un secret dont la valeur n'est pas dans le coffre reste, car une forge ne rend jamais un secret.
+**Coffre et forge** (plugin *vault-drift* 5.0 ; écran Coffre, à côté de Publier, ou accueil) montre un dépôt à la fois, choisi dans une liste : une ligne par clé, son état à chaque place.
+
+- **Bring to the template** envoie ce qui manque ou diffère, renvoie les secrets (une forge ne permet pas de les comparer), puis supprime ce qui est mal placé ou absent du modèle. Une seule confirmation nomme tout, et dit quelles valeurs n'existent nulle part ailleurs.
+- **Rebuild everything** supprime tout sauf les exceptions, puis renvoie tout depuis le coffre. Le nom du dépôt se tape d'abord.
+- Une clé sans valeur dans le coffre est laissée telle quelle, copies comprises : **Fill** la remplit. Une clé à garder : **Add to the template**, ou **Add to the exceptions**.
+- Un modèle sans places : **Write the places** les écrit une fois d'après les pipelines, à relire et corriger.
 
 ### Avec le plugin Forge GitHub
 

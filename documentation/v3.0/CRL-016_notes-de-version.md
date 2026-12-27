@@ -3,6 +3,13 @@
 <!-- corral:section:end id="s01" -->
 
 <!-- corral:section:start id="s02" type="section" title="Depuis 4.1.2" order="2" after="s01" -->
+## Depuis 4.1.3
+
+- **Le modèle du coffre décide où va chaque clé** (`place`, `from`, `repos`, `keep` dans `corral.vault-template.json`), pour Publier et pour *Coffre et forge* 5.0, qui ne devine plus rien d'après les pipelines ni le code. Un dépôt à la fois, **Bring to the template** remet sa forge en ordre, **Rebuild everything** repart du coffre, et les exceptions sont une liste. Un modèle qui ne donne aucune place ne change rien.
+- **Ce qui vient d'être supprimé** d'une forge ne revient plus à la lecture suivante.
+- Pour les plugins : `corral.forge.check(dépôt)`, `corral.forge.apply(dépôt, { keys, reset })`, `corral.vault.keep`, `corral.vault.expect`, `corral.vault.describe`.
+- **Pour les plugins** : une action avec `inline: true` et une seule liste s'affiche en liste dans la barre de son tableau.
+
 ## Depuis 4.1.2
 
 - **Où va chaque clé du coffre** : une seule place, décidée par qui la lit, dans les mots de chaque forge. Elle ne bouge plus quand une valeur change, deux valeurs pour une place sont demandées au lieu de s'écraser, et Publier retire les copies oubliées. Vos choix sont gardés dans `corral.vault-places.json`. *Coffre et forge* 3.0 a une ligne par clé.

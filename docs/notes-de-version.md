@@ -4,6 +4,13 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
+## Since 4.1.3
+
+- **The template of the vault decides where each key goes** (`place`, `from`, `repos`, `keep` in `corral.vault-template.json`), for Publish and for *Vault and forge* 5.0, which no longer guesses from the pipelines nor the code. One repository at a time, **Bring to the template** puts its forge in order, **Rebuild everything** starts it again from the vault, and the exceptions are a list. A template that gives no place changes nothing.
+- **What was just deleted** on a forge does not come back in the next reading.
+- For plugins: `corral.forge.check(repository)`, `corral.forge.apply(repository, { keys, reset })`, `corral.vault.keep`, `corral.vault.expect`, `corral.vault.describe`.
+- **For plugins**: an action with `inline: true` and a single list shows as a list in the bar of its table.
+
 ## Since 4.1.2
 
 - **Where each key of the vault goes**: one place, decided by who reads it, in the words of each forge. It no longer moves when a value changes, two values for one place are asked instead of overwriting each other, and Publish removes the copies left behind. Your choices are kept in `corral.vault-places.json`. *Vault and forge* 3.0 has one line per key.

@@ -18,11 +18,15 @@ const PLACE = () => [
   F('place', 'enum', '', 'repository: one value, read by every job. environment: a value per environment, read by the deliveries only. organization: one value for several repositories, where the plan of the forge allows it (the repository otherwise). Empty: where the pipelines read it.', 'repository : une valeur, lue par tous les jobs. environment : une valeur par environnement, lues par les livraisons seulement. organization : une valeur pour plusieurs dépôts, là où le plan de la forge le permet (le dépôt sinon). Vide : là où les pipelines la lisent.', { options: ['', 'repository', 'environment', 'organization'] }),
   F('from', 'string', '', 'The environment of the vault whose value the repository gets, when they differ.', 'L’environnement du coffre dont le dépôt reçoit la valeur, quand elles diffèrent.'),
 ];
-const KEYSPEC = () => [
+const KEYSPEC = (...more) => [
   F('envs', 'list', ['dev', 'staging', 'prod'], 'Environments that need it (CORRAL_ENVIRONMENTS; dev, staging, prod by default).', 'Environnements qui en ont besoin.'),
   F('secret', 'boolean', false, 'A secret (masked, published as a secret of the forge) rather than a plain variable.', 'Un secret (masqué, publié comme secret de la forge) plutôt qu’une variable.'),
   F('note', 'string', '', 'What it is and where to get it.', 'Ce que c’est et où l’obtenir.'),
   F('url', 'string', '', 'Page where the value is found.', 'Page où trouver la valeur.'),
+  F('place', 'string', '', 'Where it goes on the forge: one value for the repository, one per environment, both, the organization (shared keys), or the vault only. As soon as one key says it, the template decides for all.', 'Où elle va sur la forge : une valeur pour le dépôt, une par environnement, les deux, l’organisation (clés partagées), ou le coffre seulement. Dès qu’une clé le dit, le modèle décide pour toutes.', { options: ['repository', 'environment', 'both', 'organization', 'vault'] }),
+  F('from', 'string', '', 'The environment whose value the repository gets, when they differ.', 'L’environnement dont le dépôt reçoit la valeur, quand elles diffèrent.'),
+  F('optional', 'boolean', false, 'Nothing to say when it has no value.', 'Rien à signaler quand elle n’a pas de valeur.'),
+  ...more,
 ];
 /** The settings of each connector, from its catalog (core/connectors.cjs): what the Connectors screen writes, no secret. */
 function connectorFields() {
@@ -147,8 +151,11 @@ const SCHEMAS = {
     file: 'corral.vault-template.json', scope: 'starter',
     en: 'The keys each repository needs, per environment, without any value (vault-template plugin); the values are typed in the Vault screen.', fr: 'Les clés dont chaque dépôt a besoin, par environnement, sans aucune valeur (plugin vault-template) ; les valeurs se saisissent dans l’écran Coffre.',
     fields: [
-      F('shared', 'object', {}, 'Keys with one value for the whole organization.', 'Clés à valeur unique pour toute l’organisation.', { type: 'map', keyLabel: 'key', of: V('object', 'A key of the vault.', 'Une clé du coffre.', { fields: KEYSPEC() }) }),
-      F('repos', 'object', {}, 'Repository → its own keys.', 'Dépôt → ses propres clés.', { type: 'map', keyLabel: 'repository', of: V('map', 'The keys of this repository.', 'Les clés de ce dépôt.', { keyLabel: 'key', of: V('object', 'A key of the vault.', 'Une clé du coffre.', { fields: KEYSPEC() }) }) }),
+      F('shared', 'object', {}, 'Keys with one value for the whole organization.', 'Clés à valeur unique pour toute l’organisation.', { type: 'map', keyLabel: 'key', of: V('object', 'A key of the vault.', 'Une clé du coffre.', { fields: KEYSPEC(
+        F('repos', 'list', [], 'The repositories that receive it (none listed: all of them).', 'Les dépôts qui la reçoivent (aucun : tous).'),
+        F('dependabot', 'list', [], 'The repositories where Dependabot gets it too.', 'Les dépôts où Dependabot la reçoit aussi.')) }) }),
+      F('keep', 'object', {}, 'The exceptions: names (NODE_VERSION, *_VERSION) set on the forge itself, never sent nor deleted, and why.', 'Les exceptions : des noms (NODE_VERSION, *_VERSION) posés sur la forge, jamais envoyés ni supprimés, et pourquoi.', { type: 'map', keyLabel: 'name', of: V('string', 'Why.', 'Pourquoi.') }),
+      F('repos', 'object', {}, 'Repository → its own keys.', 'Dépôt → ses propres clés.', { type: 'map', keyLabel: 'repository', of: V('map', 'The keys of this repository.', 'Les clés de ce dépôt.', { keyLabel: 'key', of: V('object', 'A key of the vault.', 'Une clé du coffre.', { fields: KEYSPEC(F('dependabot', 'boolean', false, 'Dependabot gets it too.', 'Dependabot la reçoit aussi.')) }) }) }),
     ],
   },
   plugin: {

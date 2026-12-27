@@ -253,7 +253,7 @@ function createFleetForge(deps) {
    * with the repository key. GitLab: CI/CD variables, environment_scope, secrets masked. Gitea / Forgejo: Actions
    * secrets and variables of the repository; they have no environments, so the value of one is KEY__STAGING or KEY__PRODUCTION.
    */
-  async function publish(remote, rows, stage) { try { return await send(remote, rows, stage); } finally { forgetKeys(remote, rows.some(r => r.level === 'organization')); } }
+  async function publish(remote, rows, stage) { for (const x of gone.keys()) if (rows.some(r => x.includes(' ' + r.key + ' '))) gone.delete(x); try { return await send(remote, rows, stage); } finally { forgetKeys(remote, rows.some(r => r.level === 'organization')); } }
   async function send(remote, rows, stage) {
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
@@ -352,13 +352,15 @@ function createFleetForge(deps) {
    * variables (environment_scope '*' is the repository level, any other scope an environment; masked ones are the
    * secrets) and those of the group. Gitea / Forgejo: repository and organization. { keys, problems }.
    */
-  const kept = new Map();
+  const kept = new Map(), gone = new Map(), goneId = e => [e.level, e.environment || '', e.key, e.kind].join(' ');
   const placeOfKeys = remote => [remote.host, remote.org, remote.repo || ''].join('/').toLowerCase();
   /** As readKeys, or what was read less than `maxAge` seconds ago. Publishing or deleting from here forgets it. */
   async function ciKeys(remote, { maxAge = 0 } = {}) {
     const id = placeOfKeys(remote), old = kept.get(id);
     if (old && Date.now() - old.at < maxAge * 1000) return structuredClone({ ...old.value, at: new Date(old.at).toISOString() });
     const at = Date.now(), value = await readKeys(remote);
+    // a forge can still list, for a moment, what was just deleted: left out for a minute, unless it was written since
+    value.keys = value.keys.filter(k => { const t = gone.get(id + ' ' + goneId(k)); return !t || at - t > 60000 || Date.parse(k.updated) > t; });
     if (!value.problems.length) kept.set(id, { at, value }); else kept.delete(id);
     return structuredClone({ ...value, at: new Date(at).toISOString() });
   }
@@ -430,7 +432,7 @@ function createFleetForge(deps) {
   }
 
   /** Deletes one secret or variable of a repository ({ level, environment, key, kind }); never the organization level. */
-  async function ciRemove(remote, e) { try { return await removeKey(remote, e); } finally { forgetKeys(remote); } }
+  async function ciRemove(remote, e) { try { const r = await removeKey(remote, e); gone.set(placeOfKeys(remote) + ' ' + goneId(e), Date.now()); return r; } finally { forgetKeys(remote); } }
   async function removeKey(remote, e) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(e.key || ''))) throw Error('Not a key name: ' + e.key);
     if (e.level === 'organization') throw Error('The organization level is shared by every repository: not deleted from here');

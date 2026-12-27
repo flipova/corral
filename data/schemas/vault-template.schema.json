@@ -46,8 +46,49 @@
             "description": "Page where the value is found.",
             "default": "",
             "type": "string"
+          },
+          "place": {
+            "description": "Where it goes on the forge: one value for the repository, one per environment, both, the organization (shared keys), or the vault only. As soon as one key says it, the template decides for all.",
+            "default": "",
+            "type": "string"
+          },
+          "from": {
+            "description": "The environment whose value the repository gets, when they differ.",
+            "default": "",
+            "type": "string"
+          },
+          "optional": {
+            "description": "Nothing to say when it has no value.",
+            "default": false,
+            "type": "boolean"
+          },
+          "repos": {
+            "description": "The repositories that receive it (none listed: all of them).",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dependabot": {
+            "description": "The repositories where Dependabot gets it too.",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
+      }
+    },
+    "keep": {
+      "description": "The exceptions: names (NODE_VERSION, *_VERSION) set on the forge itself, never sent nor deleted, and why.",
+      "default": {},
+      "type": "object",
+      "x-key": "name",
+      "additionalProperties": {
+        "description": "Why.",
+        "type": "string"
       }
     },
     "repos": {
@@ -89,6 +130,26 @@
               "description": "Page where the value is found.",
               "default": "",
               "type": "string"
+            },
+            "place": {
+              "description": "Where it goes on the forge: one value for the repository, one per environment, both, the organization (shared keys), or the vault only. As soon as one key says it, the template decides for all.",
+              "default": "",
+              "type": "string"
+            },
+            "from": {
+              "description": "The environment whose value the repository gets, when they differ.",
+              "default": "",
+              "type": "string"
+            },
+            "optional": {
+              "description": "Nothing to say when it has no value.",
+              "default": false,
+              "type": "boolean"
+            },
+            "dependabot": {
+              "description": "Dependabot gets it too.",
+              "default": false,
+              "type": "boolean"
             }
           }
         }
