@@ -202,6 +202,8 @@
   const toastBox = h('div', { class: 'toasts', 'aria-live': 'polite' });
   function toast(text, tone = '') {
     const el = h('div', { class: 'floating toast ' + tone }, ic(tone === 'bad' ? 'warn' : tone === 'ok' ? 'check' : 'info'), h('span', null, text), btn('', () => el.remove(), { icon: 'x', kind: 'quiet', small: true, title: t('close') }));
+    // the same message again takes the place of the first
+    for (const old of toastBox.querySelectorAll('.toast')) if (old.children[1]?.textContent === String(text)) old.remove();
     toastBox.append(el);
     setTimeout(() => el.remove(), tone === 'bad' ? 9000 : 4500);
   }
@@ -209,6 +211,7 @@
   // ---- screens ----------------------------------------------------------------------------------------------------------
   const SCREENS = [
     { id: 'home', group: 'start', icon: 'home' },
+    { id: 'watch', group: 'start', icon: 'eye' },
     { id: 'fleet', group: 'fleet', icon: 'fleet' },
     { id: 'conformity', group: 'fleet', icon: 'shield' },
     { id: 'env', group: 'config', icon: 'env' },
@@ -233,6 +236,7 @@
     { id: 'plugins', group: 'tools', icon: 'layers' },
     { id: 'outputs', group: 'tools', icon: 'download' },
     { id: 'settings', group: 'tools', icon: 'plug', repo: true },
+    { id: 'mobile', group: 'tools', icon: 'link' },
   ];
   const GROUPS = ['start', 'fleet', 'config', 'repo', 'tools'];
   const LIBRARY = [{ id: 'morning', steps: ['fetch', 'pull', 'status'] }, { id: 'audit', steps: ['doctor'] }, { id: 'onboard', steps: ['bootstrap', 'doctor'] }];
@@ -267,6 +271,8 @@
   /** What a screen asks for when it shows (on navigation and when the panel opens on it). */
   function load(sc) {
     if (sc.id === 'env') post('env:state');
+    if (sc.id === 'watch') readWatch();
+    if (sc.id === 'mobile') post('mobile:state');
     if (sc.id === 'history') post('guide:history');
     if (sc.id === 'scripts') post('script:list');
     if (sc.id === 'conformity') post('conform:get');
@@ -1735,6 +1741,91 @@
         }))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, k.kind === 'docs' ? T('Nothing yet: Documents → Consolidated documentation.', 'Rien pour l’instant : Documents → Documentation consolidée.') : T('Nothing yet.', 'Rien pour l’instant.')))));
   }
 
+  // ---- watch: the pipelines and the pull requests of the fleet (core/monitor.cjs) ---------------------------------------
+  const PHONE = () => window.corralPhone || null;
+  function readWatch(force) {
+    const w = S.watch ||= { rows: new Map(), at: 0, busy: false, acting: new Set(), machine: null };
+    if (w.busy && Date.now() - w.asked < 120000) return;
+    if (!force && Date.now() - w.at < 20000) return;
+    w.busy = true; w.asked = Date.now(); post('watch:list');
+  }
+  // read again while it is looked at; nothing runs behind a hidden screen
+  setInterval(() => { if (S.screen === 'watch' && document.visibilityState === 'visible' && Date.now() - (S.watch?.at || 0) > 120000) { readWatch(); render(); } }, 15000);
+  function watchScreen() {
+    const w = S.watch || { rows: new Map(), acting: new Set() };
+    const all = [...w.rows.values()].sort((a, b) => a.repo.localeCompare(b.repo));
+    const of = s => all.filter(r => r.state === s), prs = all.flatMap(r => r.prs.map(p => ({ ...p, repo: r.repo })));
+    const act = (r, action, id, title, extra = {}) => { const key = [r, action, id].join('|'); return { busy: w.acting.has(key), run: () => { w.acting.add(key); render(); post('watch:act', { repo: r, action, id, title, key, ...extra }); } }; };
+    const button = (label, a, icon, kind = '') => btn(label, a.run, { icon, small: true, kind, busy: a.busy });
+    const out = url => (url ? btn('', () => post('open:url', { url }), { icon: 'external', small: true, kind: 'quiet', title: T('Open on the forge', 'Ouvrir sur la forge') }) : null);
+    const WORD = { failed: [T('failed', 'en échec'), 'bad'], running: [T('running', 'en cours'), 'run'], passed: [T('passed', 'réussi'), 'ok'], other: [T('ended', 'terminé'), ''], none: [T('no run', 'aucun run'), ''] };
+    const runRow = (r, x) => row({ icon: 'ci', title: r.repo + ' · ' + x.name, sub: [state(...WORD[x.state]), x.branch ? h('code', null, x.branch) : null, x.at ? ago(x.at) : null, x.title && x.title !== x.name ? h('span', { class: 'ellipsis' }, x.title) : null],
+      actions: [x.state === 'running' ? button(T('Cancel', 'Annuler'), act(r.repo, 'cancel', x.id, x.name + ' · ' + x.branch), 'x') : x.state === 'failed' || x.state === 'other' ? button(T('Run again', 'Relancer'), act(r.repo, 'rerun', x.id, x.name + ' · ' + x.branch), 'refresh') : null, out(x.url)] });
+    const count = (n, label, tone) => h('div', { class: 'watch-n ' + (n ? tone : '') }, h('strong', null, String(n)), h('span', { class: 'muted small' }, label));
+    const m = w.machine, gb = x => (x / 1073741824).toFixed(1);
+    const failing = of('failed').flatMap(r => r.runs.filter(x => x.state === 'failed').map(x => [r, x])), running = all.flatMap(r => r.runs.filter(x => x.state === 'running').map(x => [r, x]));
+    const calm = all.filter(r => ['passed', 'none'].includes(r.state));
+    return h('div', { class: 'stack' },
+      h('div', { class: 'watch-top' }, count(of('failed').length, T('failed', 'en échec'), 'bad'), count(running.length, T('running', 'en cours'), 'run'), count(prs.length, T('to merge', 'à fusionner'), 'warn'), count(of('passed').length, T('passed', 'réussis'), 'ok'),
+        h('span', { class: 'grow' }), btn(T('Refresh', 'Actualiser'), () => { readWatch(true); render(); }, { icon: 'refresh', busy: w.busy })),
+      w.error ? note(w.error, 'warn') : null,
+      !all.length ? (w.busy ? empty('eye', T('Reading the forges…', 'Lecture des forges…'), '') : w.error ? null : empty('eye', T('No clone to watch yet', 'Aucun clone à surveiller'), T('Clone the repositories of repos.txt first.', 'Clonez d’abord les dépôts de repos.txt.'))) : null,
+      failing.length ? panel({ title: T('To fix', 'À corriger') }, rows(...failing.map(x => runRow(...x)))) : null,
+      running.length ? panel({ title: T('Running', 'En cours') }, rows(...running.map(x => runRow(...x)))) : null,
+      prs.length ? panel({ title: 'Pull requests' }, rows(...prs.map(p => row({ icon: 'pr', title: p.repo + ' #' + p.number, sub: [p.draft ? tag(T('draft', 'brouillon')) : p.checks === 'none' ? null : state(...WORD[p.checks]), h('span', null, p.title), h('code', null, p.branch + ' → ' + p.into)],
+        actions: [p.draft ? null : button(T('Merge', 'Fusionner'), act(p.repo, 'merge', p.number, '#' + p.number + ' ' + p.title + (p.checks === 'passed' ? '' : '\n' + T('Its checks have not all passed.', 'Ses contrôles ne sont pas tous passés.')), { sha: p.sha }), 'check', p.checks === 'passed' ? 'primary' : ''), out(p.url)] })))) : null,
+      calm.length ? panel({ title: T('Nothing to do', 'Rien à faire'), sub: String(calm.length) }, rows(...calm.map(r => (r.runs[0] ? runRow(r, r.runs[0]) : row({ icon: 'ci', title: r.repo, sub: [state(...WORD.none)] }))))) : null,
+      of('error').length ? panel({ title: T('Not read', 'Non lus') }, rows(...of('error').map(r => row({ icon: 'warn', title: r.repo, sub: [r.error] })))) : null,
+      m ? panel({ title: T('Computer', 'Ordinateur'), sub: m.name }, h('div', { class: 'panel-b watch-pc' },
+        h('span', null, m.system), h('span', null, T('Corral ', 'Corral ') + m.corral), h('span', null, T('memory ', 'mémoire ') + gb(m.memory[0]) + ' / ' + gb(m.memory[1]) + T(' GB', ' Go')), m.load ? h('span', null, T('load ', 'charge ') + m.load.toFixed(1) + ' / ' + m.cpus) : null, h('span', null, T('on for ', 'allumé depuis ') + (m.uptime > 172800 ? Math.round(m.uptime / 86400) + T(' days', ' jours') : Math.round(m.uptime / 3600) + ' h')))) : null);
+  }
+
+  // ---- phone: reaching this Corral from a phone (core/mobile.cjs) -----------------------------------------------------------
+  function qrCode(qr) {
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+    svg.setAttribute('viewBox', '0 0 ' + qr.size + ' ' + qr.size); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR code'); svg.setAttribute('shape-rendering', 'crispEdges');
+    p.setAttribute('d', qr.d); svg.append(p); return svg;
+  }
+  const WAYS = [
+    ['tailscale', T('Tailscale (recommended)', 'Tailscale (conseillé)'), T('From anywhere, over a private network. Free app, on this computer and on the phone with the same account. Also works with the computer off.', 'De partout, par un réseau privé. Application gratuite, sur cet ordinateur et sur le téléphone avec le même compte. Marche aussi ordinateur éteint.')],
+    ['address', T('My own address', 'Mon adresse'), T('An https address that leads to this computer: Cloudflare Tunnel, a reverse proxy… Whoever runs the tunnel can read what goes through. Also works with the computer off.', 'Une adresse https qui mène à cet ordinateur : tunnel Cloudflare, proxy inverse… Qui gère le tunnel peut lire ce qui passe. Marche aussi ordinateur éteint.')],
+    ['wifi', T('Same Wi-Fi', 'Même Wi-Fi'), T('Nothing to install. The phone warns once about the certificate of this computer. Only at home, and only with the computer on.', 'Rien à installer. Le téléphone avertit une fois pour le certificat de cet ordinateur. Seulement sur place, et ordinateur allumé.')],
+  ];
+  function mobileScreen() {
+    const phone = PHONE();
+    if (phone) {
+      const q = phone.queue(), on = phone.state === 'on';
+      return h('div', { class: 'stack' },
+        panel({ title: phone.computer || T('Computer', 'Ordinateur') }, rows(
+          row({ icon: 'server', title: on ? T('Connected', 'Connecté') : T('Off or unreachable', 'Éteint ou injoignable'), sub: [state(on ? T('everything is available', 'tout est disponible') : phone.offline ? T('the forge answers directly', 'la forge répond directement') : T('last state known', 'dernier état connu'), on ? 'ok' : 'warn')] }),
+          row({ icon: 'plug', title: T('With the computer off', 'Ordinateur éteint'), sub: [phone.offline ? T('Pipelines, pull requests, issues, versions and the plugins of the forge work from this phone. The rest can wait for the computer.', 'Pipelines, pull requests, tickets, versions et plugins de la forge marchent depuis ce téléphone. Le reste peut attendre l’ordinateur.') : T('Not allowed for this phone: turn it on in Corral on the computer, screen Phone.', 'Pas autorisé pour ce téléphone : activez-le dans Corral sur l’ordinateur, écran Téléphone.')] }),
+          phone.installed() ? null : row({ icon: 'download', title: T('Install it', 'L’installer'), sub: [T('Browser menu, "Add to Home Screen": full screen, and there with the computer off. On an iPhone, the installed app is paired with a code of its own.', 'Menu du navigateur, « Sur l’écran d’accueil » : plein écran, et là ordinateur éteint. Sur iPhone, l’app installée se relie avec un code à elle.')] }))),
+        panel({ title: T('Waiting for the computer', 'En attente de l’ordinateur'), sub: q.length ? String(q.length) : '', actions: [q.length && on ? btn(T('Run', 'Lancer'), () => phone.run(), { icon: 'play', kind: 'primary', small: true }) : null].filter(Boolean) },
+          q.length ? rows(...q.map(x => row({ icon: 'history', title: x.label, sub: [[x.repo, ago(x.at)].filter(Boolean).join(' · ')], actions: [btn('', () => phone.drop(x.id), { icon: 'trash', small: true, kind: 'quiet', title: T('Forget', 'Oublier') })] }))) : h('div', { class: 'panel-b muted' }, T('Nothing.', 'Rien.'))),
+        h('div', { class: 'row' }, btn(T('Forget this computer', 'Oublier cet ordinateur'), () => phone.forget(), { icon: 'trash', kind: 'danger' })));
+    }
+    const m = S.mobile;
+    if (!m) return empty('link', t('loading'), '');
+    const d = S.mobileDraft ||= { via: m.via || 'tailscale', address: m.address || '', port: String(m.port) };
+    const turnOn = async () => { S.mobileBusy = true; render(); post('mobile:on', { via: d.via, address: d.address, port: Number(d.port) }); };
+    const pair = m.pairing;
+    return h('div', { class: 'stack' },
+      m.problem ? note(m.problem, 'bad') : null,
+      m.live ? panel({ title: T('Open for the phone', 'Ouvert au téléphone'), sub: WAYS.find(w => w[0] === m.live.via)?.[1], actions: [btn(T('Turn off', 'Désactiver'), () => { S.mobileBusy = true; render(); post('mobile:off'); }, { icon: 'stop', small: true, busy: S.mobileBusy })] },
+        pair ? h('div', { class: 'panel-b pair' }, qrCode(pair.qr), h('div', { class: 'stack sm' }, h('strong', null, pair.waiting ? T('Answer the question of VS Code', 'Répondez à la question de VS Code') : T('Scan with the camera of the phone', 'Scannez avec l’appareil photo du téléphone')), h('p', { class: 'muted' }, T('or open ', 'ou ouvrez '), h('code', null, m.live.address), T(' and type', ' et tapez')), h('code', { class: 'pair-code' }, pair.code), h('p', { class: 'faint small' }, T('Works once, until ', 'Sert une fois, jusqu’à ') + new Date(pair.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) + T('. VS Code then asks whether to allow this phone.', '. VS Code demande ensuite s’il faut autoriser ce téléphone.'))))
+          : h('div', { class: 'panel-b row' }, h('code', null, m.live.address), h('span', { class: 'grow' }), btn(T('Pair a phone', 'Relier un téléphone'), () => post('mobile:pair'), { icon: 'plus', kind: 'primary' })))
+        : panel({ title: T('Corral on the phone', 'Corral sur le téléphone'), sub: T('The same screens, on a phone, for the projects of this computer.', 'Les mêmes écrans, sur un téléphone, pour les projets de cet ordinateur.') },
+          rows(...WAYS.map(([id, label, text]) => row({ icon: d.via === id ? 'check' : 'dot', title: label, sub: [text], cls: d.via === id ? 'on' : '', onclick: () => { d.via = id; render(); } }))),
+          h('div', { class: 'panel-b stack sm' },
+            d.via === 'address' ? field(T('Address', 'Adresse'), h('input', { class: 'input', id: 'mobile-address', placeholder: 'https://corral.exemple.fr', value: d.address, oninput: e => { d.address = e.target.value; } }), T('The tunnel leads to http://127.0.0.1:', 'Le tunnel mène à http://127.0.0.1:') + d.port) : null,
+            h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, T('Off by default. A phone enters with a code, and your agreement in VS Code.', 'Désactivé par défaut. Un téléphone entre avec un code, et votre accord dans VS Code.')), btn(T('Turn on', 'Activer'), turnOn, { icon: 'check', kind: 'primary', busy: S.mobileBusy })))),
+      m.devices.length ? panel({ title: T('Phones', 'Téléphones'), sub: String(m.devices.length) }, rows(...m.devices.map(x => row({ icon: 'link', title: x.name, sub: [state(x.online ? T('connected', 'connecté') : T('seen ', 'vu ') + ago(x.seen), x.online ? 'ok' : ''), x.offline ? tag(T('also with the computer off', 'aussi ordinateur éteint')) : null],
+        actions: [btn(x.offline ? T('Computer on only', 'Ordinateur allumé seulement') : T('Also with it off', 'Aussi ordinateur éteint'), async () => {
+          if (!x.offline && !await ask({ title: x.name, text: T('This phone receives the forge tokens of the fleet, kept encrypted, to act on the forge by itself. If it is lost, revoke them on the forge.', 'Ce téléphone reçoit les jetons de forge de la flotte, gardés chiffrés, pour agir seul sur la forge. S’il est perdu, révoquez-les sur la forge.'), confirm: T('Allow', 'Autoriser') })) return;
+          post('mobile:offline', { id: x.id, on: !x.offline }); }, { small: true }),
+        btn(T('Remove', 'Retirer'), async () => { if (await ask({ title: T('Remove ', 'Retirer ') + x.name + ' ?', text: x.offline ? T('Its session ends now. It may have kept forge tokens: if it is lost, revoke them on the forge.', 'Sa session se ferme maintenant. Il a pu garder des jetons de forge : s’il est perdu, révoquez-les sur la forge.') : T('Its session ends now.', 'Sa session se ferme maintenant.'), confirm: T('Remove', 'Retirer'), danger: true })) post('mobile:unpair', { id: x.id }); }, { small: true, kind: 'danger', icon: 'trash' })] })))) : null);
+  }
+
   // ---- quick search ----------------------------------------------------------------------------------------------------------
   function openPalette() { S.palette = true; render(); setTimeout(() => document.getElementById('palette-q')?.focus(), 20); }
   function palette() {
@@ -1769,7 +1860,7 @@
     let sc = screenOf(S.screen);
     if (!shown(sc)) { S.screen = 'home'; sc = screenOf('home'); }
     if (sc.repo) return repo ? repo.draw(sc.id) : empty('source', t('repo.none'), '');
-    return ({ home: homeScreen, fleet: fleetScreen, conformity: conformityScreen, env: envScreen, vault: vaultScreen, terminal: terminalScreen, commands: commandsScreen, scripts: scriptsScreen, history: historyScreen, outputs: outputsScreen, plugins: pluginsScreen, assistant: assistantScreen, style: styleScreen })[sc.id]();
+    return ({ watch: watchScreen, mobile: mobileScreen, home: homeScreen, fleet: fleetScreen, conformity: conformityScreen, env: envScreen, vault: vaultScreen, terminal: terminalScreen, commands: commandsScreen, scripts: scriptsScreen, history: historyScreen, outputs: outputsScreen, plugins: pluginsScreen, assistant: assistantScreen, style: styleScreen })[sc.id]();
   }
   function render() {
     const scroll = document.querySelector('.shell-body')?.scrollTop || 0;
@@ -1818,6 +1909,12 @@
     switch (m?.type) {
       case 'fleet': S.fleet = m; applyLook(m.appearance); typing() ? renderKeepFocus() : render(); break;
       case 'env': S.env = m; renderKeepFocus(); break;
+      case 'mobile:state': S.mobile = m; S.mobileBusy = false; if (S.screen === 'mobile') renderKeepFocus(); break;
+      case 'mobile:link': case 'mobile:queue': if (m.state === 'on' && S.watch) S.watch.at = 0; if (S.screen === 'mobile') render(); break;
+      case 'watch:machine': if (S.watch) S.watch.machine = m.machine; break;
+      case 'watch:row': { const w = S.watch ||= { rows: new Map(), acting: new Set() }; w.rows.set(m.row.repo, m.row); if (S.screen === 'watch') renderKeepFocus(); break; }
+      case 'watch:done': S.watch?.acting.delete(m.key); if (S.screen === 'watch') render(); break;
+      case 'watch': { const w = S.watch ||= { acting: new Set() }; Object.assign(w, { rows: m.rows.length || !m.error ? new Map(m.rows.map(r => [r.repo, r])) : w.rows || new Map(), at: m.at, busy: false, error: m.error || '', machine: m.machine }); if (S.screen === 'watch') renderKeepFocus(); break; }
       case 'busy': S.busy = m.busy; document.querySelector('.progress')?.classList.toggle('on', S.busy || !!repo?.busy()); break;
       case 'toast': toast(m.text, m.tone); break;
       case 'navigate': go(m.screen); break;

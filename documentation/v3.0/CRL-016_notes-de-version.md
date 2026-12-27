@@ -5,6 +5,8 @@
 <!-- corral:section:start id="s02" type="section" title="Depuis 3.4.1" order="2" after="s01" -->
 ## Depuis 3.4.1
 
+- **Corral sur le téléphone** : tous les écrans, plugins et questions sur un téléphone, relié par QR code et autorisé dans VS Code ; ordinateur éteint, le téléphone agit seul sur la forge et garde le reste pour son retour.
+- **Surveillance** : les pipelines et les pull requests de toute la flotte sur un écran ; relancer, annuler, fusionner.
 - **Supprimer des dépôts** : le dossier de l'ordinateur, le dépôt sur la forge, ou les deux, sur GitHub, GitLab, Gitea et Forgejo. Ce qui serait perdu est montré, le nom est retapé, l'historique est archivé d'abord (`corral repos delete`).
 - Un site de documentation en plusieurs langues s'ouvre dans celle du lecteur à la première visite (l'anglais s'il ne l'a pas) ; ensuite, le menu décide. Ajouter une langue à un site existant le met maintenant à jour. Un site déjà généré reprend à la main la ligne `headTags` de [`website/docusaurus.config.ts`](https://github.com/flipova/corral/blob/main/website/docusaurus.config.ts), car ce fichier est à vous.
 - Les tableaux des plugins tiennent dans la largeur de la fenêtre : les textes vont à la ligne, et dans une fenêtre étroite chaque ligne devient une carte. *Coffre et forge* 2.6 montre tout d'un coup d'œil.
