@@ -1563,7 +1563,7 @@
   };
   function startTour(p) {
     const seen = new Set();
-    const steps = p.actions.map(a => ({ slot: a.slot, label: a.title, place: SLOT_PLACE[a.slot] })).filter(x => x.place && !seen.has(x.slot.split('.')[0] + x.place[0] + x.place[1]) && seen.add(x.slot.split('.')[0] + x.place[0] + x.place[1]));
+    const steps = p.actions.map(a => ({ slot: a.slot, label: a.title, place: a.slot === 'repo.ci' && a.placement === 'runs' ? ['ci', T('tab Runs', 'onglet Exécutions')] : SLOT_PLACE[a.slot] })).filter(x => x.place && !seen.has(x.slot.split('.')[0] + x.place[0] + x.place[1]) && seen.add(x.slot.split('.')[0] + x.place[0] + x.place[1]));
     // a plugin with commands only: its card in the Plugins screen, unfolded, is where it lives
     if (!steps.length) steps.push({ slot: 'plugins', label: T('Its commands', 'Ses commandes'), place: ['plugins', T('its card, Run next to each command', 'sa carte, Lancer à côté de chaque commande')] });
     S.pluginOpen.add(p.id);
