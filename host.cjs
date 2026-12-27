@@ -499,6 +499,37 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   const repoDir = name => { starter.assertName(name); return path.join(needStarter().workspace, name); };
   const findRepo = name => fleet.find(r => r.name.toLowerCase() === String(name || '').toLowerCase());
 
+  const placeOf = (host, org) => (host + '/' + org).toLowerCase();
+  /** The origin of a clone: { url, host, org, repo }, or null. */
+  async function addressOf(dir) {
+    if (!await starter.exists(path.join(dir, '.git'))) return null;
+    // as written first, then as git rewrites it (url.<base>.insteadOf, `gh:acme/labs`)
+    for (const args of [['config', '--get', 'remote.origin.url'], ['remote', 'get-url', 'origin']]) {
+      const url = (await runProcess(gitPath(), args, { cwd: dir, timeout: 15000 }).catch(() => '')).trim();
+      const at = forge.parseRemote(url);
+      if (at) return { ...at, url };
+    }
+    return null;
+  }
+  /**
+   * Every forge the workspace knows, the one of the fleet first: CORRAL_HOST and CORRAL_ORG, then where the clones come
+   * from, then the work accounts. A GitHub organization and a Codeberg one side by side are two of them.
+   */
+  async function knownForges() {
+    const w = needStarter();
+    const main = await forge.describe().catch(() => null);
+    const all = new Map();
+    const add = fw => { if (fw?.org && !all.has(placeOf(fw.host, fw.org))) all.set(placeOf(fw.host, fw.org), fw); };
+    add(main);
+    for (const n of [...fleet.map(x => x.name), ...strays]) { const o = await addressOf(path.join(w.workspace, n)); if (o) add(await forge.adapter(o.host, o.org).catch(() => null)); }
+    for (const p of await workAccounts.list().catch(() => [])) if (p.target?.host && p.target.org) add(await forge.adapter(p.target.host, p.target.org).catch(() => null));
+    return { main, all: [...all.values()] };
+  }
+  /** What a forge has, as { fw, rows } or { fw, error }: one that does not answer does not hide the others. */
+  // away from the forge of the fleet, only what the account administers: a clone of somebody else's project lists nothing
+  const listAll = (forges, main) => Promise.all(forges.map(fw => forge.listRepos(fw).then(rows => ({ fw, rows: fw === main ? rows : rows.filter(r => r.admin !== false) }), e => ({ fw, rows: [], error: e.message }))));
+  const forgeName = (fw, main) => (main && placeOf(fw.host, fw.org) === placeOf(main.host, main.org) ? fw.label : fw.label + ' (' + fw.host + '/' + fw.org + ')');
+
   /** What the token of the forge needs to delete a repository. */
   const DELETE_RIGHT = fw => fw.kind === 'github'
     ? t('The token may not delete. Give it the right, then try again: gh auth refresh -h ', 'Le jeton n’a pas le droit de supprimer. Donnez-le-lui, puis recommencez : gh auth refresh -h ') + fw.host + ' -s delete_repo ' + t('(GitHub CLI), or a new token: ', '(GitHub CLI), ou un nouveau jeton : ') + forge.tokenPage(fw, ['delete_repo'])
@@ -1309,49 +1340,73 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
      */
     async reposDelete(a, { out, token }) {
       const w = needStarter();
-      const fw = await forge.describe().catch(() => null);
       const own = path.basename(w.starter).toLowerCase();
+      const main = await forge.describe().catch(() => null);
       let scope = a.flags.local && a.flags.remote ? 'both' : a.flags.local ? 'local' : a.flags.remote ? 'remote' : '';
-      let names = [...new Set(a._.map(n => String(n).trim()).filter(Boolean))];
-      if (!names.length) {
-        const online = fw?.org ? await forge.listRepos(fw).catch(e => { out(fw.label + ' : ' + e.message, 'warn'); return []; }) : [];
-        const here = new Set(fleet.filter(r => r.cloned || r.folder).map(r => r.name).concat(strays));
-        const rows = [...new Set([...fleet.map(r => r.name), ...strays, ...online.map(r => r.name)])].filter(n => n.toLowerCase() !== own && starter.REPO_NAME.test(n)).sort((x, y) => x.localeCompare(y));
-        const label = n => [here.has(n) ? t('on this computer', 'sur cet ordinateur') : '', online.some(r => r.name === n) ? fw.label + (online.find(r => r.name === n).archived ? t(' (archived)', ' (archivé)') : '') : '', fleet.some(r => r.name === n) ? 'repos.txt' : ''].filter(Boolean).join(' · ');
-        const picks = await vscode.window.showQuickPick(rows.map(n => ({ label: n, description: label(n) })), { canPickMany: true, ignoreFocusOut: true, title: t('Repositories to delete', 'Dépôts à supprimer'), placeHolder: t('Nothing is deleted before a last confirmation.', 'Rien n’est supprimé avant une dernière confirmation.') });
-        names = (Array.isArray(picks) ? picks : []).map(p => p.label);
-        if (!names.length) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
-      }
-      for (const n of names) {
-        starter.assertName(n);
-        if (n.toLowerCase() === own) throw Error(n + t(' is the starter folder: it holds the list and the vault of the fleet, Corral never deletes it.', ' est le dossier de départ : il porte la liste et le coffre de la flotte, Corral ne le supprime jamais.'));
+      // a name of the workspace, or a whole address: codeberg.org/acme/labs
+      let asked = [...new Set(a._.map(n => String(n).trim().replace(/^https?:\/\//, '').replace(/\.git$/, '')).filter(Boolean))];
+      if (!asked.length) {
+        const { all } = await knownForges();
+        const here = [...new Set([...fleet.map(r => r.name), ...strays])].filter(n => n.toLowerCase() !== own);
+        const items = [], seen = new Set();
+        for (const n of here) {
+          const o = await addressOf(path.join(w.workspace, n));
+          const on = o || (main?.org ? { host: main.host, org: main.org, repo: n } : null);
+          if (on) seen.add(placeOf(on.host, on.org) + '/' + on.repo.toLowerCase());
+          items.push({ id: n, label: n, description: [on ? on.host + '/' + on.org : '', await starter.exists(path.join(w.workspace, n)) ? t('on this computer', 'sur cet ordinateur') : '', fleet.some(r => r.name === n) ? 'repos.txt' : ''].filter(Boolean).join(' · ') });
+        }
+        for (const { fw, rows, error } of await listAll(all, main)) {
+          if (error) out(forgeName(fw, main) + ' : ' + error, 'warn');
+          for (const r of rows) if (!seen.has(placeOf(fw.host, fw.org) + '/' + r.name.toLowerCase()) && r.name.toLowerCase() !== own) items.push({ id: fw.host + '/' + fw.org + '/' + r.name, label: r.name, description: fw.host + '/' + fw.org + (r.archived ? t(' (archived)', ' (archivé)') : '') });
+        }
+        const picks = await vscode.window.showQuickPick(items.sort((x, y) => x.label.localeCompare(y.label)), { canPickMany: true, matchOnDescription: true, ignoreFocusOut: true, title: t('Repositories to delete', 'Dépôts à supprimer') + (all.length > 1 ? ' · ' + all.length + t(' forges or organizations', ' forges ou organisations') : ''), placeHolder: t('Nothing is deleted before a last confirmation.', 'Rien n’est supprimé avant une dernière confirmation.') });
+        asked = (Array.isArray(picks) ? picks : []).map(p => p.id);
+        if (!asked.length) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
       }
 
-      // what is there, on each side
+      // where each one lives: the origin of its clone says it; without a clone, the forge of the fleet
       const git = (cwd, args) => runProcess(gitPath(), args, { cwd, timeout: 15 * 60000, token });
-      const online = fw?.org && scope !== 'local';
+      const online = scope !== 'local';
+      const home = await addressOf(w.starter);
+      const same = (x, y) => !!x && !!y && placeOf(x.host, x.org) === placeOf(y.host, y.org) && x.repo.toLowerCase() === y.repo.toLowerCase();
       const plan = [];
-      for (const n of names) {
+      for (const id of asked) {
+        const parts = id.split('/').filter(Boolean);
+        const n = parts[parts.length - 1];
+        starter.assertName(n);
         const dir = path.join(w.workspace, n);
-        const local = scope === 'remote' ? { exists: false } : await removal.localFacts(dir, git);
+        const origin = n.toLowerCase() === own ? home : await addressOf(dir);
+        const usual = origin || (main?.org ? { host: main.host, org: main.org, repo: n } : null);
+        const far = parts.length > 1;
+        const at = !far ? usual : /[.:]/.test(parts[0]) && parts.length > 2 ? { host: parts[0], org: parts.slice(1, -1).join('/'), repo: n } : { host: main?.host || 'github.com', org: parts.slice(0, -1).join('/'), repo: n };
+        const mine = !far || same(at, usual);
+        if ((mine && n.toLowerCase() === own) || same(at, home)) throw Error(n + t(' is the starter folder: it holds the list and the vault of the fleet, Corral never deletes it.', ' est le dossier de départ : il porte la liste et le coffre de la flotte, Corral ne le supprime jamais.'));
+        const fw = at && (main && placeOf(at.host, at.org) === placeOf(main.host, main.org) ? main : await forge.adapter(at.host, at.org));
+        // a folder of the same name that comes from elsewhere is another repository
+        const local = scope === 'remote' || !mine ? { exists: false } : await removal.localFacts(dir, git);
         if (local.refused) throw Error(n + t(' is a link to another folder: delete it by hand.', ' est un lien vers un autre dossier : supprimez-le à la main.'));
         let remote = null;
-        if (online) {
-          try { remote = await forge.repoFacts(fw, n); } catch (e) {
-            if (e.code === 'RENAMED') throw Error(n + t(' was renamed on ', ' a été renommé sur ') + fw.label + (e.to ? ' : ' + e.to : '') + t('. Use its present name.', '. Utilisez son nom actuel.'));
+        if (online && fw) {
+          try { remote = await forge.repoFacts(fw, at.repo); } catch (e) {
+            if (e.code === 'RENAMED') throw Error(n + t(' was renamed on ', ' a été renommé sur ') + forgeName(fw, main) + (e.to ? ' : ' + e.to : '') + t('. Use its present name.', '. Utilisez son nom actuel.'));
             if (scope === 'remote') throw e;
             out(n + ' : ' + e.message, 'warn');
           }
         }
-        plan.push({ n, dir, local, remote });
+        // the address git already uses for this clone, unless it carries a password
+        const url = mine && origin && !/^https?:\/\/[^/]*@/.test(origin.url) ? origin.url : fw ? forge.cloneUrl(fw, at.repo) : '';
+        plan.push({ n, dir, local, remote, fw, at, mine, url });
       }
+      const names = plan.map(p => p.n);
+      const places = [...new Map(plan.filter(p => p.remote).map(p => [placeOf(p.fw.host, p.fw.org), p.fw])).values()];
+      const onThem = places.length === 1 ? t('on ', 'sur ') + forgeName(places[0], main) : t('on ', 'sur ') + places.length + t(' forges', ' forges');
       if (!scope) {
         const both = plan.some(p => p.local.exists) && plan.some(p => p.remote);
         if (both) {
           const pick = await vscode.window.showQuickPick([
-            { id: 'both', label: '$(trash) ' + t('Here and on ', 'Ici et sur ') + fw.label, detail: t('The folder goes to the trash, the repository of the forge is deleted.', 'Le dossier va à la corbeille, le dépôt de la forge est supprimé.') },
+            { id: 'both', label: '$(trash) ' + t('Here and ', 'Ici et ') + onThem, detail: t('The folder goes to the trash, the repository of the forge is deleted.', 'Le dossier va à la corbeille, le dépôt de la forge est supprimé.') },
             { id: 'local', label: '$(folder) ' + t('Only the folder of this computer', 'Seulement le dossier de cet ordinateur'), detail: t('The forge keeps the repository: it can be cloned again.', 'La forge garde le dépôt : il se clone à nouveau.') },
-            { id: 'remote', label: '$(cloud) ' + t('Only on ', 'Seulement sur ') + fw.label, detail: t('The folder stays here, without an origin to publish to.', 'Le dossier reste ici, sans origin où publier.') },
+            { id: 'remote', label: '$(cloud) ' + t('Only ', 'Seulement ') + onThem, detail: t('The folder stays here, without an origin to publish to.', 'Le dossier reste ici, sans origin où publier.') },
           ], { ignoreFocusOut: true, title: t('Delete ', 'Supprimer ') + (names.length === 1 ? names[0] : names.length + t(' repositories', ' dépôts')) });
           if (!pick) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
           scope = pick.id;
@@ -1362,13 +1417,13 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       for (const p of plan) if (!todo.includes(p)) out(p.n + t(' : nothing to delete there.', ' : rien à y supprimer.'), 'warn');
       if (!todo.length) return;
       const refused = onForge && todo.filter(p => p.remote && !p.remote.admin);
-      if (refused.length) throw Error(refused.map(p => p.n).join(', ') + t(': your account is not an administrator of it on ', ' : votre compte n’en est pas administrateur sur ') + fw.label + '.');
+      if (refused.length) throw Error(refused.map(p => p.n).join(', ') + t(': your account is not an administrator of it on ', ' : votre compte n’en est pas administrateur sur ') + [...new Set(refused.map(p => forgeName(p.fw, main)))].join(', ') + '.');
 
       // said once, before anything goes away
       const few = l => l.slice(0, 3).join(', ') + (l.length > 3 ? '…' : '');
       const say = p => {
         const l = p.local, r = onForge ? p.remote : null, facts = [];
-        if (r) facts.push(fw.label + (r.private ? t(', private', ', privé') : t(', public', ', public')) + (r.archived ? t(', archived', ', archivé') : '') + (r.pushed ? t(', last change ', ', dernier changement ') + String(r.pushed).slice(0, 10) : ''));
+        if (r) facts.push(forgeName(p.fw, main) + (r.private ? t(', private', ', privé') : t(', public', ', public')) + (r.archived ? t(', archived', ', archivé') : '') + (r.pushed ? t(', last change ', ', dernier changement ') + String(r.pushed).slice(0, 10) : ''));
         if (r?.pulls) facts.push(r.pulls + t(' open pull request(s)', ' pull request(s) ouverte(s)'));
         if (r && (r.stars || r.forks)) facts.push(r.stars + t(' star(s), ', ' étoile(s), ') + r.forks + ' fork(s)');
         if (atHome && l.exists) {
@@ -1382,7 +1437,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       };
       const list = todo.map(p => p.n);
       const map = w.simple ? null : await readDependencyMap(path.join(w.starter, ecosystem.FILE));
-      const needed = removal.dependents(map ? ecosystem.parse(map).rows : [], list);
+      const needed = removal.dependents(map ? ecosystem.parse(map).rows : [], todo.filter(p => p.mine).map(p => p.n));
       // the same rule as taking it off the list: the map of the ecosystem says first that nobody needs it any more
       if (needed.length && onForge) throw Error(t('Still needed: ', 'Encore demandé : ') + needed.map(r => r.name + ' → ' + r.needs.join(', ')).join(' ; ') + t('. Update ', '. Mettez à jour ') + ecosystem.FILE + t(' first. Nothing was deleted.', ' d’abord. Rien n’a été supprimé.'));
       const archive = !a.flags['no-archive'];
@@ -1394,23 +1449,25 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         onForge ? t('Lost with the forge: issues, pull requests, releases, wiki, secrets.', 'Perdu avec la forge : tickets, pull requests, versions publiées, wiki, secrets.') : '',
       ].filter(Boolean).join('\n\n');
       for (const p of todo) out(say(p), 'info');
-      const what = scope === 'both' ? t('here and on ', 'ici et sur ') + fw.label : scope === 'local' ? t('on this computer', 'sur cet ordinateur') : t('on ', 'sur ') + fw.label;
+      const what = scope === 'both' ? t('here and ', 'ici et ') + onThem : scope === 'local' ? t('on this computer', 'sur cet ordinateur') : onThem;
       if (!await confirm(t('Delete ', 'Supprimer ') + (list.length === 1 ? list[0] : list.length + t(' repositories', ' dépôts')) + ' ' + what + ' ?', detail, t('Continue', 'Continuer'))) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
-      const word = removal.phrase(onForge ? fw.org : '', list, t('delete', 'supprimer'));
+      const word = removal.phrase(onForge && todo[0].remote ? todo[0].fw.org : '', list, t('delete', 'supprimer'));
       const typed = await vscode.window.showInputBox({ ignoreFocusOut: true, title: t('Last confirmation', 'Dernière confirmation'), prompt: t('Type this to delete: ', 'Tapez ceci pour supprimer : ') + word, validateInput: v => (!v || v.trim() === word ? null : t('Not the same text', 'Ce n’est pas le même texte')) });
       if ((typed || '').trim() !== word) return out(t('Nothing deleted.', 'Rien n’a été supprimé.'), 'dim');
 
-      const done = [];
+      const done = [], closed = new Set(), ended = new Set();
       const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
       for (const p of todo) {
         if (token?.isCancellationRequested) break;
-        const { n, local, remote } = p;
+        const { n, local, remote, fw } = p;
+        const place = fw ? placeOf(fw.host, fw.org) : '';
+        if (onForge && remote && closed.has(place)) { out(n + t(': left as it is, the token may not delete on ', ' : laissé tel quel, le jeton ne peut pas supprimer sur ') + forgeName(fw, main), 'dim'); continue; }
         try {
           if (archive) {
-            const file = path.join(folder, n + '-' + stamp + '.bundle');
+            const file = path.join(folder, (p.mine ? '' : fw.host.replace(/[^\w.-]/g, '_') + '-' + fw.org.replace(/\//g, '-') + '-') + n + '-' + stamp + '.bundle');
             const kept = [];
             if (onForge && remote) {
-              const r = await removal.archiveRemote(forge.cloneUrl(fw, n), file, git);
+              const r = await removal.archiveRemote(p.url, file, git);
               if (r.lfs) throw Error(t('its big files (Git LFS) do not fit in the archive: nothing deleted. Copy them, then use --no-archive.', 'ses gros fichiers (Git LFS) n’entrent pas dans l’archive : rien n’est supprimé. Copiez-les, puis utilisez --no-archive.'));
               if (r.file) kept.push(r.file);
             }
@@ -1419,8 +1476,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
             out(n + (kept.filter(Boolean).length ? t(': archived in ', ' : archivé dans ') + kept.filter(Boolean).join(', ') : t(': no commit to archive', ' : aucun commit à archiver')), 'dim');
           }
           if (onForge && remote) {
-            await forge.deleteRepo(fw, n);
-            out(n + t(': deleted on ', ' : supprimé sur ') + fw.label, 'ok');
+            await forge.deleteRepo(fw, p.at.repo);
+            ended.add(p);
+            out(n + t(': deleted on ', ' : supprimé sur ') + forgeName(fw, main), 'ok');
           }
           if (atHome && local.exists) {
             const at = (vscode.workspace.workspaceFolders || []).findIndex(f => keyOf(f.uri.fsPath) === keyOf(p.dir));
@@ -1436,23 +1494,23 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
             }
             out(n + (trashed ? t(': folder in the trash', ' : dossier dans la corbeille') : t(': folder deleted', ' : dossier supprimé')), 'ok');
           }
-          done.push(n);
+          done.push(p);
         } catch (e) {
           if (e.code === 'CANCELLED') break;
           out(n + ' : ' + e.message, 'bad');
           if (e.code !== 'NO_DELETE') continue;
           out(DELETE_RIGHT(fw), 'warn');
-          break; // the next ones would be refused too
+          closed.add(place); // the next ones of this forge would be refused too
         }
       }
       // repos.txt follows what is left: a repository that still has its folder, or that can still be cloned, stays listed
       const gone = [];
-      for (const p of plan) if (done.includes(p.n) && (onForge || (online && !p.remote)) && !await starter.exists(p.dir)) gone.push(p.n);
+      for (const p of done) if (p.mine && (onForge || (online && !p.remote)) && !await starter.exists(p.dir)) gone.push(p.n);
       if (gone.length) await writeRepos(text => { let cur = text, changed = false; for (const n of gone) { const r = starter.edit.remove(cur, n); if (r.changed) { cur = r.text; changed = true; } } return { text: cur, changed }; });
       if (done.length) {
-        if (onForge) post({ type: 'remote:gone', names: done });
-        await record?.('Deleted ' + (scope === 'both' ? 'here and on ' + fw.label : scope === 'local' ? 'here' : 'on ' + fw.label) + ': ' + done.join(', '));
-        if (onForge) out(fw.kind === 'github' ? t('GitHub can bring most of them back for 90 days: ', 'GitHub sait en ramener la plupart pendant 90 jours : ') + fw.web + '/organizations/' + fw.org + '/settings/deleted_repositories' : fw.kind === 'gitlab' ? t('GitLab may keep them a few days, marked for deletion, before they really go.', 'GitLab peut les garder quelques jours, marqués à supprimer, avant leur vraie disparition.') : t('This forge does not bring a deleted repository back: the archive is what is left.', 'Cette forge ne ramène pas un dépôt supprimé : il reste l’archive.'), 'dim');
+        if (ended.size) post({ type: 'remote:gone', ids: [...ended].map(p => placeOf(p.at.host, p.at.org) + '/' + p.at.repo.toLowerCase()) });
+        await record?.('Deleted: ' + done.map(p => p.n + (ended.has(p) ? ' (' + placeOf(p.at.host, p.at.org) + ')' : '')).join(', '));
+        for (const fw of new Map([...ended].map(p => [placeOf(p.fw.host, p.fw.org), p.fw])).values()) out(forgeName(fw, main) + ' : ' + (fw.kind === 'github' ? t('most of them can be brought back for 90 days: ', 'la plupart peuvent être ramenés pendant 90 jours : ') + fw.web + '/organizations/' + fw.org + '/settings/deleted_repositories' : fw.kind === 'gitlab' ? t('GitLab may keep them a few days, marked for deletion, before they really go.', 'GitLab peut les garder quelques jours, marqués à supprimer, avant leur vraie disparition.') : t('this forge does not bring a deleted repository back: the archive is what is left.', 'cette forge ne ramène pas un dépôt supprimé : il reste l’archive.')), 'dim');
         if (archive) out(t('To read an archive again: git clone <file> <folder>', 'Pour rouvrir une archive : git clone <fichier> <dossier>'), 'dim');
       }
       out(done.length + '/' + todo.length + t(' deleted', ' supprimés'), done.length === todo.length ? 'ok' : 'warn');
@@ -1906,16 +1964,24 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await api.forgeStatus({}, { out });
     },
     async reposRemote(a, { out }) {
-      needStarter();
-      const fw = await forge.describe();
-      if (!fw.org) throw NO_ORG();
-      const listed = new Set(fleet.map(r => r.name));
-      const remote = (await forge.listRepos(fw)).filter(r => !r.archived || a.flags.all);
-      const missing = remote.filter(r => !listed.has(r.name));
-      out(fw.label + ' · ' + fw.org + ' : ' + remote.length + t(' repositories, ', ' dépôts, ') + missing.length + t(' not in repos.txt', ' absents de repos.txt'), 'head');
-      for (const r of missing) out(r.name.padEnd(32) + (r.private ? t('private', 'privé') : 'public') + (r.archived ? t(' · archived', ' · archivé') : ''), 'info');
-      post({ type: 'remote:repos', repos: missing, label: fw.label });
-      if (missing.length) out(t('Add one: corral repos add <name>', 'En ajouter un : corral repos add <nom>'), 'dim');
+      const w = needStarter();
+      const { main, all } = await knownForges();
+      if (!main?.org) throw NO_ORG();
+      // what the workspace already has, each at its own address
+      const known = new Set();
+      for (const r of fleet) { const o = await addressOf(path.join(w.workspace, r.name)); known.add(o ? placeOf(o.host, o.org) + '/' + o.repo.toLowerCase() : placeOf(main.host, main.org) + '/' + r.name.toLowerCase()); }
+      const groups = [];
+      for (const { fw, rows, error } of await listAll(all, main)) {
+        const first = fw === main;
+        if (error && first) throw Error(error);
+        const kept = rows.filter(r => !r.archived || a.flags.all);
+        const missing = kept.filter(r => !known.has(placeOf(fw.host, fw.org) + '/' + r.name.toLowerCase()));
+        out(fw.label + ' · ' + fw.host + '/' + fw.org + ' : ' + (error || kept.length + t(' repositories, ', ' dépôts, ') + missing.length + t(' not in repos.txt', ' absents de repos.txt')), error ? 'warn' : 'head');
+        for (const r of missing) out(r.name.padEnd(32) + (r.private ? t('private', 'privé') : 'public') + (r.archived ? t(' · archived', ' · archivé') : ''), 'info');
+        groups.push({ place: fw.host + '/' + fw.org, label: forgeName(fw, main), main: first, error: error || '', repos: missing });
+      }
+      post({ type: 'remote:repos', groups });
+      if (groups[0]?.repos.length) out(t('Add one: corral repos add <name>', 'En ajouter un : corral repos add <nom>'), 'dim');
     },
     /** The repositories of the forge, ticked into repos.txt. */
     async reposPick(_a, { out }) {

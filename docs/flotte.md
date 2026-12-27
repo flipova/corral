@@ -54,6 +54,8 @@ Removing a repository from `repos.txt` never deletes its clone. The starter fold
 
 The menu of a repository, the selection bar and the menu of the screen have **Delete…**; as a command, `corral repos delete`. A repository that `repos.txt` does not list is deleted from **From the forge**, on its line. Without a name, the list gathers the repositories of `repos.txt`, the clones of the computer and those of the forge, archived ones included. Your choice: the folder of this computer, the repository on the forge, or both.
 
+Each repository is deleted **where it lives**: the origin of its clone gives the forge and the organization; without a clone, it is the forge of `corral.env`. GitHub, GitLab, Gitea and Forgejo can be mixed in one deletion, each with its own token. **From the forge** also lists the other forges of the clones and of the work accounts. A whole address aims at one repository: `corral repos delete codeberg.org/acme/labs`. A refusal on one forge does not stop the others.
+
 1. **What would be lost is shown**: files not committed, commits that are only here, stashes, open pull requests, repositories of the fleet that still need it.
 2. **The name is typed again**: `<organization>/<repository>` for one, `delete <number>` for several.
 3. **The history is archived**, then read again: branches and tags in `.corral/out/backups/repos/<repository>-<date>.bundle`. An archive that fails stops the deletion of that repository. `git clone <file> <folder>` opens it again. `--no-archive` does without.

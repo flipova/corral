@@ -226,7 +226,7 @@ function createFleetForge(deps) {
         rows = await c.call('/users/' + where.org + '/repos?per_page=100&page=' + page);
       }
       if (!Array.isArray(rows) || !rows.length) break;
-      all.push(...rows.map(r => ({ name: r.name, private: !!r.private, archived: !!r.archived, url: r.html_url || r.web_url || '' })));
+      all.push(...rows.map(r => ({ name: r.name, private: !!r.private, archived: !!r.archived, url: r.html_url || r.web_url || '', ...(r.permissions?.admin === false ? { admin: false } : {}) })));
       if (rows.length < 100) break;
     }
     return all;

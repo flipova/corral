@@ -11,6 +11,7 @@ const removal = require('../core/removal.cjs');
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.dev', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const run = async (cwd, args) => git(cwd, ...args);
+let SECRETS = {};
 const there = p => fs.access(p).then(() => true, () => false);
 
 async function temp(t, name) { const d = await fs.mkdtemp(path.join(os.tmpdir(), name)); t.after(() => fs.rm(d, { recursive: true, force: true })); return d; }
@@ -38,7 +39,10 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
   Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.' + origins + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://' + host + '/acme/' });
   const calls = [];
   const alive = new Set(['one', 'two']);
+  const hook = {};
   globalThis.fetch = async (url, init) => {
+    const other = await hook.fetch?.(url, init);
+    if (other) return other;
     const route = decodeURIComponent(String(url)).replace(api, '');
     calls.push(init.method + ' ' + route);
     const answer = (status, body) => ({ ok: status < 400, status, headers: new Map(), text: async () => (body ? JSON.stringify(body) : '') });
@@ -57,13 +61,13 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
   const msgs = [];
   const view = { postMessage: async m => { msgs.push(m); return true; } };
   const { createHost } = require('../host.cjs');
-  const store = { ...context, secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} } };
+  const store = { ...context, secrets: { get: async k => SECRETS[k], store: async () => {}, delete: async () => {} } };
   const h = createHost(store, { engine: () => ({ status: async () => ({ files: [] }) }), ghPath: () => 'gh', gitPath: () => 'git', onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
   await h.handle(view, { type: 'fleet:refresh' });
   const say = async line => { msgs.length = 0; await h.handle(view, { type: 'term:run', line }); for (let i = 0; i < 100 && !msgs.some(m => m.type === 'term:out' && /supprimés|deleted|Rien|départ|corbeille ;/.test(m.text)) && !msgs.some(m => m.tone === 'bad'); i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); return msgs.filter(m => m.type === 'term:out').map(m => m.text).join('\n'); };
   const answer = v => { vscode.window.showInputBox = async () => v; };
   const archives = async () => (await fs.readdir(path.join(ws, '.corral', 'out', 'backups', 'repos')).catch(() => fs.readdir(path.join(st, '.corral', 'out', 'backups', 'repos')).catch(() => []))).sort();
-  return { ws, st, calls, alive, trash, asked, msgs, say, answer, archives, list: () => fs.readFile(path.join(st, 'repos.txt'), 'utf8') };
+  return { ws, st, refresh: () => h.handle(view, { type: 'fleet:refresh' }), hook, calls, alive, trash, asked, msgs, say, answer, archives, list: () => fs.readFile(path.join(st, 'repos.txt'), 'utf8') };
 }
 
 test('the folder says what exists nowhere else, and a bundle holds the whole history', async t => {
@@ -121,7 +125,7 @@ test('a repository that repos.txt does not list is deleted too, and leaves the l
   f.answer('acme/one');
   const said = await f.say('repos delete one');
   assert.deepEqual([...f.alive], ['two'], said);
-  assert.deepEqual(f.msgs.find(m => m.type === 'remote:gone')?.names, ['one']);
+  assert.deepEqual(f.msgs.find(m => m.type === 'remote:gone')?.ids, ['github.com/acme/one']);
   assert.equal(await f.list(), 'two\nthree\n');
 });
 
@@ -182,4 +186,90 @@ for (const [kind, host, api, route] of [['gitlab', 'gitlab.com', 'https://gitlab
 test('a renamed repository answers with a redirection: said, not followed', async () => {
   const forge = createFleetForge({ env: () => ({ CORRAL_ORG: 'acme', CORRAL_TOKEN: 'x' }), processEnv: {}, starterOrigin: async () => '', request: async () => { throw Object.assign(TypeError('fetch failed'), { cause: Error('unexpected redirect') }); } });
   await assert.rejects(async () => forge.repoFacts(await forge.describe(), 'old'), e => e.code === 'RENAMED');
+});
+
+/** `two` is a clone of Codeberg in a fleet of GitHub, where another `two` exists; GitLab is known by the clone `lab`. */
+async function threeForges(t, deny = '') {
+  const f = await fleet(t);
+  const root = path.dirname(f.ws);
+  const there2 = { 'codeberg.org/api/v1/repos/other': new Set(['two', 'old']), 'gitlab.com/api/v4/projects/team/sub': new Set(['lab', 'spare']) };
+  let k = 1;
+  for (const [host, org, n] of [['codeberg.org', 'other', 'two'], ['gitlab.com', 'team/sub', 'lab']]) {
+    const bare = path.join(root, host, org, n + '.git');
+    git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    if (n === 'lab') { git(f.ws, 'init', '-q', '-b', 'main', 'lab'); await fs.writeFile(path.join(f.ws, 'lab', 'a'), 'lab'); git(path.join(f.ws, 'lab'), 'add', '.'); git(path.join(f.ws, 'lab'), 'commit', '-qm', 'lab'); git(path.join(f.ws, 'lab'), 'remote', 'add', 'origin', bare); }
+    const d = path.join(f.ws, n);
+    git(d, 'push', '-q', bare, 'main');
+    git(d, 'remote', 'set-url', 'origin', 'https://' + host + '/' + org + '/' + n + '.git');
+    process.env['GIT_CONFIG_KEY_' + k] = 'url.' + path.join(root, host) + '/.insteadOf'; process.env['GIT_CONFIG_VALUE_' + k] = 'https://' + host + '/'; k++;
+  }
+  git(root, 'init', '-q', '--bare', path.join(root, 'codeberg.org', 'other', 'old.git'));
+  await f.refresh();
+  process.env.GIT_CONFIG_COUNT = String(k);
+  const tokens = [];
+  f.hook.fetch = async (url, init) => {
+    const u = decodeURIComponent(String(url)).replace('https://', '').replace(/\?.*/, '');
+    const answer = (status, body) => ({ ok: status < 400, status, headers: new Map(), text: async () => (body ? JSON.stringify(body) : '') });
+    tokens.push([u.split('/')[0], JSON.stringify(init.headers)]);
+    const at = Object.keys(there2).find(b => u.startsWith(b + '/'));
+    if (at) {
+      const n = u.slice(at.length + 1);
+      if (n.includes('/')) return answer(200, []);
+      if (!there2[at].has(n)) return answer(404, {});
+      if (init.method === 'DELETE') { if (at.startsWith(deny || '-')) return answer(403, {}); there2[at].delete(n); return answer(204); }
+      return answer(200, { name: n, path: n, private: true, visibility: 'private', ...(at.startsWith('codeberg') ? { permissions: { admin: true } } : {}) });
+    }
+    if (/codeberg.org.*\/orgs\/other\/repos$/.test(u)) return answer(200, [...there2['codeberg.org/api/v1/repos/other']].map(name => ({ name, private: true })));
+    if (/gitlab.com.*\/groups\/team\/sub\/projects$/.test(u)) return answer(200, [...there2['gitlab.com/api/v4/projects/team/sub']].map(name => ({ name, path: name, visibility: 'private' })));
+    if (/api.github.com\/orgs\/acme\/repos$/.test(u)) return answer(200, ['one', 'two', 'far'].map(name => ({ name, private: true })));
+    return undefined;
+  };
+  f.away = there2; f.tokens = tokens;
+  return f;
+}
+const TOKENS = { 'corral:forge-token:codeberg.org': 'cb', 'corral:forge-token:gitlab.com': 'gl' };
+
+test('a clone is deleted where it comes from, never the repository of the same name on the forge of the fleet', async t => {
+  t.after(() => { SECRETS = {}; }); SECRETS = TOKENS;
+  const f = await threeForges(t);
+  await fs.writeFile(path.join(f.st, 'repos.deps.txt'), 'one\ntwo\nthree\n');
+  f.answer('other/two');
+  const said = await f.say('repos delete two --local --remote');
+  assert.deepEqual([...f.away['codeberg.org/api/v1/repos/other']], ['old'], said);
+  assert.ok(f.alive.has('two'), 'the one of GitHub is another repository');
+  assert.ok(!f.tokens.some(([host, h]) => host !== 'api.github.com' && /Bearer x/.test(h)), 'the token of a forge stays with it');
+});
+
+test('several forges in one go: GitHub, Forgejo and GitLab; a refusal on one does not stop the others', async t => {
+  t.after(() => { SECRETS = {}; }); SECRETS = TOKENS;
+  const f = await threeForges(t, 'codeberg');
+  await fs.writeFile(path.join(f.st, 'repos.deps.txt'), 'one\ntwo\nthree\n');
+  f.answer('supprimer 3');
+  const said = await f.say('repos delete one two lab --local --remote');
+  assert.ok(!f.alive.has('one'), said);
+  assert.deepEqual([...f.away['gitlab.com/api/v4/projects/team/sub']], ['spare'], said);
+  assert.equal(f.away['codeberg.org/api/v1/repos/other'].size, 2);
+  assert.deepEqual(f.trash.map(x => x[0]).sort(), ['lab', 'one'], 'the folder of the refused one stays');
+});
+
+test('a whole address reaches a repository that has no clone, and leaves a folder of the same name alone', async t => {
+  t.after(() => { SECRETS = {}; }); SECRETS = TOKENS;
+  const f = await threeForges(t);
+  f.answer('other/old');
+  await f.say('repos delete https://codeberg.org/other/old');
+  assert.deepEqual([...f.away['codeberg.org/api/v1/repos/other']], ['two']);
+  f.answer('acme/two');
+  const said = await f.say('repos delete github.com/acme/two --remote');
+  assert.ok(!f.alive.has('two'), said);
+  assert.ok(await there(path.join(f.ws, 'two', 'a.txt')), 'its folder is the one of Codeberg');
+  assert.match(await f.list(), /^two$/m);
+});
+
+test('the list of the forges: each at its place, what is cloned left out', async t => {
+  t.after(() => { SECRETS = {}; }); SECRETS = TOKENS;
+  const f = await threeForges(t);
+  await f.say('repos remote');
+  for (let i = 0; i < 60 && !f.msgs.some(m => m.type === 'remote:repos'); i++) await new Promise(r => setTimeout(r, 50));
+  const groups = f.msgs.find(m => m.type === 'remote:repos').groups.map(g => [g.place, g.main, g.repos.map(r => r.name)]);
+  assert.deepEqual(groups, [['github.com/acme', true, ['two', 'far']], ['codeberg.org/other', false, ['old']], ['gitlab.com/team/sub', false, ['lab', 'spare']]]);
 });
