@@ -1073,7 +1073,7 @@
     const stage = model.stages[at.stage];
     const area = at.area || 'lane';
     const present = new Set(Object.keys({ ...stage.steps, ...(at.lane ? stage.lanes?.[at.lane]?.steps : {}) }));
-    const choices = (g.steps || []).filter(x => !present.has(x.id) && (area === 'security' ? x.stage === 'security' : area === 'docs' ? x.id === 'docs' : at.stage === 0 && !at.lane ? x.stage !== 'deliver' || !present.has('deliver') : x.stage === 'verify' || x.id === 'deliver'));
+    const choices = (g.steps || []).filter(x => !present.has(x.id) && (area === 'security' ? x.stage === 'security' : ['docs', 'train'].includes(area) ? x.id === area : at.stage === 0 && !at.lane ? x.stage !== 'deliver' || !present.has('deliver') : x.stage === 'verify' || x.id === 'deliver'));
     const pickStep = h('select', { class: 'input', id: 'gv-add' }, ...choices.map(x => h('option', { value: x.id }, x.id + ' · ' + x.label)));
     const lanes = stage.lanes ? Object.keys(stage.lanes) : [];
     return h('div', { class: 'stack sm' },
@@ -1083,7 +1083,7 @@
         const lib = (g.libs || []).find(l => l.step === id);
         const step = meta.proposeUse || lib ? { use: meta.proposeUse || 'ci/lib/' + lib.id } : { run: '' };
         const own = at.lane && (meta.stage === 'verify' || id === 'deliver') ? 'lane' : 'stage';
-        const prefix = area === 'security' ? 'security/' : area === 'docs' ? 'docs/' : gr.id + '/';
+        const prefix = ['security', 'docs', 'train'].includes(meta.stage) ? meta.stage + '/' : gr.id + '/';
         graphChange(g, m => { ownSteps(m, { ...at, own }, own)[id] = step; }, prefix + id);
       }, { icon: 'plus', small: true, kind: 'primary' }) : null,
       area === 'lane' ? h('div', { class: 'stack sm' },
@@ -1419,6 +1419,8 @@
   const safeRegex = p => { try { return new RegExp(p); } catch { return undefined; } };
   async function tableAction(tv, a, ids) {
     const key = callKey(a, ids);
+    // back: the graph the table came from is still there, shown at once as it was left
+    if (a.back && S.graph?.source === tv.source) { S.table = null; render(); return; }
     if (calling(tv, key) || (tv.selectionScope === 'visible' && tv.busy)) return;
     let more = {};
     if (a.fields?.length) {
@@ -1430,6 +1432,7 @@
     const callId = begin(tv, key); render();
     post('plugin:call', { id: tv.source, command: a.command, callId, args: { repo: tv.repo, ...(a.args || {}), ...(ids ? { ids: ids.join(',') } : {}), ...more } });
   }
+  const newGraph = (v, source) => ({ ...v, source, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] });
   // A table can ask to be read again: `every` seconds (30 at least), with the command of `again`, while its tab is in
   // view and nobody is choosing or typing in it. Hidden, it stops; shown again, it reads at once when it is late.
   const again = () => {
@@ -2078,7 +2081,7 @@
       case 'solo': {
         S.solo = { id: m.id, command: m.command, title: m.title };
         const v = m.value?.view;
-        if (v?.kind === 'graph') S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] };
+        if (v?.kind === 'graph') S.graph = newGraph(v, m.id);
         else if (v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
         document.title = m.title;
         render();
@@ -2145,8 +2148,10 @@
               if (!tableKeepsState(old, v)) { const body = document.querySelector('.tv-body'); if (body) body.scrollTop = 0; }
               S.table = nextTable(old, v, m.id);
             }
-            if (m.error || v?.kind !== 'graph' || g?.source !== m.id || v.repo !== g.repo) { render(); break; }
+            if (m.error || v?.kind !== 'graph') { render(); break; }
             S.table = null;
+            // back to a graph that is not the one behind (the table was opened by itself, or from another repository)
+            if (g?.source !== m.id || v.repo !== g.repo) { S.graph = newGraph(v, m.id); render(); break; }
           } else {
             settle(g, m);
             if (!m.error && v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
@@ -2159,7 +2164,7 @@
           break;
         }
         S.pluginResult = m;
-        if (v?.kind === 'graph') { S.graph = { ...v, source: m.id, base: v.pos || {}, pos: { ...(v.pos || {}) }, zoom: 1, pan: [24, 24], pick: null, undo: [] }; render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set() }; render(); } else if (S.screen === 'plugins') render();
+        if (v?.kind === 'graph') { S.table = null; S.graph = newGraph(v, m.id); render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set() }; render(); } else if (S.screen === 'plugins') render();
         break;
       }
       case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;

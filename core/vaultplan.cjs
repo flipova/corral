@@ -19,17 +19,25 @@
 
 const environments = require('./environments.cjs');
 
-const REF = /\$\{\{[^}]*?\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g;
+const REF = /\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g;
+/** Every key of every expression: one may read several (`vars.A || vars.B`). */
+const refsIn = text => [...String(text).matchAll(/\$\{\{([^}]*)/g)].flatMap(m => [...m[1].matchAll(REF)]);
 // an `if:` is an expression without ${{ }}
 const IF = /^\s*(?:- )?if:\s*(?!.*\$\{\{)(.+)$/;
 /** The settings of the pipeline itself: optional, set on the forge when wanted, so never said to be missing from the vault. */
-const OPTIONAL = /^(CORRAL_(RUNS_ON|PAGES_BRANCH|REGISTRY|KEEP_VERSIONS|UPDATE_TAGS|REVERIFY_TAGS|APPLY_FIXES)|REGISTRY_(USER|TOKEN))$/;
+const OPTIONAL = /^(CORRAL_(RUNS_ON|TRAIN_RUNS_ON|PAGES_BRANCH|REGISTRY|KEEP_VERSIONS|UPDATE_TAGS|REVERIFY_TAGS|APPLY_FIXES)|REGISTRY_(USER|TOKEN))$/;
 
 // `(secrets[format('X__{0}', …)] || secrets.X)` and `(secrets.X__STAGING || secrets.X)` are one reference: X
 const plainRefs = line => line.replace(/\b(?:secrets|vars)(?:\[format\('+[A-Z][A-Z0-9_]*__\{0\}'+,[^\]]*\]|\.[A-Z][A-Z0-9_]*__[A-Z0-9_]+) \|\| /g, '');
 const scopedKey = (key, environment) => (environment ? key + environments.suffix(environment) : key);
 /** { key, environment } of a name as it is kept on Gitea and Forgejo. */
 const unscoped = name => { const environment = Object.values(environments.onForge()).find(e => name.length > environments.suffix(e).length && name.endsWith(environments.suffix(e))); return environment ? { key: name.slice(0, -environments.suffix(environment).length), environment } : { key: name, environment: '' }; };
+/**
+ * The lines of a job, each with `early`: what the forge reads to choose the machine and to start the job, before its
+ * environment is open. A key of the environment is empty there (`runs-on: ${{ fromJSON(vars.RUNS_ON) }}`).
+ */
+const EARLY = /^ {4}(runs-on|if|strategy|concurrency|environment|timeout-minutes|continue-on-error|name):/;
+function placed(lines) { let early = false; return lines.map(text => { if (/^ {4}[\w-]+:/.test(text)) early = EARLY.test(text); return { text, early }; }); }
 
 /** The secrets and variables the workflows read: { name: { kind, inEnvJob, outsideEnvJob } }, and those of dependabot.yml. */
 function refsOf({ workflows = [], dependabot = '' } = {}) {
@@ -47,12 +55,12 @@ function refsOf({ workflows = [], dependabot = '' } = {}) {
       if (job && inJobs) { job.lines.push(line); if (/^ {4}environment:/.test(line) || /\b(?:secrets|vars)\[format\('+[A-Z][A-Z0-9_]*__\{0\}/.test(line) || own.test(line)) job.env = true; continue; }
       jobs.push({ lines: [line], env: false });
     }
-    for (const j of jobs) for (const l of j.lines) for (const m of [...plainRefs(l).matchAll(REF), ...(IF.exec(l)?.[1] || '').matchAll(/\b(secrets|vars)\.([A-Z][A-Z0-9_]*)/g)]) {
+    for (const j of jobs) for (const l of placed(j.lines)) for (const m of [...refsIn(plainRefs(l.text)), ...(IF.exec(l.text)?.[1] || '').matchAll(REF)]) {
       const u = used[m[2]] ||= { kind: m[1] === 'secrets' ? 'secret' : 'variable', inEnvJob: false, outsideEnvJob: false, dependabot: false };
-      if (j.env) u.inEnvJob = true; else u.outsideEnvJob = true;
+      if (j.env && !l.early) u.inEnvJob = true; else u.outsideEnvJob = true;
     }
   }
-  for (const m of String(dependabot || '').matchAll(REF)) {
+  for (const m of refsIn(dependabot || '')) {
     const u = used[m[2]] ||= { kind: 'secret', inEnvJob: false, outsideEnvJob: false, dependabot: false };
     u.dependabot = true;
   }

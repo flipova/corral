@@ -15,6 +15,7 @@ run-name: >-
   && format('pull_request · {0} <- {1}', github.base_ref, github.head_ref)
   || github.event_name == 'workflow_dispatch' && inputs.release != 'checks only' && !startsWith(github.ref, 'refs/tags/')
   && format('new version · {0} · {1}', inputs.release, inputs.channel)
+@TRAIN_NAME@
   || format('{0} · {1}', github.event_name, github.ref_name) }}
 on:
   pull_request:
@@ -38,13 +39,14 @@ on:
         description: "Exact version instead (1.4.0, 2.0.0-rc.1): empty to compute it"
         type: string
         default: ""
+@TRAIN_INPUTS@
 
 permissions:
   contents: read
 
 concurrency:
-  group: pipeline-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: pipeline-${{ github.ref }}@TRAIN_GROUP@
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/')@TRAIN_KEEP@ }}
 
 jobs:
   # Run workflow with a new version: the next version of the series of tags, tagged on this commit, then this
@@ -248,6 +250,7 @@ jobs:
           fi
 
 @DOCS@
+@TRAIN@
   summary:
     name: summary
     if: always()

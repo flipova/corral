@@ -1,0 +1,55 @@
+name: hf-publish
+description: 'Publishes a folder on the Hugging Face Hub (a model, a dataset or a space) and tags it with the released version. A tag already published is never changed.'
+inputs:
+  folder:
+    description: 'The folder to publish'
+    default: ''
+  repository:
+    description: 'owner/name on the Hub'
+    default: ''
+  type:
+    description: 'model, dataset or space'
+    default: 'model'
+  public:
+    description: 'true or false'
+    default: 'false'
+  tag:
+    description: 'The tag of this version (empty - v followed by the released version); a published tag never changes'
+    default: ''
+  hf-token:
+    description: 'The token of Hugging Face, allowed to write there'
+    default: ''
+  version:
+    description: 'huggingface-hub'
+    default: '1.0.0'
+runs:
+  using: composite
+  steps:
+    - name: Publish on the Hub
+      shell: bash
+      env:
+        HP_FOLDER: ${{ inputs.folder }}
+        HP_REPO: ${{ inputs.repository }}
+        HP_TYPE: ${{ inputs.type }}
+        HP_PUBLIC: ${{ inputs.public }}
+        HP_TAG: ${{ inputs.tag }}
+        HP_TOKEN: ${{ inputs.hf-token }}
+        HP_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        [ -n "$HP_TOKEN" ] || { echo "::error::HF_TOKEN is missing: the token of Hugging Face (vault, then Publish)"; exit 1; }
+        [ -d "$HP_FOLDER" ] || { echo "::error::the folder $HP_FOLDER does not exist"; exit 1; }
+        export HP_TAG="${HP_TAG:-${RELEASE_VERSION:+v$RELEASE_VERSION}}" HF_TOKEN="$HP_TOKEN"
+        d="$(mktemp -d)"; python3 -m venv "$d" && "$d/bin/pip" install --quiet "huggingface-hub>=$HP_VERSION"
+        "$d/bin/python" - <<'PY'
+        import os, sys
+        from huggingface_hub import HfApi
+        api, repo, kind, tag = HfApi(), os.environ['HP_REPO'], os.environ['HP_TYPE'], os.environ['HP_TAG']
+        api.create_repo(repo, repo_type=kind, private=os.environ['HP_PUBLIC'] != 'true', exist_ok=True, **({'space_sdk': 'static'} if kind == 'space' else {}))
+        if tag and tag in {t.name for t in api.list_repo_refs(repo, repo_type=kind).tags}:
+            sys.exit(f'{repo} {tag} is already published and never changes: another version')
+        done = api.upload_folder(repo_id=repo, repo_type=kind, folder_path=os.environ['HP_FOLDER'], commit_message=tag or 'update')
+        if tag:
+            api.create_tag(repo, tag=tag, revision=done.oid, repo_type=kind)
+        print(f'published: https://huggingface.co/{"" if kind == "model" else kind + "s/"}{repo} {tag}')
+        PY

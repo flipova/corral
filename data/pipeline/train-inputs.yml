@@ -1,0 +1,18 @@
+      train:
+        description: "Train a model instead: its name (empty: no training)"
+        type: string
+        default: ""
+      where:
+        description: "Training: this runner, your server, Google Colab or Kaggle"
+        type: choice
+        options: ["runner", "server", "colab", "kaggle"]
+        default: "runner"
+      minutes:
+        description: "Training: minutes of learning (empty: all of it)"
+        type: string
+        default: ""
+      publish:
+        description: "Training: publish the model"
+        type: choice
+        options: ["no", "private", "public"]
+        default: "no"

@@ -136,8 +136,8 @@ function parseTracks(doc, problems, v2) {
             if (k !== 'steps')
                 problems.push(`tracks.${name}.${k}: unknown key (steps)`);
         for (const id of Object.keys(tr.steps))
-            if (STEPS.find((x) => x.id === id)?.stage === 'security' || id === 'docs')
-                problems.push(`tracks.${name}.${id}: the security and docs steps run once for the repository, declare them in the top-level steps`);
+            if (STEPS.find((x) => x.id === id)?.stage === 'security' || ['docs', 'train'].includes(id))
+                problems.push(`tracks.${name}.${id}: the security, docs and train steps run once for the repository, declare them in the top-level steps`);
         checkSteps(tr.steps, problems, name);
         out[name] = { steps: tr.steps };
     }
@@ -173,7 +173,7 @@ export function allSteps(contract) {
 }
 /**
  * Version 3: `tracks` is the top level and ordered: each track runs after the previous one, with its own `steps` (deliver required),
- * and may run `parallel` lanes side by side (each lane overrides some of the track's steps). The security and docs steps run once for
+ * and may run `parallel` lanes side by side (each lane overrides some of the track's steps). The security, docs and train steps run once for
  * the repository: they belong to the first track. The other top-level keys are those of version 2.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted YAML
@@ -205,8 +205,8 @@ function parseV3(doc, text, loose = false) {
             checkSteps(tr.steps, problems, name);
             if (i > 0)
                 for (const id of Object.keys(tr.steps))
-                    if (STEPS.find((x) => x.id === id)?.stage === 'security' || id === 'docs')
-                        problems.push(`tracks.${name}.${id}: the security and docs steps run once for the repository: declare them in the first track`);
+                    if (STEPS.find((x) => x.id === id)?.stage === 'security' || ['docs', 'train'].includes(id))
+                        problems.push(`tracks.${name}.${id}: the security, docs and train steps run once for the repository: declare them in the first track`);
             let lanes;
             if (tr.parallel !== undefined) {
                 const p = tr.parallel;
@@ -224,8 +224,8 @@ function parseV3(doc, text, loose = false) {
                             continue;
                         }
                         for (const id of Object.keys(l.steps))
-                            if (STEPS.find((x) => x.id === id)?.stage === 'security' || id === 'docs')
-                                problems.push(`tracks.${name}.parallel.${lane}.${id}: the security and docs steps run once, in the first track`);
+                            if (STEPS.find((x) => x.id === id)?.stage === 'security' || ['docs', 'train'].includes(id))
+                                problems.push(`tracks.${name}.parallel.${lane}.${id}: the security, docs and train steps run once, in the first track`);
                         checkSteps(l.steps, problems, `${name}.parallel.${lane}`);
                         lanes[lane] = { steps: l.steps };
                     }
@@ -479,7 +479,7 @@ export function contractSchema() {
             { key: 'gather', value: 'true or false', what: 'With a few runners of your own: the integrity, the checks and the security steps follow one another in one job, on the same machine, instead of one job each going back to the queue. The summary has its job on a tag only. GitHub; default: false.' },
             { key: 'runtimes', value: 'list of 1 to 6 runtime versions, like [22, 24]', what: 'The versions of the language runtime the verify job runs on (one job per version). Default: the model’s own matrix. Set it to what your dependencies really support, for example the versions of the `engines` field.' },
             { key: 'dependencies', value: 'mapping { branch: <name> }', what: 'An intermediary branch for dependency updates (Dependabot). Its pull requests go to that branch instead of the default one, where the verify job is ADVISORY (a failure does not block them), so an update is never stuck on its own incompatibility. A pull request from that branch to the default branch then runs the whole blocking pipeline, repair-by-`fix` included: and is where an incompatibility is corrected before it can reach production. `corral work deps` keeps the branch and that pull request in order.' },
-            { key: 'tracks', required: true, value: 'ordered mapping track name → { steps, parallel? } (1 to 6 tracks)', what: 'The pipeline in its order: each track runs after the previous one (its own verify and deliver jobs), with its `steps`, one entry per step, a step left out is not run, and its `deliver` (required: a sub-workflow, a command, or skip, which deploys nothing). One track is the plain pipeline. The security and docs steps run once for the repository: they go in the first track.' },
+            { key: 'tracks', required: true, value: 'ordered mapping track name → { steps, parallel? } (1 to 6 tracks)', what: 'The pipeline in its order: each track runs after the previous one (its own verify and deliver jobs), with its `steps`, one entry per step, a step left out is not run, and its `deliver` (required: a sub-workflow, a command, or skip, which deploys nothing). One track is the plain pipeline. The security, docs and train steps run once for the repository: they go in the first track.' },
             { key: 'tracks.<name>.parallel', value: 'mapping lane → { steps } (2 to 6 lanes)', what: 'Lanes that run side by side inside one track (a Docker image and a static site, say): each lane lists only the steps that differ from the track\u2019s; its jobs become a matrix over the lanes.' },
         ],
         steps: STEPS.map((x) => ({ id: x.id, stage: x.stage, label: x.label, blocking: x.blocking })),
@@ -500,7 +500,7 @@ export function contractSchema() {
             { key: 'blocking', value: 'true | false', what: `A failing step stops the pipeline (default true; false for ${STEPS.filter((x) => !x.blocking).map((x) => x.id).join(', ')}).` },
         ],
         rules: [
-            'A step name must be one of the steps above; any other key is refused. `access`, `workflows`, `db`, `codegen`, `codeql`, `deps`, `vulns`, `deliver` and `docs` are optional: they are never proposed, and exist only when declared (corral ci add <name>).',
+            'A step name must be one of the steps above; any other key is refused. `access`, `workflows`, `db`, `codegen`, `codeql`, `deps`, `vulns`, `deliver`, `docs` and `train` are optional: they are never proposed, and exist only when declared (corral ci add <name>).',
             '`deliver` replaces the model’s publication (npm publish --provenance --access public): use it for a private package, another registry or a deployment. It works on every forge. `deliver: { skip: "not published (documentation site)" }` declares that the project is not published to any registry (npm, PyPI, crates…): the job publishes nothing, the release does not look for the package on a registry, and the tag and the GitHub release are the delivery.',
             'Untrusted GitHub expressions (event data, branch name, actor, inputs) are refused in run and args: pass them through env.',
             'The commands are written into .github/workflows/release.yml (or .gitlab-ci.yml); after editing, run corral ci sync, otherwise the pipeline’s integrity check and `corral release doctor` report the difference.',
@@ -680,6 +680,10 @@ const withRepair = (id, s, base) => (s.fix !== undefined ? repairScript(id, base
 const active = (contract, id) => Boolean(contract.steps[id]) && contract.steps[id].skip === undefined;
 /** True when the contract runs at least one security step (then the pipeline has a security job). */
 export const hasDocs = (contract) => active(contract, 'docs');
+export const hasTrain = (contract) => active(contract, 'train');
+export const renderTrainStep = (contract) => [...(active(contract, 'access') ? renderStep('access', contract.steps.access) : []), ...renderStep('train', contract.steps.train)].join('\n');
+/** The hours of the training job: `hours` of its sub-workflow, six by default (the most the machines of GitHub give). */
+export const trainHours = (contract) => Math.min(120, Math.max(1, Math.ceil(Number(contract.steps.train?.with?.hours) || 6)));
 /** The docs job installs the site's dependencies on its own runner: when the contract declares `access`, it authenticates first, as the verify job does. */
 export const renderDocsStep = (contract) => [...(active(contract, 'access') ? renderStep('access', contract.steps.access) : []), ...renderStep('docs', contract.steps.docs)].join('\n');
 export const hasSecurity = (contract) => STEPS.some((s) => s.stage === 'security' && active(contract, s.id));
@@ -777,6 +781,7 @@ export function renderVerifyStepsGitlab(contract) {
 }
 export const renderDeliverGitlab = (contract) => (active(contract, 'deliver') ? renderStepGitlab('deliver', contract.steps.deliver).join('\n') : '');
 export const renderProtectGitlab = (contract) => (active(contract, 'protect') ? renderStepGitlab('protect', contract.steps.protect).join('\n') : '');
+export const renderTrainStepGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('train', contract.steps.train)].join('\n');
 export const renderDocsStepGitlab = (contract) => [...(active(contract, 'access') ? renderStepGitlab('access', contract.steps.access) : []), ...renderStepGitlab('docs', contract.steps.docs)].join('\n');
 /** The ids of the sub-workflows a GitLab pipeline must `include` (all the steps that use one). */
 export const gitlabIncludes = (contract) => [...new Set(legsOfAll(contract).flatMap((st) => Object.values(st)).filter((s) => s?.use !== undefined).map((s) => libName(s.use)))]

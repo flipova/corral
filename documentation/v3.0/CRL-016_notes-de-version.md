@@ -8,6 +8,9 @@
 - **Où va chaque clé du coffre** : une seule place, décidée par qui la lit, dans les mots de chaque forge. Elle ne bouge plus quand une valeur change, deux valeurs pour une place sont demandées au lieu de s'écraser, et Publier retire les copies oubliées. Vos choix sont gardés dans `corral.vault-places.json`. *Coffre et forge* 3.0 a une ligne par clé.
 - **Autant d'environnements qu'il en faut** : `CORRAL_ENVIRONMENTS=dev, qa, staging, eu=production-eu, prod` (Coffre ▸ ⋮ ▸ Environnements…). Chaque écran, commande et plugin du coffre suit la liste. Sans elle, rien ne change.
 - **Clés d'organisation** sur chaque forge (le groupe sur GitLab) : choisies pour une clé, pour tous les dépôts qui la partagent. Sur GitHub, choisie avant le plan payant, la clé reste au dépôt et se déplace d'elle-même le jour où le plan le permet.
+- **Entraîner un modèle** dans le pipeline (`ci/lib/model-train`, étape `train`) : sur un runner, un serveur à vous, Google Colab ou Kaggle, choisi à chaque lancement. Le plugin *models* lance les entraînements et connecte chaque endroit en un clic. `ci/lib/hf-publish` publie sur Hugging Face.
+- **Ce qui choisit la machine d'un job** (`runs-on`, `if`) est lu avant son environnement : une telle clé va maintenant au dépôt, là où la forge la lit.
+- **Back to the flow** revient au graphe, tel qu'il était.
 - **GitLab** : une valeur commune à tous les environnements va dans la portée `*`, comme annoncé, et non plus dans chacune.
 - **Publier** ne propose plus de tout mettre dans le dépôt ou dans l'environnement : c'est ce qui les mélangeait. La place se choisit clé par clé.
 - **Supprimer un dépôt** sans en avoir le droit : une fenêtre donne la commande `gh auth refresh` et la lance.

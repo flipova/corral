@@ -17,6 +17,7 @@ import { CHANNELS } from './ci/steps.mjs';
 import { WORKFLOW_FILE, enterprisePipeline, giteaPipeline, isGithubCom, kindOverrides } from './pipeline-forges.mjs';
 import { gather } from './pipeline-gather.mjs';
 import { STEPS, deliverSummary, flatten, renderStep, trackContract, trackNames } from './ci-contract.mjs';
+import { hasTrain, renderTrainStep, renderTrainStepGitlab, trainHours } from './ci-contract.mjs';
 import { renderDeliverGitlab, renderDocsStepGitlab, renderProtectGitlab, gitlabIncludes, hasSecurity, renderBuild, renderBuildGitlab, hasDocs, renderDeliver, renderDocsStep, deliverEnvironment, renderInstall, renderInstallGitlab, renderSecurityJobsGitlab, renderSecuritySteps, renderVerifySteps, renderVerifyStepsGitlab } from './ci-contract.mjs';
 export const PIPELINE_VERSION = 4;
 export const PIPELINE_FILE = '.github/workflows/release.yml';
@@ -86,8 +87,8 @@ function body(kind0, contract0 = null, where = {}) {
     // a security sub-workflow may ask its job for more token permissions (meta.permissions: codeql reads its own API with security-events: read)
     const securityPermissions = contract && secured ? [...new Set(STEPS.filter((x) => x.stage === 'security').flatMap(({ id }) => { const use = contract.steps[id]?.use; return use && contract.steps[id].skip === undefined ? (libMeta(String(use).replace(/^ci\/lib\//, ''))?.permissions ?? []) : []; }))] : [];
     const security = contract ? (secured ? read('security-contract.yml').replace('@SECURITY_PERMISSIONS@', securityPermissions.map((x) => `\n      ${x}`).join('')).replace('@SECURITY_STEPS@', renderSecuritySteps(contract)) : '') : (lang ? read('security.yml').replace('@LANG@', lang) : '');
-    const docs = contract && hasDocs(contract);
-    const needs = ['integrity', 'verify', ...(secured ? ['security'] : []), 'deliver', ...(docs ? ['docs', 'pages'] : [])];
+    const docs = contract && hasDocs(contract), train = contract && hasTrain(contract);
+    const needs = ['integrity', 'verify', ...(secured ? ['security'] : []), 'deliver', ...(docs ? ['docs', 'pages'] : []), ...(train ? ['train'] : [])];
     // a delivery declared in the contract replaces the kind's own; a sub-workflow may ask the job for more token permissions (meta.permissions)
     // a delivery that publishes built files (Cloudflare Pages) on a kind whose deliver job builds nothing: install and build first
     // the protect step (obfuscation) runs on what is published: after that build, right before the delivery
@@ -108,6 +109,10 @@ function body(kind0, contract0 = null, where = {}) {
         SECURITY: security.replace(/\n+$/, '') + (security ? '\n' : ''), VERIFY_NAME: (k.verify_name ?? '') + (tracks.length ? ' · ${{ matrix.track }}' : ''), VERIFY_STRATEGY: withTracks(runtimesOf(k.verify_strategy ?? '', contract), tracks, false), VERIFY_CONTAINER: githubJobBlock(contract, 'verify'), DELIVER_CONTAINER: lines_(withTracks('', tracks, true), githubJobBlock(contract, 'deliver')), SETUP: use.setup, INTEGRITY_CI: contract ? read('integrity-ci.yml').replace(/\n+$/, '') : '',
         VERIFY: contract ? (tracks.length ? verifyByTrack(contract, tracks) : renderVerifySteps(contract)) : (k.verify ?? ''), DELIVER_NEEDS: secured ? 'security' : 'verify', DELIVER_PERMISSIONS: permissions, DELIVER_SETUP: use.deliverSetup,
         DOCS: docs ? read('docs-contract.yml').replace('@DOCS_STEP@', renderDocsStep(contract)).replace(/\n+$/, '') + '\n\n' : '',
+        TRAIN: train ? read('train-contract.yml').replace('@TRAIN_TIMEOUT@', () => String(trainHours(contract) * 60)).replace('@TRAIN_SETUP@\n', () => (k.toolchain ?? k.setup ? `${String(k.toolchain ?? k.setup).replace(/\n+$/, '')}\n` : '')).replace('@TRAIN_STEP@', () => renderTrainStep(contract)).replace(/\n+$/, '') + '\n\n' : '',
+        TRAIN_INPUTS: train ? read('train-inputs.yml') : '', TRAIN_NAME: train ? "  || github.event_name == 'workflow_dispatch' && inputs.train && format('train · {0} · {1}', inputs.train, inputs.where)" : '',
+        // a second run on the branch must not stop a training of several hours
+        TRAIN_GROUP: train ? "${{ inputs.train && format('-train-{0}', inputs.train) }}" : '', TRAIN_KEEP: train ? ' && !inputs.train' : '',
         DELIVER_ENVIRONMENT: denv.value, DELIVER_NAME: denv.expression ? `"deliver (\${{ ${denv.expression} }})${tracks.length ? ' · ${{ matrix.track }}' : ''}"` : `deliver (${denv.value})${tracks.length ? ' · ${{ matrix.track }}' : ''}`,
         PR_BRANCHES: contract?.dependencies ? `main, ${contract.dependencies.branch}` : 'main',
         // a step that repairs itself (fix:) pushes its repair to corral/fix/<branch> and opens a pull request
@@ -228,6 +233,8 @@ function composeStages(kind, c, where) {
             out.push(...setNeeds(lines, verifies));
         else if (name === 'pages')
             out.push(...setNeeds(lines, ['docs', delivers[delivers.length - 1]]));
+        else if (name === 'train')
+            out.push(...setNeeds(lines, ['integrity', ...verifies]));
         else if (name === 'summary')
             out.push(...lines.map((l) => (/^ {4}needs: \[/.test(l) ? l.replace(/\bverify\b/, verifies.join(', ')).replace(/\bdeliver\b/, delivers.join(', ')) : l)));
         else
@@ -330,7 +337,7 @@ function gitlabBody(kind0, contract = null) {
     const delivery = contract ? renderDeliverGitlab(contract) : '';
     const denv = deliverEnvironment(contract);
     const channelEnvs = denv.expression ? CHANNELS.filter((x) => x !== 'latest').map((ch) => [ch, contract.environments[ch] ?? contract.environments.latest ?? 'production']) : [];
-    const docs = contract && hasDocs(contract);
+    const docs = contract && hasDocs(contract), train = contract && hasTrain(contract);
     const runtime = contract?.runtimes?.length ? { node: ['NODE', 'node'], python: ['PYTHON', 'python'], go: ['GO', 'golang'], rust: ['RUST', 'rust'] }[kind] : null;
     const sec = contract ? renderSecurityJobsGitlab(contract) : { jobs: '', names: [] };
     const includes = contract ? gitlabIncludes(contract) : [];
@@ -353,6 +360,7 @@ function gitlabBody(kind0, contract = null) {
         TAG_ENVIRONMENTS: channelEnvs.length ? [...channelEnvs.map(([ch, e]) => `    - if: $CI_COMMIT_TAG =~ /-${ch}/\n      variables:\n        CORRAL_ENVIRONMENT: ${e}`), `    - if: $CI_COMMIT_TAG\n      variables:\n        CORRAL_ENVIRONMENT: ${contract.environments.latest ?? 'production'}`].join('\n') : '    - if: $CI_COMMIT_TAG',
         ENVIRONMENT: channelEnvs.length ? '$CORRAL_ENVIRONMENT' : denv.value,
         DOCS_JOBS: docs ? glRead('docs.yml').replace('@DOCS_STEP@', renderDocsStepGitlab(contract)).replace(/\n+$/, '') : '',
+        TRAIN_JOB: train ? glRead('train.yml').replace('@TRAIN_NEEDS@', 'verify').replace('@TRAIN_IMAGE@', () => contract?.image?.verify ?? k.image ?? 'python:3.12-bookworm').replace('@TRAIN_HOURS@', () => String(trainHours(contract))).replace('@TRAIN_STEP@', () => renderTrainStepGitlab(contract)).replace(/\n+$/, '') : '',
         DELIVER_EXTRA: jobKeys(pagesDelivery ? '' : k.deliver_extra, gitlabJobBlock(contract, 'deliver')),
         DELIVER_SETUP: pagesDelivery ? renderInstallGitlab(contract) : use.deliverSetup,
         STAMP: pagesDelivery && k.stamp_build === undefined ? lines_(use.stamp, renderBuildGitlab(contract)) : use.stamp,
@@ -423,6 +431,8 @@ function composeGitlab(kind, c) {
             out.push(...glNeeds(lines, verifies.flat()));
         else if (key === 'pages')
             out.push(...glNeeds(lines, ['docs', ...delivers.flat()]));
+        else if (key === 'train')
+            out.push(...glNeeds(lines, verifies.flat()));
         else if (key === 'release')
             // every delivery: the release attaches the files of each
             out.push(...glNeeds(lines, delivers.flat()));
