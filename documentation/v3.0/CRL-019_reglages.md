@@ -27,6 +27,7 @@ Le jeton et la connexion de git sont deux choses différentes : Corral liste et 
 | `corral.vault` | dès qu'il y a un secret | les valeurs, chiffrées | non |
 | `corral.policy.json`, `corral.work.json`, `corral.licenses.json` | non | rôles, types de travail, licences permises | oui |
 | `corral.plugins.json` | écrit par Corral | les plugins activés et leur empreinte | oui |
+| `corral.vault-places.json` | Publier, *Coffre et forge* | la place choisie pour une clé du coffre : des noms, aucune valeur | oui |
 | `product.organization.json`, `legal/profile.json` | pour les documents | l'organisation, le titulaire des droits | oui |
 
 **Fichiers du projet** crée chaque `.json` avec toutes ses clés et leur explication.

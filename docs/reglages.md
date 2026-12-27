@@ -24,6 +24,7 @@ The token and the sign-in of git are two different things: Corral lists and crea
 | `corral.vault` | as soon as there is a secret | the values, encrypted | no |
 | `corral.policy.json`, `corral.work.json`, `corral.licenses.json` | no | roles, types of work, allowed licenses | yes |
 | `corral.plugins.json` | written by Corral | the enabled plugins and their fingerprint | yes |
+| `corral.vault-places.json` | Publish, *Vault and forge* | the place chosen for a key of the vault: names, no value | yes |
 | `product.organization.json`, `legal/profile.json` | for the documents | the organization, the holder of the rights | yes |
 
 **Project files** creates each `.json` with every key and its explanation.

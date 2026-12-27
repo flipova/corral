@@ -684,6 +684,12 @@
       },
       {
         "fileMatch": [
+          "**/corral.vault-places.json"
+        ],
+        "url": "./data/schemas/vault-places.schema.json"
+      },
+      {
+        "fileMatch": [
           "**/corral.vault-template.json"
         ],
         "url": "./data/schemas/vault-template.schema.json"

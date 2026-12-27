@@ -4,7 +4,14 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
-## Since 4.1.1
+## Since 4.1.2
+
+- **Where each key of the vault goes**: one place, decided by who reads it, in the words of each forge. It no longer moves when a value changes, two values for one place are asked instead of overwriting each other, and Publish removes the copies left behind. Your choices are kept in `corral.vault-places.json`. *Vault and forge* 3.0 has one line per key.
+- **GitLab**: a value common to every environment goes to the scope `*`, as announced, and no longer to each one.
+- **Publish** no longer offers to put everything in the repository or in the environment: this is what mixed them. The place of a key is chosen for that key.
+- **Deleting a repository** without the right: a window gives the `gh auth refresh` command and runs it.
+
+## 4.1.2
 
 - **A denser phone**: the buttons that took several lines are behind one `⋯`, a button alone stays beside its text, long explanations are folded (a touch opens them), menus rise from the bottom, the tables of the plugins are compact cards. A touch beside a menu closes it without pressing what is under it.
 - **Order of the queue of the runners** (*CI runners* 1.16): drag a waiting job to have it pass first.

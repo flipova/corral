@@ -131,6 +131,16 @@ const SCHEMAS = {
       ] }) }),
     ],
   },
+  'vault-places': {
+    file: 'corral.vault-places.json', scope: 'starter',
+    en: 'Where the keys of the vault go on the forge, when you chose it (Vault and forge, or Publish): names only, no value. A key that is not here goes where the pipelines read it.', fr: 'Où vont les clés du coffre sur la forge, quand vous l’avez choisi (Coffre et forge, ou Publier) : des noms seulement, aucune valeur. Une clé absente d’ici va là où les pipelines la lisent.',
+    fields: [
+      F('repos', 'object', {}, 'Repository → the keys whose place is chosen.', 'Dépôt → les clés dont la place est choisie.', { type: 'map', keyLabel: 'repository', of: V('map', 'The keys of this repository.', 'Les clés de ce dépôt.', { keyLabel: 'key', of: V('object', 'The choice for a key.', 'Le choix pour une clé.', { fields: [
+        F('place', 'enum', '', 'repository: one value, read by every job. environment: a value for staging, another for production, read by the deliveries only. Empty: where the pipelines read it.', 'repository : une valeur, lue par tous les jobs. environment : une valeur pour staging, une autre pour production, lues par les livraisons seulement. Vide : là où les pipelines la lisent.', { options: ['', 'repository', 'environment'] }),
+        F('from', 'enum', '', 'The environment of the vault whose value the repository gets, when they differ.', 'L’environnement du coffre dont le dépôt reçoit la valeur, quand elles diffèrent.', { options: ['', 'dev', 'staging', 'prod'] }),
+      ] }) }) }),
+    ],
+  },
   'vault-template': {
     file: 'corral.vault-template.json', scope: 'starter',
     en: 'The keys each repository needs, per environment, without any value (vault-template plugin); the values are typed in the Vault screen.', fr: 'Les clés dont chaque dépôt a besoin, par environnement, sans aucune valeur (plugin vault-template) ; les valeurs se saisissent dans l’écran Coffre.',

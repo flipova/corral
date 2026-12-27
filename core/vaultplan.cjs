@@ -10,6 +10,10 @@
  *    their pipeline reads first; `scopedKey` and `unscoped` go from one form to the other;
  *  - Dependabot: a separate store, read by Dependabot only (its updates and the checks of its pull requests); a secret
  *    named in .github/dependabot.yml goes there as well.
+ * The place of a key comes from who reads it, not from its values nor from the environment being published, so that it
+ * stays the same from one publication to the next. A choice of the person comes first (corral.vault-places.json, `pins`).
+ * Two values for a place that holds one (staging and production, read by the checks) are a conflict: nothing is sent
+ * there before the choice, instead of each publication replacing the value of the other.
  * `refsOf` reads the workflows and dependabot.yml; `plan` decides from the entries of the vault and those references.
  */
 
@@ -57,28 +61,75 @@ function refsOf({ workflows = [], dependabot = '' } = {}) {
 
 const ENV_OF = { staging: 'staging', prod: 'production' };
 
+/** Whether the workflows name every key they take; not with `secrets: inherit`, toJSON(secrets) or a computed name. */
+const namesAll = workflows => workflows.some(x => String(x || '').trim()) && !workflows.some(x => /^\s*secrets:\s*inherit\b/m.test(x) || /toJSON\(\s*(?:secrets|vars)\s*\)/i.test(x) || /\b(?:secrets|vars)\[(?!\s*'|format\('+[A-Za-z_]\w*?__\{0\}')/.test(x));
+
+/**
+ * Where one key goes: { mode: repository | environment | both, from, why }. `values`: { staging, prod } those that exist;
+ * `from`: the environment whose value the repository gets, '' when any does (the same), null when it must be chosen.
+ */
+function placeOf({ values = {}, ref, kind = 'github', pin = {} }) {
+  const has = Object.keys(ENV_OF).filter(e => values[e] !== undefined), differ = has.length > 1 && values.staging !== values.prod;
+  let mode, why;
+  if (['repository', 'environment'].includes(pin.place)) { mode = pin.place; why = 'your choice'; }
+  // GitLab names its variables like any other of the shell: who reads them cannot be told, the values decide
+  else if (kind !== 'gitlab' && ref?.outsideEnvJob) { mode = ref.inEnvJob && differ ? 'both' : 'repository'; why = mode === 'both' ? 'read by the checks and by the deliveries' : 'read outside the environment jobs'; }
+  else if (kind !== 'gitlab' && ref?.inEnvJob) { mode = 'environment'; why = 'read by the deliveries'; }
+  else if (differ) { mode = 'environment'; why = 'differs between environments'; }
+  else if (has.length === 1) { mode = 'environment'; why = 'in one environment only'; }
+  else { mode = 'repository'; why = has.length ? 'same value in every environment' : 'dev'; }
+  const from = mode === 'environment' ? '' : pin.from && (values[pin.from] !== undefined || pin.from === 'dev') ? pin.from : differ ? null : '';
+  return { mode, from, why };
+}
+
 /**
  * rows: the resolved entries for `env` ({ key, value, secret, origin }); others: { env: rows } of the other
- * environments (to see whether a value changes from one to the other); refs: refsOf().
- * Returns { entries: [{ key, secret, value, level, environment, dependabot, why }], missing: [{ key, kind, dependabot }] }.
+ * environments; refs: refsOf(); kind: the forge; pins: { KEY: { place, from } }, the choices of the person.
+ * Returns { entries: [{ key, secret, value, level, environment, dependabot, why }], missing: [{ key, kind, dependabot }],
+ *   conflicts: [{ key, secret, referenced, envs }] (two values for the one place of the repository), held: [{ key, from }] (the
+ *   repository has the value of another environment) }. A key read by the checks and by the deliveries with a value per
+ * environment has two entries.
  */
-function plan({ rows = [], others = {}, refs = {}, env = 'prod' } = {}) {
+function plan({ rows = [], others = {}, refs = {}, env = 'prod', kind = 'github', pins = {} } = {}) {
   const environment = ENV_OF[env] || '';
-  const valueIn = (e, key) => (others[e] || []).find(r => r.key === key)?.value;
-  const entries = rows.map(r => {
-    const ref = refs[r.key];
-    const same = Object.keys(others).every(e => valueIn(e, r.key) === undefined || valueIn(e, r.key) === r.value);
-    let level, why;
-    if (!environment) { level = 'repository'; why = 'dev'; }
-    else if (ref?.outsideEnvJob) { level = 'repository'; why = 'read outside the environment jobs'; }
-    else if (ref?.inEnvJob) { level = 'environment'; why = 'read by the deliveries'; }
-    else if (same) { level = 'repository'; why = 'same value in every environment'; }
-    else { level = 'environment'; why = 'differs between environments'; }
-    return { key: r.key, secret: !!r.secret || ref?.kind === 'secret', value: r.value, origin: r.origin, referenced: !!ref, level, environment: level === 'environment' ? environment : '', dependabot: !!ref?.dependabot && (!!r.secret || ref?.kind === 'secret'), why };
-  });
+  const valueIn = (e, r) => (e === env ? r.value : (others[e] || []).find(x => x.key === r.key)?.value);
+  const entries = [], conflicts = [], held = [];
+  for (const r of rows) {
+    const ref = refs[r.key], secret = !!r.secret || ref?.kind === 'secret';
+    const values = Object.fromEntries(Object.keys(ENV_OF).map(e => [e, valueIn(e, r)]).filter(([, v]) => v !== undefined));
+    const { mode, from, why } = placeOf({ values, ref, kind, pin: pins[r.key] });
+    const push = level => entries.push({ key: r.key, secret, value: r.value, origin: r.origin, referenced: !!ref, level, environment: level === 'environment' ? environment : '', dependabot: level === (mode === 'environment' ? 'environment' : 'repository') && !!ref?.dependabot && secret, why });
+    if (mode !== 'repository' && environment) push('environment');
+    if (mode === 'environment') { if (!environment) held.push({ key: r.key, from: '' }); continue; }
+    if (from === null) conflicts.push({ key: r.key, secret, referenced: !!ref, envs: Object.keys(values) });
+    // the value of development only when nothing else is there, or on purpose
+    else if (from === env || (!from && (environment || !Object.keys(values).length || Object.values(values).includes(r.value)))) push('repository');
+    else held.push({ key: r.key, from: from || Object.keys(values).join(', ') });
+  }
   const have = new Set(rows.map(r => r.key));
   const missing = Object.entries(refs).filter(([k]) => !have.has(k) && !OPTIONAL.test(k)).map(([key, u]) => ({ key, kind: u.kind, dependabot: u.dependabot }));
-  return { entries, missing };
+  return { entries, missing, conflicts, held };
+}
+
+/**
+ * The copies left behind by a key that changed place, once every place it goes to has it: no job reads them, or they
+ * hide the right value. found: the keys of the forge (ciKeys); plans: those of staging and production; `sure`: the
+ * workflows name every key they take. Never the organization, never a key whose place is still to choose.
+ */
+function leftovers({ keys, found = [], plans = [], kind = 'github', sure = false }) {
+  const id = x => [x.level, x.environment || ''].join(':'), out = [];
+  for (const key of new Set(keys)) {
+    if (plans.some(p => p.conflicts.some(c => c.key === key))) continue;
+    const mine = plans.flatMap(p => p.entries).filter(e => e.key === key); if (!mine.length) continue;
+    const want = new Set(mine.map(id)), nature = mine[0].secret ? 'secret' : 'variable', here = found.filter(f => f.key === key && f.kind === nature && ['repository', 'environment'].includes(f.level));
+    if (![...want].every(w => here.some(f => id(f) === w))) continue;
+    for (const f of here) {
+      if (want.has(id(f))) continue;
+      // the repository copy may still serve a job nobody can see; an environment copy only hides the value just sent
+      if (f.level === 'repository' ? kind !== 'gitlab' && sure && mine.every(e => e.referenced) : Object.values(ENV_OF).includes(f.environment)) out.push({ key, level: f.level, environment: f.environment || '', kind: nature });
+    }
+  }
+  return out;
 }
 
 /** Whether organization secrets and variables can reach this repository: public repository, or a paid plan. */
@@ -87,4 +138,4 @@ function orgLevelAllowed({ visibility, plan: orgPlan } = {}) {
   return !!orgPlan && orgPlan !== 'free';
 }
 
-module.exports = { scopedKey, unscoped, refsOf, plan, orgLevelAllowed, ENV_OF };
+module.exports = { scopedKey, unscoped, refsOf, namesAll, placeOf, plan, leftovers, orgLevelAllowed, ENV_OF };

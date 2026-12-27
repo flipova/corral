@@ -556,6 +556,25 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       + (kept ? t(' and put it in ', ' et mettez-le dans ') + kept[1] : t(' then `corral forge login` to paste it', ' puis `corral forge login` pour le coller')) + '.';
   };
 
+  /**
+   * The right to delete, asked for in a window and not only in the output: what is missing, the command, and a button
+   * that runs it. Resolves to true once the token has the right.
+   */
+  async function askDeleteRight(fw, source = '', begun = false) {
+    const cli = fw.kind === 'github' && source === 'GitHub CLI', command = 'gh auth refresh -h ' + fw.host + ' -s delete_repo';
+    const page = fw.kind === 'github' && !cli ? forge.tokenPage(fw, ['delete_repo']) : '';
+    const run = t('Give the right', 'Donner le droit'), copy = t('Copy the command', 'Copier la commande'), open = t('Open the page of the token', 'Ouvrir la page du jeton');
+    const pick = await vscode.window.showWarningMessage(t('Not deleted: ', 'Pas supprimé : ') + fw.label + t(' refuses, the right to delete is missing', ' refuse, il manque le droit de supprimer'), { modal: true, detail: cli
+      ? t('The token of GitHub CLI may not delete a repository. This command gives it the right, once:\n\n', 'Le jeton de GitHub CLI n’a pas le droit de supprimer un dépôt. Cette commande le lui donne, une fois pour toutes :\n\n') + command + (begun ? t('\n\nGitHub asks for your agreement in the browser. Then start the deletion again for what is left.', '\n\nGitHub demande votre accord dans le navigateur. Relancez ensuite la suppression pour ce qui reste.') : t('\n\nGitHub asks for your agreement in the browser; the deletion then goes on. Nothing is deleted yet.', '\n\nGitHub demande votre accord dans le navigateur ; la suppression continue ensuite. Rien n’est encore supprimé.'))
+      : DELETE_RIGHT(fw, source) }, ...(cli ? [run, copy] : page ? [open] : []));
+    if (pick === copy) { await vscode.env.clipboard.writeText(command); return false; }
+    if (pick === open) { void vscode.env.openExternal(vscode.Uri.parse(page)); return false; }
+    if (pick !== run) return false;
+    const term = vscode.window.createTerminal({ name: 'GitHub CLI', shellPath: ghPath(), shellArgs: ['auth', 'refresh', '-h', fw.host, '-s', 'delete_repo'] }); term.show();
+    await new Promise(resolve => { const sub = vscode.window.onDidCloseTerminal(x => { if (x === term) { sub.dispose(); resolve(); } }); context.subscriptions.push(sub); });
+    return (await forge.mayDelete(fw).catch(() => null))?.ok === true;
+  }
+
   const NO_ORG = () => Error(t('Set CORRAL_ORG in corral.env (Environment screen) so Corral knows where to clone from.', 'Définissez CORRAL_ORG dans corral.env (écran Environnement) pour savoir d’où cloner.'));
   async function forgeUrl(name) {
     const fw = await forge.describe();
@@ -942,7 +961,15 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (!['dev', 'staging', 'prod'].includes(env)) throw Error('vault.targets: env dev, staging or prod');
         starter.assertName(repo);
         const p = await vaultPlanOf(repo, env);
-        return { entries: p.entries.map(({ value, ...e }) => e), missing: p.missing };
+        return { entries: p.entries.map(({ value, ...e }) => e), missing: p.missing, conflicts: p.conflicts, pins: p.pins, kind: p.kind };
+      },
+      // where a key goes, chosen by the person: names only, kept in corral.vault-places.json
+      vaultPlace: async ({ repo, key, place, from }) => {
+        const [r, k, p, f] = [repo, key, place, from].map(x => String(x || ''));
+        const label = { '': t('where the pipelines read it', 'là où les pipelines la lisent'), repository: t('one value for the whole repository', 'une valeur pour tout le dépôt'), environment: t('one value per environment', 'une valeur par environnement') }[p];
+        if (label === undefined) throw Error('vault.place: repository, environment or empty');
+        if (!await confirm(k + ' · ' + r, label + (f ? t('\nValue of the repository: the one of ', '\nValeur du dépôt : celle de ') + f : '') + t('\n\nKept in corral.vault-places.json. Nothing is sent to the forge now.', '\n\nGardé dans corral.vault-places.json. Rien n’est envoyé à la forge maintenant.'), t('Keep this choice', 'Garder ce choix'))) return false;
+        await setVaultPlace(r, k, { place: p, from: f }); return true;
       },
       // values from elsewhere compared with the vault: same, different or absent, never a value back
       vaultCompare: async ({ entries }) => {
@@ -1034,17 +1061,20 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const { remote, fw } = await forgeOf(String(repo));
         const planned = await vaultPlanOf(String(repo), env);
         let entries = planned.entries.filter(e => only.includes(e.key) && (fw.kind !== 'github' || e.referenced));
-        const empty = only.filter(k => !entries.some(e => e.key === k));
-        if (!entries.length) return { sent: [], empty, failed: [] };
+        // one place, two values: said, never settled by the order of the publications
+        const undecided = planned.conflicts.filter(c => only.includes(c.key) && (fw.kind !== 'github' || c.referenced)).map(c => ({ key: c.key, why: t('two values for one place (', 'deux valeurs pour une seule place (') + placeLabel(fw, { level: 'repository' }) + t('): choose one in Vault and forge', ') : choisissez-en une dans Coffre et forge') }));
+        const empty = only.filter(k => !entries.some(e => e.key === k) && !undecided.some(c => c.key === k));
+        if (!entries.length) return { sent: [], empty, failed: undecided };
         if (fw.kind === 'github' && entries.some(e => e.level === 'organization')) {
           const info = await forge.repoInfo?.(fw, remote).catch(() => null);
           if (!vaultplan.orgLevelAllowed(info || {})) entries = entries.map(e => (e.level === 'organization' ? { ...e, level: 'repository' } : e));
         }
-        if (!await confirm(name + t(' wants to send ', ' veut envoyer ') + entries.length + t(' value(s) of the vault to ', ' valeur(s) du coffre vers ') + fw.label + ' (' + remote.org + '/' + remote.repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + entries.map(e => e.key + ' → ' + (e.level === 'environment' ? (vaultplan.ENV_OF[env] || e.level) : e.level || 'repository') + (e.dependabot ? ' + Dependabot' : '')).join('\n') + t('\n\nThe values go straight from the vault to the forge: the plugin never sees them.', '\n\nLes valeurs vont directement du coffre à la forge : le plugin ne les voit jamais.'), t('Send', 'Envoyer'))) return { sent: [], empty, failed: entries.map(e => ({ key: e.key, why: t('not confirmed', 'non confirmé') })) };
+        if (!await confirm(name + t(' wants to send ', ' veut envoyer ') + entries.length + t(' value(s) of the vault to ', ' valeur(s) du coffre vers ') + fw.label + ' (' + remote.org + '/' + remote.repo + ' · ' + env + ')', (purpose ? String(purpose).slice(0, 300) + '\n\n' : '') + entries.map(e => e.key + ' → ' + placeLabel(fw, e, env) + (e.dependabot ? ' + Dependabot' : '')).join('\n') + t('\n\nThe values go straight from the vault to the forge: the plugin never sees them.', '\n\nLes valeurs vont directement du coffre à la forge : le plugin ne les voit jamais.'), t('Send', 'Envoyer'))) return { sent: [], empty, failed: entries.map(e => ({ key: e.key, why: t('not confirmed', 'non confirmé') })) };
         try {
           const sent = await forge.publish(remote, entries, env);
           await record?.('Vault: ' + entries.length + ' entries of ' + repo + ' (' + env + ') sent to ' + fw.label + ' for the plugin ' + plugin.id);
-          return { sent: [...new Set(sent.map(r => r.key))], notes: sent.filter(r => r.note).map(r => r.key + ': ' + r.note), empty, failed: [] };
+          await tidyPlaces(remote, fw, String(repo), entries.map(e => e.key)).catch(e => post({ type: 'toast', tone: 'warn', text: e.message }));
+          return { sent: [...new Set(sent.map(r => r.key))], notes: sent.filter(r => r.note).map(r => r.key + ': ' + r.note), empty, failed: undecided };
         } catch (e) { return { sent: [], empty, failed: entries.map(x => ({ key: x.key, why: e.message })) }; }
       },
       forgeRemove: async ({ entries }) => {
@@ -1437,7 +1467,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const locked = new Set();
       if (onForge) for (const fw of places) {
         const right = await forge.mayDelete(fw);
-        if (right.ok !== false) continue;
+        if (right.ok !== false || await askDeleteRight(fw, right.source)) continue;
         locked.add(placeOf(fw.host, fw.org));
         out(forgeName(fw, main) + ' : ' + DELETE_RIGHT(fw, right.source), 'bad');
       }
@@ -1528,7 +1558,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
           if (e.code === 'CANCELLED') break;
           out(n + ' : ' + e.message, 'bad');
           if (e.code !== 'NO_DELETE') continue;
-          out(DELETE_RIGHT(fw, (await forge.mayDelete(fw).catch(() => null))?.source), 'warn');
+          const source = (await forge.mayDelete(fw).catch(() => null))?.source;
+          out(DELETE_RIGHT(fw, source), 'warn'); await askDeleteRight(fw, source, true);
           closed.add(place); // the next ones of this forge would be refused too
         }
       }
@@ -2582,31 +2613,42 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       // Use the common rate-limited forge client instead of spawning gh for each key.
       // --only KEY[,KEY]: these keys alone
       const only = String(a.flags.only || '').split(',').map(x => x.trim()).filter(Boolean);
-      const planned = await vaultPlanOf(repo, env);
-      const entries = planned.entries.filter(e => (fw.kind !== 'github' || e.referenced) && (!only.length || only.includes(e.key)));
+      let planned = await vaultPlanOf(repo, env);
+      const asked = k => !only.length || only.includes(k);
+      // one place, two values: chosen now and kept, instead of each publication replacing the other
+      for (const c of planned.conflicts.filter(c => asked(c.key) && (fw.kind !== 'github' || c.referenced))) {
+        const pick = await vscode.window.showQuickPick([...c.envs.map(e => ({ label: t('The value of ', 'La valeur de ') + e, from: e })), { label: t('Decide later: not sent there', 'Décider plus tard : pas envoyée là'), from: '' }], { title: c.key + ' · ' + placeLabel(fw, { level: 'repository' }), placeHolder: t('Jobs without an environment share one value, and the vault has two. Which one do they get? The choice is kept.', 'Les jobs sans environnement partagent une valeur, et le coffre en a deux. Laquelle reçoivent-ils ? Le choix est gardé.') });
+        if (!pick) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+        if (pick.from) await setVaultPlace(repo, c.key, { place: planned.pins[c.key]?.place || '', from: pick.from });
+      }
+      if (planned.conflicts.length) planned = await vaultPlanOf(repo, env);
+      for (const c of planned.conflicts.filter(c => asked(c.key) && (fw.kind !== 'github' || c.referenced))) out(c.key + t(': two values for one place (', ' : deux valeurs pour une seule place (') + placeLabel(fw, { level: 'repository' }) + t('), not sent there', '), pas envoyée là'), 'warn');
+      for (const h of planned.held.filter(h => asked(h.key) && h.from)) out(h.key + t(': the repository has the value of ', ' : le dépôt a la valeur de ') + h.from + t(', this one is not sent there', ', celle-ci n’y est pas envoyée'), 'dim');
+      const entries = planned.entries.filter(e => (fw.kind !== 'github' || e.referenced) && asked(e.key));
       const missing = only.length ? planned.missing.filter(m => only.includes(m.key)) : planned.missing;
       for (const m of missing) out(t('Read by the pipeline but not in the vault: ', 'Lu par le pipeline mais absent du coffre : ') + m.key + (m.dependabot ? ' (Dependabot)' : '') + t(' (corral vault set)', ' (corral vault set)'), 'warn');
       // in the vault, named by no workflow: said, not dropped without a word
       const unread = fw.kind === 'github' ? planned.entries.filter(e => !e.referenced && (!only.length || only.includes(e.key))).map(e => e.key) : [];
       if (unread.length) out(unread.length + t(' key(s) of the vault read by no workflow, not sent: ', ' clé(s) du coffre lue(s) par aucun workflow, non envoyée(s) : ') + unread.join(', '), 'dim');
       if (!entries.length) return out(t('Nothing to publish for ', 'Rien à publier pour ') + repo + ' · ' + env, 'warn');
-      const where = l => fw.kind !== 'github' ? (fw.kind === 'gitlab' ? 'environment_scope ' + ({ dev: '*', staging: 'staging', prod: 'production' }[env]) : vaultplan.ENV_OF[env] && l === 'environment' ? t('environment ', 'environnement ') + vaultplan.ENV_OF[env] + ' (…__' + vaultplan.ENV_OF[env].toUpperCase() + ')' : t('repository', 'dépôt'))
-        : { repository: t('repository', 'dépôt'), environment: t('environment ', 'environnement ') + (vaultplan.ENV_OF[env] || ''), organization: t('organization', 'organisation') }[l];
-      const picks = await vscode.window.showQuickPick(entries.map(e => ({ label: e.key, description: (e.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' → ' + where(e.level) + (e.dependabot ? ' + Dependabot' : ''), detail: fw.kind === 'github' ? e.why : undefined, picked: true, e })), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + env, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
+      const where = e => placeLabel(fw, e, env), rank = e => ['repository', 'environment', 'organization'].indexOf(e.level);
+      entries.sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
+      const picks = await vscode.window.showQuickPick(entries.flatMap((e, i) => [...(!i || entries[i - 1].level !== e.level ? [{ label: e.level === 'environment' ? t('One value per environment: ', 'Une valeur par environnement : ') + vaultplan.ENV_OF[env] : t('One value for the whole repository', 'Une valeur pour tout le dépôt'), kind: vscode.QuickPickItemKind?.Separator ?? -1 }] : []), { label: e.key, description: (e.secret ? t('secret', 'secret') : t('variable', 'variable')) + ' → ' + where(e) + (e.dependabot ? ' + Dependabot' : ''), detail: fr() ? WHY[e.why] || e.why : e.why, picked: true, e }]), { canPickMany: true, title: t('Publish to ', 'Publier sur ') + fw.label + ' : ' + remote.org + '/' + remote.repo + ' · ' + env, placeHolder: t('Values go straight to the forge API, never shown.', 'Les valeurs vont directement à l’API de la forge, sans être affichées.') });
       if (!picks?.length) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
-      let chosen = picks.map(p => p.e);
+      let chosen = picks.filter(p => p.e).map(p => p.e);
       if (fw.kind === 'github') {
         const info = await forge.repoInfo?.(fw, remote).catch(() => null);
-        const levels = [{ label: t('Proposed levels (recommended)', 'Niveaux proposés (recommandé)'), id: 'plan' }, { label: t('All at the repository level', 'Tout au niveau du dépôt'), id: 'repository' }, ...(vaultplan.ENV_OF[env] ? [{ label: t('All in the environment ', 'Tout dans l’environnement ') + vaultplan.ENV_OF[env], id: 'environment' }] : []),
+        const levels = [{ label: t('Each key at its place (recommended)', 'Chaque clé à sa place (recommandé)'), id: 'plan' },
           ...(vaultplan.orgLevelAllowed(info || {}) ? [{ label: t('Organization (this repository added to the selected ones)', 'Organisation (ce dépôt ajouté aux dépôts choisis)'), id: 'organization' }] : [])];
         const lv = levels.length > 1 ? await vscode.window.showQuickPick(levels, { title: t('Where on GitHub', 'Où sur GitHub'), placeHolder: info && !vaultplan.orgLevelAllowed(info) ? t('Organization level: private repository on a free plan, not offered', 'Niveau organisation : dépôt privé sur un plan gratuit, non proposé') : undefined }) : levels[0];
         if (!lv) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
-        if (lv.id !== 'plan') chosen = chosen.map(e => ({ ...e, level: lv.id }));
+        if (lv.id !== 'plan') chosen = [...new Map(chosen.map(e => [e.key, { ...e, level: lv.id, environment: '' }])).values()];
       }
-      if (!await confirm(t('Send ', 'Envoyer ') + chosen.length + t(' entr(ies) to ', ' entrée(s) vers ') + fw.label + ' ?', remote.host + ' · ' + remote.org + '/' + remote.repo + '\n' + chosen.map(e => e.key + ' → ' + where(e.level) + (e.dependabot ? ' + Dependabot' : '')).join('\n'), t('Send', 'Envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
+      if (!await confirm(t('Send ', 'Envoyer ') + chosen.length + t(' entr(ies) to ', ' entrée(s) vers ') + fw.label + ' ?', remote.host + ' · ' + remote.org + '/' + remote.repo + '\n' + chosen.map(e => e.key + ' → ' + where(e) + (e.dependabot ? ' + Dependabot' : '')).join('\n'), t('Send', 'Envoyer'))) return out(t('Nothing sent.', 'Rien n’a été envoyé.'), 'dim');
       const sent = await forge.publish(remote, chosen, env);
       for (const r of sent) out((r.kind === 'secret' ? t('secret ', 'secret ') : t('variable ', 'variable ')) + r.key + t(' sent', ' envoyé') + ' · ' + r.scope + (r.note ? ' · ' + r.note : ''), r.note ? 'warn' : 'ok');
       await record?.('Vault: published ' + chosen.length + ' entries of ' + repo + ' (' + env + ')');
+      if (chosen.some(e => e.level !== 'organization')) for (const e of await tidyPlaces(remote, fw, repo, chosen.map(e => e.key))) out(e.key + t(': former copy removed · ', ' : ancienne copie retirée · ') + placeLabel(fw, e), 'ok');
     },
     async vaultExportFile(a, { out }) {
       const w = needStarter();
@@ -2893,7 +2935,44 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const dependabot = await fs.readFile(path.join(dir, '.github', 'dependabot.yml'), 'utf8').catch(() => '');
     const others = {};
     for (const e of ['dev', 'staging', 'prod']) if (e !== env) others[e] = vaultfile.resolve(payload, repo, e);
-    return vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env });
+    const pins = (await vaultPlaces()).repos?.[repo] || {};
+    return { ...vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env, kind, pins }), kind, pins, sure: vaultplan.namesAll(workflows) };
+  }
+  /** The places chosen by hand (corral.vault-places.json): { repos: { <repository>: { <KEY>: { place, from } } } }, names only. */
+  const placesFile = () => path.join(needStarter().starter, schemas.SCHEMAS['vault-places'].file);
+  async function vaultPlaces() {
+    const text = await starter.readText(placesFile());
+    if (!text) return { repos: {} };
+    try { const x = JSON.parse(text); return { ...x, repos: x.repos && typeof x.repos === 'object' ? x.repos : {} }; } catch (e) { throw Error(schemas.SCHEMAS['vault-places'].file + ' : ' + e.message); }
+  }
+  /** Keeps the choice for one key; both empty, the key follows the pipelines again. */
+  async function setVaultPlace(repo, key, { place = '', from = '' }) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !['', 'repository', 'environment'].includes(place) || !['', 'dev', 'staging', 'prod'].includes(from)) throw Error('vault place: ' + key + ' ' + place + ' ' + from);
+    starter.assertName(repo);
+    await withFileLock(placesFile(), async () => {
+      const all = await vaultPlaces(), mine = { ...all.repos[repo] };
+      if (place || from) mine[key] = { ...(place ? { place } : {}), ...(from ? { from } : {}) }; else delete mine[key];
+      const repos = { ...all.repos, [repo]: Object.fromEntries(Object.entries(mine).sort(([a], [b]) => a.localeCompare(b))) }; if (!Object.keys(mine).length) delete repos[repo];
+      await starter.writeAtomic(placesFile(), JSON.stringify({ ...all, repos }, null, 2) + '\n');
+    });
+    await record?.('Vault: place of ' + key + ' (' + repo + '): ' + ([place, from].filter(Boolean).join(', ') || 'where the pipelines read it'));
+  }
+  /** The place of an entry in the words of the forge: GitHub has environments, GitLab scopes, Gitea and Forgejo names. */
+  function placeLabel(fw, e, env) {
+    const at = e.environment || vaultplan.ENV_OF[env] || '';
+    if (e.level === 'organization') return t('organization', 'organisation');
+    if (e.level === 'environment' && at) return fw.kind === 'github' ? t('environment ', 'environnement ') + at : fw.kind === 'gitlab' ? t('scope ', 'portée ') + at : t('named ', 'nommée ') + vaultplan.scopedKey(e.key || t('KEY', 'CLÉ'), at);
+    return fw.kind === 'gitlab' ? t('every environment (scope *)', 'tous les environnements (portée *)') : t('repository', 'dépôt');
+  }
+  const WHY = { 'your choice': 'votre choix', 'read by the checks and by the deliveries': 'lue par les vérifications et par les livraisons', 'read outside the environment jobs': 'lue par des jobs sans environnement', 'read by the deliveries': 'lue par les livraisons', 'differs between environments': 'valeur différente selon l’environnement', 'in one environment only': 'dans un seul environnement', 'same value in every environment': 'même valeur partout' };
+  /** What a publication left behind, removed after a yes: the copies of a key that changed place. */
+  async function tidyPlaces(remote, fw, repo, keys) {
+    const plans = [await vaultPlanOf(repo, 'staging'), await vaultPlanOf(repo, 'prod')];
+    const list = vaultplan.leftovers({ keys, found: (await forge.ciKeys(remote)).keys || [], plans, kind: fw.kind, sure: plans[0].sure });
+    if (!list.length || !await confirm(t('Remove ', 'Retirer ') + list.length + t(' former cop(ies) from ', ' ancienne(s) copie(s) de ') + fw.label + ' ?', list.map(e => e.key + ' · ' + placeLabel(fw, e)).join('\n') + t('\n\nThese keys were just sent to their place. Left there, a copy hides the right value or misleads. The vault keeps the values.', '\n\nCes clés viennent d’être envoyées à leur place. Laissée là, une copie cache la bonne valeur ou induit en erreur. Le coffre garde les valeurs.'), t('Remove', 'Retirer'))) return [];
+    const gone = []; for (const e of list) { await forge.ciRemove(remote, e); gone.push(e); }
+    await record?.('Vault: ' + gone.length + ' former copies of ' + repo + ' removed from ' + fw.label);
+    return gone;
   }
   async function repoOf(dir) {
     if (typeof dir !== 'string' || !dir) throw Error(t('Choose a repository first.', 'Choisissez d’abord un dépôt.'));

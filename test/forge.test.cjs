@@ -132,6 +132,7 @@ test('publishing the vault: GitHub sealed secrets and environments, GitLab scope
   assert.equal(res[0].scope, 'staging'); assert.match(res[0].note, /not masked/);
   const put = gl.calls.find(c => c.key.startsWith('PUT'));
   assert.equal(put.body.masked, false); assert.equal(put.query, '?filter%5Benvironment_scope%5D=staging');
+  assert.equal((await g.publish({ host: 'gitlab.com', org: 'flipova', repo: 'app' }, [{ ...rows[0], level: 'repository' }], 'staging'))[0].scope, '*', 'one value for every environment');
 
   const gt = fakeFetch({ 'PUT /api/v1/repos/flipova/app/actions/secrets/API_KEY': [201, undefined], 'POST /api/v1/repos/flipova/app/actions/variables/API_URL': [201, undefined] });
   const t = make({ CORRAL_HOST: 'git.example.org', GITEA_TOKEN: 't' }, { request: gt.request });

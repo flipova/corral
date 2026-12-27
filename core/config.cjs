@@ -69,6 +69,9 @@ async function inspect(kind,data) {
       check(object(data.plugins), 'plugins: the plugins of the fleet, by id (written by Corral)');
       for (const [id, p] of Object.entries(object(data.plugins) ? data.plugins : {})) check(object(p) && (p.enabled === undefined || typeof p.enabled === 'boolean'), id + ': enabled must be true or false');
       break;
+    case 'vault-places':
+      check(data.repos===undefined||object(data.repos),'repos must be an object');
+      break;
     default:
       // a file kept by a plugin: its "$plugin" key, or a file a plugin of the library is known to keep
       if (!pluginOf(kind, data)) issues.push('Custom configuration · no registered consumer');

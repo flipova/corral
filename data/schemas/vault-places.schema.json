@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "corral.vault-places.json",
+  "description": "Where the keys of the vault go on the forge, when you chose it (Vault and forge, or Publish): names only, no value. A key that is not here goes where the pipelines read it.",
+  "type": "object",
+  "properties": {
+    "$doc": {
+      "type": "object",
+      "description": "Explanations of the keys (read by no tool)."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "repos": {
+      "description": "Repository → the keys whose place is chosen.",
+      "default": {},
+      "type": "object",
+      "x-key": "repository",
+      "additionalProperties": {
+        "description": "The keys of this repository.",
+        "type": "object",
+        "x-key": "key",
+        "additionalProperties": {
+          "description": "The choice for a key.",
+          "type": "object",
+          "properties": {
+            "place": {
+              "description": "repository: one value, read by every job. environment: a value for staging, another for production, read by the deliveries only. Empty: where the pipelines read it.",
+              "default": "",
+              "enum": [
+                "",
+                "repository",
+                "environment"
+              ]
+            },
+            "from": {
+              "description": "The environment of the vault whose value the repository gets, when they differ.",
+              "default": "",
+              "enum": [
+                "",
+                "dev",
+                "staging",
+                "prod"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
