@@ -1,0 +1,41 @@
+name: try windows terminal
+on: { push: { branches: [try/windows-terminal] } }
+permissions: { contents: read }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test test/shell.test.cjs
+        continue-on-error: true
+      - shell: powershell
+        run: |
+          curl.exe -sSL -o code.zip https://update.code.visualstudio.com/latest/win32-x64-archive/stable
+          New-Item -ItemType Directory vsc | Out-Null
+          tar -xf code.zip -C vsc
+          Set-Content serve.cjs @'
+          const fs = require('fs'), path = require('path');
+          const s = require('./core/shell.cjs').createShell({ storage: path.resolve('st ore'), name: 'w', language: 'fr', node: path.resolve('vsc/Code.exe'), run: async (a, { out, cwd }) => { out('ran ' + JSON.stringify(a) + ' ' + cwd + ' \u00e9', 'ok'); return a[0] !== 'bad'; } });
+          s.ready.then(() => fs.writeFileSync('env.json', JSON.stringify({ ...s.env, bin: s.bin })));
+          setTimeout(() => process.exit(), 120000);
+          '@
+          $p = Start-Process node serve.cjs -PassThru -NoNewWindow
+          Start-Sleep 5
+          $e = Get-Content env.json | ConvertFrom-Json
+          $env:CORRAL_NODE = $e.CORRAL_NODE; $env:CORRAL_SESSION = $e.CORRAL_SESSION; $env:CORRAL_LANG = 'fr'; $env:PATH = $e.bin + ';' + $env:PATH
+          "PS $($PSVersionTable.PSVersion) Code.exe: $(Test-Path $e.CORRAL_NODE)"
+          corral vault import cles.env --env prod --repo flipova.backend
+          "code $LASTEXITCODE"
+          corral vault run --env dev --repo x -- npm "run it"
+          corral vault import cles.env --env staging,prod
+          corral bad
+          "code $LASTEXITCODE"
+          Stop-Process $p
+          Start-Sleep 1
+          $ErrorActionPreference = 'Continue'
+          corral status
+          "code $LASTEXITCODE"
+          exit 0
