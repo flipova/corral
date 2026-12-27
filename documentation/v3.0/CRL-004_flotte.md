@@ -51,7 +51,9 @@ Retirer un dépôt de `repos.txt` ne supprime jamais son clone. Le dossier de d�
 
 ### Supprimer un dépôt
 
-Le menu d'un dépôt, la barre de la sélection et le menu de l'écran proposent **Supprimer…** ; en commande, `corral repos delete`. Sans nom, la liste réunit les dépôts de `repos.txt`, les clones de l'ordinateur et ceux de la forge, archivés compris. Au choix : le dossier de cet ordinateur, le dépôt sur la forge, ou les deux.
+Le menu d'un dépôt, la barre de la sélection et le menu de l'écran proposent **Supprimer…** ; en commande, `corral repos delete`. Un dépôt absent de `repos.txt` se supprime depuis **Depuis la forge**, sur sa ligne. Sans nom, la liste réunit les dépôts de `repos.txt`, les clones de l'ordinateur et ceux de la forge, archivés compris. Au choix : le dossier de cet ordinateur, le dépôt sur la forge, ou les deux.
+
+Chaque dépôt est supprimé **là où il vit** : l'origin de son clone donne la forge et l'organisation ; sans clone, c'est la forge de `corral.env`. GitHub, GitLab, Gitea et Forgejo peuvent être mêlés dans une même suppression, chacun avec son propre jeton. **Depuis la forge** liste aussi les autres forges des clones et des comptes de travail. Une adresse entière vise un dépôt précis : `corral repos delete codeberg.org/acme/labs`. Un refus sur une forge n'arrête pas les autres.
 
 1. **Ce qui serait perdu est montré** : fichiers non commités, commits présents seulement ici, remises, pull requests ouvertes, dépôts de la flotte qui en ont encore besoin.
 2. **Le nom est retapé** : `<organisation>/<dépôt>` pour un seul, `supprimer <nombre>` pour plusieurs.
@@ -63,6 +65,8 @@ Le menu d'un dépôt, la barre de la sélection et le menu de l'écran proposent
 | GitHub | administrateur, jeton avec `delete_repo` (`gh auth refresh -s delete_repo`) ou jeton fin avec *Administration* | la plupart des dépôts, 90 jours, dans les réglages de l'organisation |
 | GitLab | propriétaire, jeton `api` | selon l'instance, quelques jours |
 | Gitea, Forgejo | propriétaire, jeton qui écrit les dépôts | aucun : il reste l'archive |
+
+Un jeton GitHub sans ce droit est signalé avant toute archive, avec le jeton réellement utilisé et la façon de le corriger.
 
 L'archive ne contient ni tickets, ni pull requests, ni versions publiées, ni wiki. Un dépôt dont les gros fichiers sont dans Git LFS n'est pas supprimé tant que vous n'ajoutez pas `--no-archive`. Un dépôt qu'un autre demande dans `repos.deps.txt` reste sur la forge : mettez d'abord la carte à jour. Le dossier de départ n'est jamais supprimé, et un dépôt renommé ne l'est que sous son nom actuel. Les valeurs du coffre restent.
 

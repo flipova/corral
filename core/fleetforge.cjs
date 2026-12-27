@@ -206,6 +206,20 @@ function createFleetForge(deps) {
     return { name: r.name || name, private: !!r.private, archived: !!r.archived, pushed: r.pushed_at || r.updated_at || r.last_activity_at || '', stars: r.stargazers_count ?? r.stars_count ?? r.star_count ?? 0, forks: r.forks_count ?? 0, pulls, admin: r.permissions ? r.permissions.admin !== false : true };
   }
 
+  /**
+   * Whether the token in use may delete repositories, asked before anything is archived: { ok: true | false | null, source }.
+   * GitHub says the scopes of a classic token and of its CLI in a header; a fine-grained token and the other forges say
+   * nothing (null): the deletion itself will tell.
+   */
+  async function mayDelete(where) {
+    const auth = await token(where);
+    if (!auth) return { ok: false, source: '' };
+    if (where.kind !== 'github') return { ok: null, source: auth.source };
+    const r = await request(new URL(where.forge.api.replace(/\/+$/, '') + '/user'), { method: 'GET', headers: { Accept: where.forge.accept, ...where.forge.extraHeaders, ...where.forge.auth(auth.token) }, redirect: 'error', signal: AbortSignal.timeout(20000) }).catch(() => null);
+    const scopes = r?.headers?.get?.('x-oauth-scopes');
+    return { ok: scopes ? scopes.split(',').map(x => x.trim()).includes('delete_repo') : null, source: auth.source };
+  }
+
   /** Deletes a repository of the forge. A token without the right to do it says so with code NO_DELETE. */
   async function deleteRepo(where, name) {
     const c = await client(where);
@@ -226,7 +240,7 @@ function createFleetForge(deps) {
         rows = await c.call('/users/' + where.org + '/repos?per_page=100&page=' + page);
       }
       if (!Array.isArray(rows) || !rows.length) break;
-      all.push(...rows.map(r => ({ name: r.name, private: !!r.private, archived: !!r.archived, url: r.html_url || r.web_url || '' })));
+      all.push(...rows.map(r => ({ name: r.name, private: !!r.private, archived: !!r.archived, url: r.html_url || r.web_url || '', ...(r.permissions?.admin === false ? { admin: false } : {}) })));
       if (rows.length < 100) break;
     }
     return all;
@@ -461,7 +475,7 @@ function createFleetForge(deps) {
     const o = where.kind !== 'github' ? null : await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
     return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
   }
-  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
+  return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, mayDelete, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
 module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };
