@@ -18,7 +18,7 @@ const { seal } = require('./sealedbox.cjs');
 const { createGitHubRateGuard } = require('./github-rate.cjs');
 
 const PROTOCOLS = ['https', 'ssh'];
-const STAGE = { dev: '', staging: 'staging', prod: 'production' };
+const environments = require('./environments.cjs');
 
 const enc = encodeURIComponent;
 const parseRemote = origin => {
@@ -256,7 +256,7 @@ function createFleetForge(deps) {
   async function publish(remote, rows, stage) {
     const where = await adapter(remote.host, remote.org);
     const c = await client(where);
-    const target = STAGE[stage] ?? '';
+    const target = environments.forgeName(stage) ?? '';
     const results = [];
     if (where.kind === 'github') {
       // each row at its own level (core/vaultplan.cjs): repository, environment `target`, organization; Dependabot as well
@@ -302,10 +302,11 @@ function createFleetForge(deps) {
       return results;
     }
     if (where.kind === 'gitlab') {
-      const P = '/projects/' + enc(remote.org + '/' + remote.repo);
+      const project = '/projects/' + enc(remote.org + '/' + remote.repo), group = '/groups/' + enc(remote.org);
       for (const r of rows) {
+        const P = r.level === 'organization' ? group : project;
         // the level of the plan: '*' is read in every environment, a scope of its own comes first
-        const scope = r.level === 'repository' ? '*' : target || '*';
+        const scope = ['repository', 'organization'].includes(r.level) ? '*' : target || '*';
         let masked = !!r.secret, note = '';
         const body = () => JSON.stringify({ key: r.key, value: r.value, masked, protected: false, raw: true, variable_type: 'env_var', environment_scope: scope });
         const put = () => c.send(P + '/variables/' + enc(r.key) + '?filter%5Benvironment_scope%5D=' + enc(scope), { method: 'PUT', body: body() });
@@ -321,16 +322,16 @@ function createFleetForge(deps) {
           note = 'not masked: GitLab masks values of 8+ characters without spaces';
           await write();
         }
-        results.push({ key: r.key, kind: r.secret ? 'secret' : 'variable', scope, note });
+        results.push({ key: r.key, kind: r.secret ? 'secret' : 'variable', scope: r.level === 'organization' ? 'group' : scope, note });
       }
       return results;
     }
-    const base = '/repos/' + enc(remote.org) + '/' + enc(remote.repo) + '/actions';
     for (const row of rows) {
+      const base = (row.level === 'organization' ? '/orgs/' + enc(remote.org) : '/repos/' + enc(remote.org) + '/' + enc(remote.repo)) + '/actions';
       // no environments here: the value of one is kept beside the others as KEY__STAGING, which the pipeline reads first
       const scoped = !!target && row.level === 'environment';
       const r = { ...row, key: scopedKey(row.key, scoped ? target : '') };
-      const note = scoped ? 'kept as ' + r.key + ': ' + where.label + ' has no deployment environments' : target ? where.label + ' has no deployment environments: published at the repository level' : '';
+      const note = scoped ? 'kept as ' + r.key + ': ' + where.label + ' has no deployment environments' : target && row.level === undefined ? where.label + ' has no deployment environments: published at the repository level' : '';
       if (r.secret) await c.send(base + '/secrets/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ data: r.value }) });
       else {
         try { await c.send(base + '/variables/' + enc(r.key), { method: 'POST', body: JSON.stringify({ value: r.value }) }); } catch (e) {
@@ -338,7 +339,7 @@ function createFleetForge(deps) {
           await c.send(base + '/variables/' + enc(r.key), { method: 'PUT', body: JSON.stringify({ value: r.value }) });
         }
       }
-      results.push({ key: row.key, kind: r.secret ? 'secret' : 'variable', scope: scoped ? target : 'repository', note });
+      results.push({ key: row.key, kind: r.secret ? 'secret' : 'variable', scope: scoped ? target : row.level === 'organization' ? 'organization' : 'repository', note });
     }
     return results;
   }
@@ -469,14 +470,17 @@ function createFleetForge(deps) {
       deleteBranch: name => c.call(base + '/git/refs/heads/' + String(name).split('/').map(encodeURIComponent).join('/'), { method: 'DELETE' }),
     };
   }
-  /** Visibility of a repository and plan of its organization (the plan is read only by its administrators: '' otherwise). */
+  /** Visibility of a repository, plan of its organization (read only by its administrators: '' otherwise) and who owns it: user, organization, '' when it cannot be told. */
   async function repoInfo(where, remote) {
     const c = await client(where);
     const r = await c.call('/repos/' + remote.org + '/' + remote.repo);
-    const o = where.kind !== 'github' ? null : await c.send('/orgs/' + enc(remote.org)).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; return null; });
-    return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: o?.plan?.name || '' };
+    let refused = 0;
+    const read = route => c.send(route).catch(e => { if (e.code === 'GITHUB_RATE_LIMIT') throw e; refused = e.status || Number(/\b(4\d\d)\b/.exec(e.message)?.[1]) || 1; return null; });
+    const o = where.kind === 'gitlab' ? (await read('/projects/' + enc(remote.org + '/' + remote.repo)))?.namespace : await read('/orgs/' + enc(remote.org));
+    const owner = where.kind === 'gitlab' ? { user: 'user', group: 'organization' }[o?.kind] : r.owner?.type ? (r.owner.type === 'User' ? 'user' : 'organization') : o ? 'organization' : refused === 404 ? 'user' : '';
+    return { visibility: r.visibility || (r.private ? 'private' : 'public'), plan: where.kind === 'github' ? o?.plan?.name || '' : '', owner: owner || '' };
   }
   return { describe, adapter, token, client, status, tokenPage, storeToken, forgetToken, cloneUrl, createRepo, lookupRepo, repoFacts, mayDelete, deleteRepo, listRepos, publish, parseRemote, repoApi, repoInfo, ciKeys, ciRemove, ciCall };
 }
 
-module.exports = { createFleetForge, parseRemote, STAGE, PROTOCOLS };
+module.exports = { createFleetForge, parseRemote, PROTOCOLS };

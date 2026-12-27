@@ -618,12 +618,22 @@
     }
     return h('div', { class: 'stack' }, top, h('section', { class: 'panel scroll-x' }, h('table', { class: 'matrix' }, h('thead', null, h('tr', null, h('th', null, ''), ...ids.map(id => h('th', { title: checkTitle(id) }, h('span', null, checkTitle(id)))), h('th', null, ''))), body)));
   }
+  /** The environments of the vault, in their order (CORRAL_ENVIRONMENTS). */
+  const ENVS = () => (f()?.environments || [{ id: 'dev' }, { id: 'staging' }, { id: 'prod' }]).map(e => e.id);
+  /** The list of environments of the vault, kept in corral.env (CORRAL_ENVIRONMENTS). */
+  async function editEnvironments() {
+    const now = (f().environments || []).map(e => e.id + (e.forge && e.forge !== (e.id === 'prod' ? 'production' : e.id) ? '=' + e.forge : '')).join(', ');
+    const r = await ask({ title: T('Environments of the vault', 'Environnements du coffre'), confirm: T('Save', 'Enregistrer'),
+      text: T('In order, separated by commas. dev is the computer, prod is always there. eu=production-eu: the environment eu of the vault is named production-eu on the forge. An environment taken off the list keeps its values in the vault, unseen.', 'Dans l’ordre, séparés par des virgules. dev est l’ordinateur, prod est toujours là. eu=production-eu : l’environnement eu du coffre s’appelle production-eu sur la forge. Un environnement retiré de la liste garde ses valeurs dans le coffre, sans les montrer.'),
+      fields: [{ id: 'list', label: T('Environments', 'Environnements'), value: now, mono: true, required: true, placeholder: 'dev, qa, staging, prod' }] });
+    if (r) post('env:set', { key: 'CORRAL_ENVIRONMENTS', value: r.list.replace(/\s+/g, ' ').trim() });
+  }
   /** Edit a key: in one environment, or the same value in all of them; the value is asked next, hidden for a secret. */
   async function editVaultKey(k) {
-    const has = ['dev', 'staging', 'prod'].filter(e => (k.envs || []).includes(e));
+    const has = ENVS().filter(e => (k.envs || []).includes(e));
     const label = e => e + (has.includes(e) ? '' : T(' (empty)', ' (vide)'));
     const r = await ask({ title: t('vault.edit') + ' · ' + k.key, text: T('The value is asked next, hidden for a secret. The other environments keep theirs.', 'La valeur est demandée ensuite, masquée pour un secret. Les autres environnements gardent la leur.'), confirm: T('Next', 'Suivant'),
-      fields: [{ id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: T('All environments (the same value)', 'Tous les environnements (même valeur)') }, ...['dev', 'staging', 'prod'].map(e => ({ value: e, label: label(e) }))] }] });
+      fields: [{ id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: T('All environments (the same value)', 'Tous les environnements (même valeur)') }, ...ENVS().map(e => ({ value: e, label: label(e) }))] }] });
     if (r) post('vault:set', { scope: k.scope, key: k.key, env: r.env, plain: !k.secret });
   }
 
@@ -654,7 +664,7 @@
   }
 
   async function addVaultKey() {
-    const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: t('vault.allEnvs') }, 'dev', 'staging', 'prod'] }] });
+    const r = await ask({ title: t('vault.addKey'), text: T('The value is asked next, hidden.', 'La valeur est demandée ensuite, masquée.'), fields: [{ id: 'key', label: T('Key', 'Clé'), placeholder: 'API_KEY', mono: true, required: true, pattern: /^[A-Za-z_][A-Za-z0-9_]*$/ }, { id: 'env', label: t('vault.env'), type: 'select', value: 'all', options: [{ value: 'all', label: t('vault.allEnvs') }, ...ENVS()] }] });
     if (r) post('vault:set', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope, key: r.key, env: r.env });
   }
 
@@ -684,24 +694,25 @@
             btn('', () => (shown !== undefined ? (delete S.revealed[id], render()) : post('vault:reveal', { scope: k.scope, key: k.key, env: e })), { icon: shown !== undefined ? 'eyeOff' : 'eye', kind: 'quiet', small: true, title: shown !== undefined ? t('vault.hide') : t('vault.reveal') }),
             btn('', () => post('vault:copy', { scope: k.scope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }))));
     };
-    const keys = entries.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' },
-      h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), all ? h('th', null, T('Scope', 'Portée')) : null, h('th', null, T('Kind', 'Nature')), ...['dev', 'staging', 'prod'].map(e => h('th', null, e)), h('th', { class: 'v-act' }, ''))),
+    const keys = entries.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' + (ENVS().length > 4 ? ' v-many' : '') },
+      h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), all ? h('th', null, T('Scope', 'Portée')) : null, h('th', null, T('Kind', 'Nature')), ...ENVS().map(e => h('th', null, e)), h('th', { class: 'v-act' }, ''))),
       h('tbody', null, ...entries.map(k => h('tr', null,
         h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, k.key), k.note ? h('div', { class: 'faint small' }, k.note) : null),
         all ? h('td', { 'data-label': T('Scope', 'Portée') }, h('button', { class: 'tag action', onclick: () => { S.vaultScope = k.scope; S.resolved = null; render(); } }, scopeName(k.scope))) : null,
         h('td', { 'data-label': T('Kind', 'Nature') }, h('button', { class: 'tag action', onclick: () => post('vault:secret', { scope: k.scope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
-        ...['dev', 'staging', 'prod'].map(e => cell(k, e)),
+        ...ENVS().map(e => cell(k, e)),
         h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => editVaultKey(k), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))))))
       : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
     const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
     return h('div', { class: 'stack' },
       h('div', { class: 'toolbar' }, state(t('vault.unlocked') + (v.source ? ' · ' + v.source : ''), 'ok'), h('span', { class: 'grow' }),
         btn(t('vault.addKey'), addVaultKey, { icon: 'plus', kind: 'primary' }), btn(t('vault.import'), () => post('vault:import', { scope: S.vaultScope === '*' ? 'shared' : S.vaultScope }), { icon: 'import' }), btn(t('vault.lock'), () => post('vault:lock'), { icon: 'lock' }),
-        menuBtn([[T('Export to a protected file', 'Exporter dans un fichier protégé'), 'export', () => post('vault:exportFile')], [T('Import a protected file', 'Importer un fichier protégé'), 'import', () => post('vault:importFile')], 'sep', [t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
+        menuBtn([[T('Environments…', 'Environnements…'), 'layers', editEnvironments], 'sep', [T('Export to a protected file', 'Exporter dans un fichier protégé'), 'export', () => post('vault:exportFile')], [T('Import a protected file', 'Importer un fichier protégé'), 'import', () => post('vault:importFile')], 'sep', [t('vault.backup'), 'download', () => post('vault:backup')], [t('vault.rekey'), 'key', () => post('vault:rekey')], 'sep', [t('vault.keySet'), 'key', () => post('vault:keySet')], [t('vault.keyUnset'), 'trash', () => post('vault:keyUnset'), 'danger']], { small: false })),
+      s.environmentProblems?.length ? note(T('CORRAL_ENVIRONMENTS, not understood: ', 'CORRAL_ENVIRONMENTS, pas compris : ') + s.environmentProblems.join(', ') + T(' (small letters, digits and -)', ' (minuscules, chiffres et -)'), 'warn', btn(T('Correct', 'Corriger'), editEnvironments, { icon: 'edit', small: true })) : null,
       h('div', { class: 'v-scopes', role: 'tablist' }, ...['*', ...scopes].map(sc => { const n = sc === '*' ? inv.reduce((a, x) => a + x.keys.length, 0) : inv.find(x => x.scope === sc)?.keys.length || 0; return h('button', { class: 'v-scope' + (S.vaultScope === sc ? ' active' : ''), role: 'tab', 'aria-selected': S.vaultScope === sc ? 'true' : 'false', onclick: () => { S.vaultScope = sc; S.resolved = null; render(); } }, ic(sc === '*' ? 'table' : sc === 'shared' ? 'layers' : 'source'), h('span', null, sc === '*' ? T('All', 'Tout') : scopeName(sc)), n ? h('span', { class: 'count' }, n) : null); })),
       h('div', null,
           panel({ title: all ? T('Every key', 'Toutes les clés') : scopeName(S.vaultScope), sub: entries.length + ' ' + t(entries.length === 1 ? 'vault.key' : 'vault.keys') }, keys),
-          S.vaultScope !== 'shared' && !all ? panel({ title: t('vault.resolve'), actions: [segmented(['dev', 'staging', 'prod'].map(e => ({ id: e, label: e })), S.vaultEnv, e => { S.vaultEnv = e; S.resolved = null; render(); post('vault:resolve', { repo: S.vaultScope, env: e }); }), btn(t('vault.run'), () => post('vault:run', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'play', small: true }), btn(t('vault.publish'), () => post('vault:publish', { repo: S.vaultScope, env: S.vaultEnv }), { icon: forgeIcon(S.fleet?.forge), small: true }), ...slotButtons('vault.publish', { repo: S.vaultScope, env: S.vaultEnv }), menuBtn([[t('vault.doc'), 'docs', () => post('vault:doc', { repo: S.vaultScope })], [t('vault.export'), 'copy', () => post('vault:export', { repo: S.vaultScope, env: S.vaultEnv })]])] },
+          S.vaultScope !== 'shared' && !all ? panel({ title: t('vault.resolve'), actions: [segmented(ENVS().map(e => ({ id: e, label: e })), S.vaultEnv, e => { S.vaultEnv = e; S.resolved = null; render(); post('vault:resolve', { repo: S.vaultScope, env: e }); }), btn(t('vault.run'), () => post('vault:run', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'play', small: true }), btn(t('vault.publish'), () => post('vault:publish', { repo: S.vaultScope, env: S.vaultEnv }), { icon: forgeIcon(S.fleet?.forge), small: true }), ...slotButtons('vault.publish', { repo: S.vaultScope, env: S.vaultEnv }), menuBtn([[t('vault.doc'), 'docs', () => post('vault:doc', { repo: S.vaultScope })], [t('vault.export'), 'copy', () => post('vault:export', { repo: S.vaultScope, env: S.vaultEnv })]])] },
             res ? (res.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' }, h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), h('th', null, T('Value', 'Valeur')), h('th', null, T('From', 'Origine')))), h('tbody', null, ...res.map(r => h('tr', null, h('td', { class: 'v-key', 'data-label': T('Key', 'Clé') }, h('code', null, r.key)), h('td', { 'data-label': T('Value', 'Valeur') }, h('span', { class: 'mono v-text' }, r.shown)), h('td', { 'data-label': T('From', 'Origine') }, tag(r.origin === 'repo' ? S.vaultScope : t('vault.shared')))))))) : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'))) : h('div', { class: 'panel-b' }, btn(t('vault.resolve'), () => post('vault:resolve', { repo: S.vaultScope, env: S.vaultEnv }), { icon: 'eye' }))) : null));
   }
 
@@ -1556,7 +1567,7 @@
       h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), patch ? null : h('th', null, ''))),
       h('tbody', null, ...lines.map(r => (r.heading !== undefined ? h('tr', { class: 'tv-group' }, h('th', { colspan: span, scope: 'colgroup' }, r.heading, h('span', { class: 'faint' }, ' ' + r.count))) : h('tr', { 'data-move': sorting && r.move ? r.move : undefined, class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
-        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, ...(i === 0 && sorting && r.move ? [h('div', { class: 'tv-moves' }, grip(r), cell(r, c, i))] : [cell(r, c, i)]))),
+        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') + ([undefined, null, ''].includes(r.cells?.[c.id]?.text ?? r.cells?.[c.id]) ? ' tv-none' : '') }, ...(i === 0 && sorting && r.move ? [h('div', { class: 'tv-moves' }, grip(r), cell(r, c, i))] : [cell(r, c, i)]))),
         patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, sorting && r.move && !moves.items(tv).get(r.move).held && moves.order(tv).indexOf(r.move) > moves.first(tv, r.move) ? btn('', () => { moves.to(tv, r.move, 0); render(); }, { small: true, kind: 'quiet', icon: 'up', title: T('First', 'En premier'), disabled: tv.busy }) : null, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null)))))));
     if (tv.layout === 'vault') return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head, nav, toolbar, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
@@ -1592,7 +1603,7 @@
       else if (!v.text) return h('td', { class: 'v-env none', 'data-label': c.label }, h('span', { class: 'faint' }, '·'));
       else if (v.kind === 'dots') inner = [h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, v.text), act ? h('span', { class: 'v-tools' }, btn('', act, { icon: 'edit', kind: 'quiet', small: true, title: v.action.label, busy: calling(tv, callKey(v.action, [r.id])) })) : null)];
       else inner = [h('div', { class: 'v-val' }, act ? h('button', { class: 'tag action ' + (v.tone || ''), onclick: act, title: v.title || v.action.label }, v.text) : state(v.text, v.tone || ''))];
-      return h('td', { class: c.id === 'key' ? 'v-key' : /^(dev|staging|prod)$/.test(c.id) ? 'v-env' + (v.tone === 'warn' || v.tone === 'bad' ? ' todo' : '') : '', 'data-label': c.label }, ...inner);
+      return h('td', { class: c.id === 'key' ? 'v-key' : /^(dev|staging|prod)$/.test(c.id) || c.env ? 'v-env' + (v.tone === 'warn' || v.tone === 'bad' ? ' todo' : '') : '', 'data-label': c.label }, ...inner);
     };
     const count = x => (tv.rows || []).filter(r => x === '*' || facetOf(r) === x).length;
     const table = rows.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table tv-table' },

@@ -34,6 +34,7 @@ window.corralPhoneHost = ({ T, emit, ask, tell, cache, pack, openUrl }) => {
     const p = pack();
     if (fleetOf !== p) {
       fleetOf = p;
+      load('core/environments.cjs').use(() => p.env.CORRAL_ENVIRONMENTS);
       fleet = load('core/fleetforge.cjs').createFleetForge({ env: () => p.env, processEnv: {}, forgeTypes: () => p.types, secrets: { get: async () => undefined }, starterOrigin: async () => '', request,
         workAccount: async w => { const token = p.tokens[place(w)] || p.tokens[w.host.toLowerCase()]; return token ? { token, source: 'phone' } : null; } });
     }

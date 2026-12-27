@@ -4,7 +4,7 @@
  *
  *   envelope (JSON)  { v: 1, alg: 'aes-256-gcm', kdf: 'scrypt', salt, iv, tag, data }   (base64 fields)
  *   payload          { v: 2, shared: { KEY: entry }, repos: { <repo>: { KEY: entry } } }
- *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string, value?: string,
+ *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string (core/environments.cjs), value?: string,
  *                      pending?: env[], note?: string, url?: string }
  *
  * `pending` lists the environments where the key is expected but has no value yet (declared from a template, see
@@ -22,7 +22,8 @@ const { promisify } = require('node:util');
 const { writeAtomic } = require('./starter.cjs');
 
 const scrypt = promisify(crypto.scrypt);
-const ENVS = ['dev', 'staging', 'prod'];
+const environments = require('./environments.cjs');
+const RESERVED = new Set(['secret', 'value', 'pending', 'note', 'url']);
 const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const BACKUPS = 10;
 
@@ -112,12 +113,14 @@ async function backup(file, dir) {
 // --- payload -----------------------------------------------------------------------------------------------------------
 
 function assertKey(key) { if (!KEY.test(String(key))) throw Error('Invalid key name: letters, digits and underscores.'); }
-function assertEnv(env) { if (!ENVS.includes(env)) throw Error('Unknown environment: dev, staging or prod.'); }
+function assertEnv(env) { if (!environments.ids().includes(env)) throw Error('Unknown environment: ' + env + ' (' + environments.ids().join(', ') + '; CORRAL_ENVIRONMENTS in corral.env).'); }
 const bucket = (payload, scope, create) => {
   if (scope === 'shared') return payload.shared;
   if (!payload.repos[scope] && create) payload.repos[scope] = {};
   return payload.repos[scope];
 };
+/** Every environment an entry has a value for, those off the list included: carrying or merging a vault loses none. */
+const envsIn = entry => [...new Set([...environments.ids(), ...Object.keys(entry || {}).filter(e => !RESERVED.has(e) && typeof entry[e] === 'string')])];
 const valueOf = (entry, env) => (entry ? (typeof entry[env] === 'string' ? entry[env] : typeof entry.value === 'string' ? entry.value : undefined) : undefined);
 
 /** Sets KEY for the environments given (a new entry is secret unless said otherwise). Returns a copy. */
@@ -128,7 +131,7 @@ function setEntry(payload, scope, key, envs, value, secret) {
   const next = structuredClone(normalize(payload));
   const b = bucket(next, scope, true);
   const entry = b[key] || { secret: secret ?? true };
-  if (typeof entry.value === 'string') { for (const e of ENVS) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
+  if (typeof entry.value === 'string') { for (const e of environments.ids()) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
   for (const e of envs) entry[e] = value;
   if (Array.isArray(entry.pending)) { entry.pending = entry.pending.filter(e => !envs.includes(e)); if (!entry.pending.length) delete entry.pending; }
   if (typeof secret === 'boolean') entry.secret = secret;
@@ -146,13 +149,13 @@ function declareEntries(payload, list) {
   const added = [];
   for (const d of list || []) {
     assertKey(d.key);
-    const envs = (d.envs?.length ? d.envs : ENVS).filter(e => { assertEnv(e); return true; });
+    const envs = (d.envs?.length ? d.envs : environments.ids()).filter(e => { assertEnv(e); return true; });
     if (d.scope !== 'shared') assertScope(d.scope);
     const b = bucket(next, d.scope, true);
     const fresh = !b[d.key];
     const entry = b[d.key] || { secret: d.secret ?? true };
     const missing = envs.filter(e => valueOf(entry, e) === undefined && !(entry.pending || []).includes(e));
-    if (missing.length) { entry.pending = [...new Set([...(entry.pending || []), ...missing])].sort((x, y) => ENVS.indexOf(x) - ENVS.indexOf(y)); added.push({ scope: d.scope, key: d.key, envs: missing }); }
+    if (missing.length) { entry.pending = [...new Set([...(entry.pending || []), ...missing])].sort((x, y) => environments.ids().indexOf(x) - environments.ids().indexOf(y)); added.push({ scope: d.scope, key: d.key, envs: missing }); }
     if (typeof d.note === 'string' && d.note) entry.note = d.note.slice(0, 300);
     if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) entry.url = d.url;
     if (fresh && !missing.length) continue;
@@ -237,9 +240,9 @@ function unsetEntry(payload, scope, key, env) {
   if (env) {
     assertEnv(env);
     const entry = b[key];
-    if (typeof entry.value === 'string') { for (const e of ENVS) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
+    if (typeof entry.value === 'string') { for (const e of environments.ids()) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
     delete entry[env];
-    if (!ENVS.some(e => typeof entry[e] === 'string')) delete b[key];
+    if (!Object.keys(entry).some(e => !RESERVED.has(e) && typeof entry[e] === 'string')) delete b[key];
   } else delete b[key];
   if (scope !== 'shared' && b && !Object.keys(b).length) delete next.repos[scope];
   return { payload: next, changed: true };
@@ -261,8 +264,8 @@ function inventory(payload) {
     scope,
     keys: Object.entries(entries || {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => ({
       key, secret: entry?.secret !== false,
-      envs: ENVS.filter(e => valueOf(entry, e) !== undefined),
-      ...(entry?.pending?.length ? { pending: entry.pending.filter(e => valueOf(entry, e) === undefined) } : {}),
+      envs: environments.ids().filter(e => valueOf(entry, e) !== undefined),
+      ...(entry?.pending?.length ? { pending: entry.pending.filter(e => environments.ids().includes(e) && valueOf(entry, e) === undefined) } : {}),
       ...(entry?.note ? { note: entry.note } : {}),
       ...(entry?.url ? { url: entry.url } : {}),
     })),
@@ -311,12 +314,12 @@ function environmentDoc(payload, repo) {
   const rows = new Map();
   for (const [origin, entries] of [['shared', p.shared], ['this repo', p.repos[repo]]])
     for (const [key, entry] of Object.entries(entries || {}))
-      rows.set(key, { origin, envs: ENVS.filter(e => valueOf(entry, e) !== undefined || (entry.pending || []).includes(e)), secret: entry.secret !== false });
+      rows.set(key, { origin, envs: environments.ids().filter(e => valueOf(entry, e) !== undefined || (entry.pending || []).includes(e)), secret: entry.secret !== false });
   const lines = [
     '# Environment', '',
     'The values live in the encrypted Corral vault (`corral.vault`), never in this repository.',
     'Run with them: `corral vault run --env dev --repo ' + repo + ' -- <command>`.', '',
-    'Environments: ' + ENVS.join(', ') + '. A key scoped to *this repo* wins over a *shared* one of the same name.', '',
+    'Environments: ' + environments.ids().join(', ') + '. A key scoped to *this repo* wins over a *shared* one of the same name.', '',
     '| Key | Scope | Environments | Kind |', '|---|---|---|---|',
     ...[...rows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, r]) => '| `' + k + '` | ' + r.origin + ' | ' + r.envs.join(', ') + ' | ' + (r.secret ? '**secret**' : 'plain') + ' |'),
   ];
@@ -359,7 +362,7 @@ function mergePayload(base, incoming, mode = 'keep') {
       if (!KEY.test(key) || !entry || typeof entry !== 'object') continue;
       const b = bucket(next, scope, true);
       const mine = b[key] || { secret: entry.secret !== false };
-      for (const e of ENVS) {
+      for (const e of envsIn(entry)) {
         const theirs = valueOf(entry, e);
         if (theirs === undefined) continue;
         const has = valueOf(mine, e);
@@ -367,8 +370,8 @@ function mergePayload(base, incoming, mode = 'keep') {
         else if (mode === 'theirs' && has !== theirs) { mine[e] = theirs; replaced++; }
         else kept++;
       }
-      if (typeof mine.value === 'string') { for (const e of ENVS) if (mine[e] === undefined) mine[e] = mine.value; delete mine.value; }
-      const pend = [...new Set([...(mine.pending || []), ...(entry.pending || [])])].filter(e => ENVS.includes(e) && valueOf(mine, e) === undefined);
+      if (typeof mine.value === 'string') { for (const e of environments.ids()) if (mine[e] === undefined) mine[e] = mine.value; delete mine.value; }
+      const pend = [...new Set([...(mine.pending || []), ...(entry.pending || [])])].filter(e => environments.ids().includes(e) && valueOf(mine, e) === undefined);
       if (pend.length) mine.pending = pend; else delete mine.pending;
       if (entry.note && !mine.note) mine.note = entry.note;
       if (entry.url && !mine.url) mine.url = entry.url;
@@ -380,6 +383,6 @@ function mergePayload(base, incoming, mode = 'keep') {
 
 module.exports = {
   TRANSPORT, exportSealed, importSealed, mergePayload,
-  ENVS, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
+  get ENVS() { return environments.ids(); }, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
   setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, exportLines, dotenvLines, environmentDoc, looksSecret,
 };

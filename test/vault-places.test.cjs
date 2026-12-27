@@ -8,7 +8,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { vscode, context } = require('./helpers/vscode-mock.cjs');
-const { plan, placeOf, refsOf, leftovers, namesAll } = require('../core/vaultplan.cjs');
+const { plan, placeOf, refsOf, leftovers, namesAll, orgReach, unscoped, scopedKey } = require('../core/vaultplan.cjs');
+const environments = require('../core/environments.cjs');
 const vaultfile = require('../core/vaultfile.cjs');
 
 const WF = `jobs:
@@ -54,6 +55,27 @@ test('what a key left behind goes only once its places have it, and only when no
   assert.equal(namesAll([WF]), true); assert.equal(namesAll([WF + '    secrets: inherit\n']), false); assert.equal(namesAll([]), false);
 });
 
+test('the environments are a setting: any number, each with its name on the forge, dev and prod always there', t => {
+  assert.deepEqual(environments.parse('').list.map(e => [e.id, e.forge]), [['dev', ''], ['staging', 'staging'], ['prod', 'production']]);
+  const p = environments.parse('dev, qa, staging=preprod, eu=production-eu, qa, All, x=;'); assert.deepEqual(p.list.map(e => [e.id, e.forge]), [['dev', ''], ['qa', 'qa'], ['staging', 'preprod'], ['eu', 'production-eu'], ['prod', 'production']]); assert.deepEqual(p.problems, ['qa', 'All', 'x=;']);
+  environments.use(() => 'dev, qa, staging, prod, eu=production-eu'); t.after(() => environments.use(() => ''));
+  assert.deepEqual([scopedKey('DB', 'production-eu'), unscoped('DB__PRODUCTION_EU'), unscoped('DB__PRODUCTION')], ['DB__PRODUCTION_EU', { key: 'DB', environment: 'production-eu' }, { key: 'DB', environment: 'production' }]);
+  const others = { qa: rows({ DEPLOY_TOKEN: 'q', DB: '1' }), staging: rows({ DEPLOY_TOKEN: 's', DB: '1' }), prod: rows({ DEPLOY_TOKEN: 'p', DB: '1' }) }, eu = plan({ rows: rows({ DEPLOY_TOKEN: 'e', DB: '2' }), others, refs, env: 'eu' });
+  assert.deepEqual(places(eu), ['DEPLOY_TOKEN:production-eu']); assert.deepEqual(eu.conflicts, [{ key: 'DB', secret: true, referenced: true, envs: ['qa', 'staging', 'prod', 'eu'] }], 'one of four differs: to choose');
+  assert.equal(refsOf({ workflows: ["jobs:\n  a:\n    steps:\n      - run: x ${{ secrets.DB__QA }}\n"] }).DB__QA.inEnvJob, true, 'Gitea and Forgejo: the end of the name is the environment');
+  let v = vaultfile.setEntry(vaultfile.empty(), 'api', 'DB', ['eu', 'prod'], 'x', true); assert.throws(() => vaultfile.setEntry(v, 'api', 'DB', ['nope'], 'x'), /dev, qa, staging, prod, eu/);
+  environments.use(() => ''); assert.deepEqual(vaultfile.inventory(v).find(x => x.scope === 'api').keys[0].envs, ['prod']); v = vaultfile.unsetEntry(v, 'api', 'DB', 'prod').payload;
+  assert.equal(vaultfile.mergePayload(vaultfile.empty(), v).payload.repos.api.DB.eu, 'x', 'an environment off the list keeps its values, through a transport too');
+});
+
+test('the organization: chosen, used where the forge and the plan allow it, the repository otherwise', () => {
+  assert.deepEqual([orgReach({ visibility: 'private', plan: 'free', owner: 'organization' }), orgReach({ visibility: 'private', plan: 'team' }), orgReach({ visibility: 'public', plan: 'free' }), orgReach({ visibility: 'private', owner: 'organization' }, 'gitlab'), orgReach({ visibility: 'public', owner: 'user' }, 'gitea')].map(r => r.allowed), [false, true, true, true, false]);
+  const pins = { INSTALL_TOKEN: { place: 'organization' } }, shared = o => rows(o).map(r => ({ ...r, origin: 'shared' })), p = (org, origin) => plan({ rows: shared({ INSTALL_TOKEN: 'a' }).map(r => ({ ...r, origin: origin || r.origin })), others: { staging: shared({ INSTALL_TOKEN: 'a' }) }, refs, env: 'prod', pins, org });
+  assert.deepEqual([places(p(true)), places(p(false)), places(p(true, 'repo'))], [['INSTALL_TOKEN:organization'], ['INSTALL_TOKEN:repository'], ['INSTALL_TOKEN:repository']]); assert.match(p(false).entries[0].why, /plan of the forge/);
+  const found = ['repository', 'organization'].map(level => ({ key: 'INSTALL_TOKEN', kind: 'secret', level, environment: '' }));
+  assert.deepEqual(leftovers({ keys: ['INSTALL_TOKEN'], found, plans: [p(true)], sure: true }).map(x => x.level), ['repository'], 'the copy of the repository would hide the one of the organization');
+});
+
 /** A repository with its pipeline, a vault, and GitHub behind a fake fetch that keeps what it is sent. */
 async function bench(t, { scopes, gh } = {}) {
   const saved = { fetch: globalThis.fetch, env: { ...process.env }, warn: vscode.window.showWarningMessage, pick: vscode.window.showQuickPick, term: vscode.window.createTerminal, closed: vscode.window.onDidCloseTerminal, clip: vscode.env.clipboard };
@@ -73,6 +95,10 @@ async function bench(t, { scopes, gh } = {}) {
     if (m?.[2]) { init.method === 'DELETE' ? held.delete(at + ':' + m[2]) : held.add(at + ':' + m[2]); return answer(init.method === 'DELETE' ? 204 : 201); }
     if (m) return answer(200, { secrets: [...held].filter(x => x.startsWith(at + ':')).map(x => ({ name: x.split(':')[1], updated_at: '2026-01-01T00:00:00Z' })) });
     if (/\/environments(\?|$)/.test(route)) return answer(200, { environments: [{ name: 'staging' }, { name: 'production' }] });
+    if (state.plan && route === '/orgs/acme') return answer(200, { login: 'acme', plan: { name: state.plan } });
+    const o = state.plan && /^\/orgs\/acme\/actions\/secrets(?:\/(\w[\w-]*))?/.exec(route); if (o?.[1] === 'public-key') return answer(200, { key, key_id: '1' });
+    if (o?.[1] && init.method === 'PUT') { held.add('organization:' + o[1]); return answer(201); }
+    if (/^\/repos\/acme\/api\/actions\/organization-secrets/.test(route)) return answer(200, { secrets: [...held].filter(x => x.startsWith('organization:')).map(x => ({ name: x.split(':')[1] })) });
     if (route === '/repos/acme/api') return answer(200, { name: 'api', id: 1, private: true, visibility: 'private', permissions: { admin: true }, owner: {} });
     if (init.method === 'PUT' && /\/environments\/\w+$/.test(route)) return answer(200, {});
     if (route === '/user') return answer(200, { login: 'ana' });
@@ -86,7 +112,7 @@ async function bench(t, { scopes, gh } = {}) {
   await h.handle(view, { type: 'fleet:refresh' });
   const say = async line => { const end = '-- ' + crypto.randomUUID(); msgs.length = 0; await h.execute(line, (text, tone) => msgs.push({ text, tone })).catch(e => msgs.push({ text: e.message, tone: 'bad' })); return msgs.filter(m => m.text && m.text !== end).map(m => m.text).join('\n'); };
   t.after(() => say('vault lock')); // its timer would keep the process
-  return { st, say, held, calls, asked, picks, state };
+  return { refresh: () => h.handle(view, { type: 'fleet:refresh' }), st, say, held, calls, asked, picks, state };
 }
 
 test('Publish asks once which value a shared place gets, keeps the answer, and removes the copy left behind', async t => {
@@ -108,4 +134,15 @@ test('without the right to delete, a window gives the command and runs it, then 
   await b.say('repos delete api --remote'); assert.match(b.asked[0][1], /gh auth refresh -h github\.com -s delete_repo/); assert.deepEqual(terms, ['auth refresh -h github.com -s delete_repo']); assert.equal(typed, 1, 'the name is asked next');
   b.state.scopes = 'repo'; const copied = []; vscode.env.clipboard = { writeText: async x => { copied.push(x); } }; vscode.window.showWarningMessage = async (_m, _o, ...x) => x[1];
   await b.say('repos delete api --remote'); assert.deepEqual(copied, ['gh auth refresh -h github.com -s delete_repo']); assert.equal(typed, 1, 'nothing more is asked'); assert.ok(!b.calls.some(c => c.startsWith('DELETE')));
+});
+
+test('a key kept for the organization goes there on a paid plan, and its repository copy goes away', async t => {
+  const b = await bench(t); b.state.plan = 'team'; b.held.add('repository:INSTALL_TOKEN');
+  await fs.writeFile(path.join(b.st, 'corral.env'), 'CORRAL_ORG=acme\nCORRAL_HOST=github.com\nCORRAL_TOKEN=x\nCORRAL_ENVIRONMENTS=dev, qa, staging, prod\n');
+  await fs.writeFile(path.join(b.st, 'corral.vault-places.json'), JSON.stringify({ shared: { INSTALL_TOKEN: { place: 'organization' } }, repos: { api: { DB: { from: 'prod' } } } }));
+  let payload = await vaultfile.read(path.join(b.st, 'corral.vault'), process.env.CORRAL_VAULT_KEY); payload = vaultfile.unsetEntry(payload, 'api', 'INSTALL_TOKEN').payload; environments.use(() => 'dev, qa, staging, prod');
+  payload = vaultfile.setEntry(payload, 'shared', 'INSTALL_TOKEN', ['qa', 'staging', 'prod'], 'i', true); payload = vaultfile.setEntry(payload, 'api', 'DEPLOY_TOKEN', ['qa'], 'q', true); await vaultfile.write(path.join(b.st, 'corral.vault'), process.env.CORRAL_VAULT_KEY, payload);
+  await b.refresh();
+  const said = await b.say('vault publish --repo api --env qa');
+  assert.deepEqual([...b.held].sort(), ['organization:INSTALL_TOKEN', 'qa:DEPLOY_TOKEN'], said + '\n' + b.calls.join('\n'));
 });
