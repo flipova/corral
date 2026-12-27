@@ -68,11 +68,24 @@ body.phone { display: flex; flex-direction: column; height: 100dvh; overscroll-b
 
   .phone .btn { max-width: 100%; } .phone .empty .btn, .phone .ai-layout .btn { white-space: normal; height: auto; } .phone .ai-layout > *, .phone .ai-layout .empty { min-width: 0; max-width: 100%; }
 
-  /* rows: the text on its line, the buttons under it */
-  .phone .r { flex-wrap: wrap; } .phone .r-main { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; } .phone .r-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; opacity: 1; } .phone .r-act:has(.btn:not(.icon)) { flex: 1 0 100%; }
+  /* rows: a button or two beside the text; more, under it (mobile-fit.js) */
+  .phone .r-main { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; } .phone .r-act { display: flex; flex: none; justify-content: flex-end; gap: 6px; opacity: 1; }
+  .phone .r.under { flex-wrap: wrap; } .phone .r.under .r-act { flex: 1 0 100%; flex-wrap: wrap; }
   .phone .panel-h { flex-wrap: wrap; } .phone .toolbar { flex-wrap: wrap; } .phone .toolbar > .input, .phone .toolbar > .search-field { flex: 1 1 100%; max-width: none; width: auto; }
   .phone pre { white-space: pre-wrap; overflow-wrap: anywhere; } .phone table { max-width: 100%; }
   .phone .cols, .phone .split { grid-template-columns: minmax(0, 1fr); }
+
+  .phone .toolbar :is(form, div, span):has(> .input) { min-width: 0; max-width: 100%; } .phone .toolbar :is(form, div, span) > .input { min-width: 0; flex: 1 1 0; }
+  /* what mobile-fit.js puts away */
+  .phone .phone-away { display: none !important; } .phone .phone-short > span { display: none; } .phone .phone-short { min-width: 44px; justify-content: center; } .phone .btn > .plugin-badge { display: none; } .phone :not(.bar-actions) > .btn.icon[aria-haspopup] svg { width: 20px; height: 20px; stroke-width: 3; }
+  .phone .phone-fold:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .phone .phone-fold { cursor: pointer; }
+  .phone .ask-item.danger { color: var(--bad); } .phone .ask-item:disabled { opacity: .5; }
+  /* menus: from the bottom, wide, whatever opened them */
+  .phone .floating.menu { position: fixed; left: 0 !important; right: 0; top: auto !important; bottom: 0; max-width: none; width: auto; max-height: 70dvh; overflow: auto; border-radius: 14px 14px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); z-index: 1000; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .35); } .phone .floating.menu button { font-size: 15px; }
+  .phone .kvrow { grid-template-columns: minmax(0, 1fr) auto; } .phone .kvrow .k { grid-column: 1 / -1; } .phone .kvrow .v > .mono.grow:not(:empty) { overflow-wrap: anywhere; min-width: 0; }
+  .phone .ops-chain { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .phone .ops-chain::before, .phone .ops-chain > *::after { content: none; }
+  .phone .page:has(> .term-screen) { padding-bottom: 12px; height: 100%; } .phone .term-screen { height: 100%; min-height: 200px; }
+  .phone .term-line { padding: 6px 8px; gap: 4px; } .phone .term-input { min-width: 0; } .phone .term-line .btn span { display: none; }
 
   /* windows rise from the bottom, over the bar */
   .phone .overlay { align-items: flex-end; padding: 0; z-index: 1000; } .phone .overlay .dialog { width: 100%; max-width: none; margin: 0; max-height: 92dvh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; padding-bottom: env(safe-area-inset-bottom); display: flex; flex-direction: column; }
@@ -82,12 +95,27 @@ body.phone { display: flex; flex-direction: column; height: 100dvh; overscroll-b
 
   /* the views of the plugins: full screen, the bar stays */
   .phone .gv { inset: 0 0 calc(54px + env(safe-area-inset-bottom)); padding-top: env(safe-area-inset-top); }
-  .phone .gv-head { flex-wrap: wrap; } .phone .tv-search { width: auto; flex: 1 1 140px; height: 40px; } .phone .tv-filter { height: 40px; max-width: 100%; flex: 1 1 140px; }
+  .phone .gv-head { flex-wrap: wrap; } .phone .tv-search { width: auto; flex: 1 1 120px; height: 40px; } .phone .tv-filter { height: 40px; max-width: 100%; flex: 1 1 120px; min-width: 0; }
+  .phone .gv-head { gap: 4px 8px; padding: 6px 12px; } .phone .gv-head > strong { flex: 1 1 calc(100% - 100px); }
+  .phone :is(.gv-head, .tv-workspace-tools) > .btn.refresh { min-width: 40px; justify-content: center; } .phone :is(.gv-head, .tv-workspace-tools) > .btn.refresh > span:not(.spin) { display: none; } .phone .gv-head > .plugin-badge { display: none; } .phone .gv-head > .btn:last-child { order: 1; } .phone .gv-head > .grow { display: none; } .phone .gv-head > :is(.faint, .btn, .input) { order: 2; } .phone .gv-head > .btn:last-child { order: 1; }
+  .phone .tv-workspace-tools { padding: 8px 12px; } .phone .tv-workspace-tools .tv-search { max-width: none; min-width: 0; }
   .phone .tv-table:not(.tv-diff) td.tv-check + td { padding-left: 32px !important; }
+  /* a card: what it is on the first line, its icons in the corner, the rest two by two */
+  .phone .tv-table:not(.tv-diff) tbody tr:not(.tv-group) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  .phone .tv-table:not(.tv-diff) td:not(.tv-check, .tv-actions):is(:first-child, .tv-check + td) { grid-column: 1 / -1; } .phone .tv-table:not(.tv-diff) td:first-child:not(.tv-check)::before { content: none; }
+  .phone .tv-table:not(.tv-diff) td:empty, .phone .tv-table:not(.tv-diff) td.tv-actions:not(:has(.btn)) { display: none; }
+  .phone .tv-table:not(.tv-diff) tr:has(> .tv-actions .btn) > td:is(:first-child:not(.tv-check), .tv-check + td) { padding-right: 88px !important; min-height: 28px; }
+  .phone .tv-table:not(.tv-diff) td.tv-actions:not(:has(.btn:not(.icon), .btn:nth-child(3))) { position: absolute; top: 4px; right: 4px; }
+  .phone .tv-table:not(.tv-diff) tr:has(> .tv-actions :is(.btn:not(.icon), .btn:nth-child(3))) > td { padding-right: 0 !important; } .phone .tv-actions > .row { flex-wrap: wrap; }
+  .phone .tv-plain:not(.tv-diff) tbody tr:not(.tv-group) { display: flex; gap: 2px 12px; padding: 8px 12px; } .phone .tv-plain:not(.tv-diff) td:nth-child(3):not(.tv-actions) { flex: 1 1 0; min-width: 110px; } .phone .tv-plain:not(.tv-diff) td:nth-child(4):not(.tv-actions) { flex: none; }
+  .phone .tv-plain .tv-moves .tv-two { display: flex; gap: 8px; align-items: baseline; } .phone .tv-plain .tv-place { font-weight: 600; white-space: nowrap; } .phone .tv-plain:not(.tv-diff) tr[data-move] > td:nth-child(2) { margin-left: 32px; }
+  .phone .tv-grip { width: 40px; height: 40px; margin: -6px 0 -6px -10px; } .phone .tv-order { padding: 10px 12px; }
   .phone .pair { justify-content: center; }
   .phone .watch-top { gap: 18px; justify-content: space-between; } .phone .watch-top .grow { display: none; } .phone .watch-top .btn { flex: 1 1 100%; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .phone .rail { transition: none; } }
+/* a phone on its side: height is what is missing */
+@media (max-height: 480px) and (max-width: 960px) { .phone .phone-bar button { min-height: 40px; } .phone .phone-bar button > span:not(.phone-ic) { display: none; } .phone .bar { padding: 4px 16px; } .phone .phone-strip { padding-top: 2px; padding-bottom: 2px; } .phone .gv { bottom: calc(40px + env(safe-area-inset-bottom)); } }
 /* files, terminals */
 .phone .dialog.full .phone-file { flex: 1; height: auto; min-height: 30vh; }
 .phone .dialog.full { height: 92dvh; } .phone .dialog.full > .panel-b { flex: 1; } .phone .dialog.full .ask-list { max-height: none; flex: 1; }

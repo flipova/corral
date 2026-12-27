@@ -227,7 +227,7 @@ function createMobile(deps) {
     if (built) return built;
     const map = new Map();
     const read = f => fs.readFile(path.join(deps.root, f));
-    for (const f of [...SCRIPTS, 'corral.css', 'mobile.css', 'mobile.js', 'mobile-tools.js', 'mobile-host.js', 'corral.svg', 'icon.png', 'mobile-192.png', 'mobile-512.png']) map.set('/media/' + f, await read('media/' + f));
+    for (const f of [...SCRIPTS, 'corral.css', 'mobile.css', 'mobile.js', 'mobile-tools.js', 'mobile-fit.js', 'mobile-host.js', 'corral.svg', 'icon.png', 'mobile-192.png', 'mobile-512.png']) map.set('/media/' + f, await read('media/' + f));
     map.set('/services/forge.mjs', await read('services/forge.mjs'));
     const modules = await Promise.all(MODULES.map(async f => JSON.stringify(f) + ': function (require, module, exports) {\n' + (await read(f)).toString('utf8') + '\n}'));
     // `import('../services/forge.mjs')` of these modules is relative to this file: /app/modules.js
@@ -243,7 +243,7 @@ function createMobile(deps) {
     + '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1d1f23" media="(prefers-color-scheme: dark)"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">'
     + '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/media/corral.svg?v=' + v + '"><link rel="apple-touch-icon" href="/media/mobile-192.png?v=' + v + '">'
     + '<link rel="stylesheet" href="/media/corral.css?v=' + v + '"><link rel="stylesheet" href="/media/mobile.css?v=' + v + '"></head><body class="phone" data-mode="' + deps.mode() + '"' + (deps.local ? ' data-local' : '') + ' data-version="' + v + '"><div id="shell"></div>'
-    + ['/app/modules.js', '/media/icons.js', '/media/mobile-host.js', '/media/mobile-tools.js', '/media/mobile.js'].map(f => '<script src="' + f + '?v=' + v + '"></script>').join('')
+    + ['/app/modules.js', '/media/icons.js', '/media/mobile-host.js', '/media/mobile-tools.js', '/media/mobile-fit.js', '/media/mobile.js'].map(f => '<script src="' + f + '?v=' + v + '"></script>').join('')
     + '<template id="corral-scripts">' + SCRIPTS.filter(f => f !== 'icons.js').map(f => '/media/' + f + '?v=' + v).join(' ') + '</template></body></html>';
   const manifest = () => JSON.stringify({ name: 'Corral', short_name: 'Corral', start_url: '/', scope: '/', display: 'standalone', background_color: '#ffffff', theme_color: '#ffffff', icons: [{ src: '/media/mobile-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/media/mobile-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] });
   // `connect-src https:` : with the computer off the page talks to the forges; it loads no script but its own

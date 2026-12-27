@@ -4,7 +4,13 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
-## Since 4.1.0
+## Since 4.1.1
+
+- **A denser phone**: the buttons that took several lines are behind one `⋯`, a button alone stays beside its text, long explanations are folded (a touch opens them), menus rise from the bottom, the tables of the plugins are compact cards. A touch beside a menu closes it without pressing what is under it.
+- **Order of the queue of the runners** (*CI runners* 1.16): drag a waiting job to have it pass first.
+- A table of a plugin can be put in order by hand (`reorder`), with the mouse, a finger or the keyboard.
+
+## 4.1.1
 
 - **The way to the phone, set up in one click**: Tailscale, or a Cloudflare tunnel on your domain; the configuration of Caddy or nginx is written for you; Corral checks that the address leads to it. Tailscale without HTTPS allowed no longer fails without a word: its page opens.
 - **Same Wi-Fi**: a phone that does not get through is helped: firewall of Windows opened from the screen **Phone**, choice of the address, `http://` led to `https://`; the address of the real network comes before those of virtual machines.

@@ -650,6 +650,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
   .tv-table:not(.tv-diff) tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 12px; padding: 10px 12px; border-top: 1px solid var(--line); position: relative; }
   .tv-table:not(.tv-diff) td { display: block; width: auto; border: 0; padding: 0 !important; min-width: 0; }
   .tv-table:not(.tv-diff) td::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); padding: 0; }
+  .tv-plain:not(.tv-diff) tbody tr:not(.tv-group) { display: flex; flex-wrap: wrap; gap: 2px 12px; } .tv-plain:not(.tv-diff) td::before { content: none; } .tv-plain:not(.tv-diff) td:first-child { flex: 1 0 100%; }
   .tv-table:not(.tv-diff) td.tv-check { position: absolute; top: 10px; left: 12px; }
   .tv-table:not(.tv-diff) td.tv-check + td { padding-left: 26px !important; }
   .tv-table:not(.tv-diff) td:is(.tv-check, .tv-actions)::before, .tv-table:not(.tv-diff) td.tv-check + td::before { content: none; }
@@ -720,3 +721,8 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .install-step { display: flex; gap: 12px; align-items: flex-start; } .step-n { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font-size: 12px; display: grid; place-items: center; }
 .ask-path { overflow-wrap: anywhere; }
 .proxy { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); font: 12px/1.5 var(--mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* rows put in order by hand */
+.tv-moves { display: flex; align-items: center; gap: 6px; } .tv-moves > :last-child { min-width: 0; }
+.tv-grip { flex: none; display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--muted); cursor: grab; touch-action: none; } .tv-grip:hover:not(:disabled) { background: var(--hover); color: var(--fg); } .tv-grip:disabled { cursor: default; opacity: .6; } .tv-grip svg { pointer-events: none; stroke-width: 2.6; } .tv-grip:disabled svg { stroke-width: 1.8; width: 14px; }
+.tv-table tr.tv-drag { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); box-shadow: inset 2px 0 0 var(--accent); cursor: grabbing; user-select: none; }
+.tv-order { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--accent); background: var(--float); }

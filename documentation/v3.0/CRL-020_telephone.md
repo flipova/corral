@@ -58,6 +58,7 @@ VS Code doit être ouvert avec l'espace de travail : Corral tourne dedans. Une s
 
 - **Tous les écrans de Corral**, et les tableaux et graphes des plugins. Ce que VS Code demanderait (une confirmation, un nom, un choix, un dossier de l'ordinateur) s'affiche sur le téléphone qui a agi. Un fichier s'ouvre sur le téléphone et s'enregistre, sauf s'il a changé entre-temps sur l'ordinateur.
 - **Surveillance**, aussi sur l'ordinateur : les pipelines et les pull requests ouvertes de toute la flotte. Relancer, annuler, fusionner (le commit affiché, ou rien), et l'état de l'ordinateur. L'écran se relit toutes les deux minutes tant qu'il est ouvert.
+- **Sur un petit écran**, le bouton principal reste et les autres sont derrière `⋯` ; une longue explication montre trois lignes, un toucher l'ouvre.
 - Ce qui n'a de sens que sur l'ordinateur (un terminal de VS Code, une fenêtre, un dossier dans l'explorateur) s'y ouvre, et le téléphone le dit.
 <!-- corral:section:end id="s03" -->
 

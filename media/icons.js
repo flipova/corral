@@ -56,6 +56,7 @@ const corralIcons = (() => {
     compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z',
     layers: 'M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
     filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+    grip: 'M9 5.5h.01M15 5.5h.01M9 12h.01M15 12h.01M9 18.5h.01M15 18.5h.01',
     menu: 'M4 6h16M4 12h16M4 18h16',
     chevron: 'M9 6l6 6-6 6',
     chevronLeft: 'M15 6l-6 6 6 6',

@@ -281,3 +281,9 @@ test('a way set up by itself, step after step, with programs that answer as the 
   await w.mobile.handle(w.pc, { type: 'mobile:proxy', host: 'corral.exemple.fr' }); assert.match(w.pc.last.caddy, /reverse_proxy 127\.0\.0\.1:/); await assert.rejects(w.mobile.handle(w.pc, { type: 'mobile:proxy', host: 'a;b' }), /adresse/);
   await assert.rejects(w.mobile.handle({ remote: { device: 'x' }, postMessage: async () => {} }, { type: 'mobile:setup', way: 'tailscale' }), /ordinateur/);
 });
+
+test('every script the page of the phone names is served', async t => {
+  const w = await world(t); const page = await fetch('http://127.0.0.1:' + w.port + '/').then(r => r.text());
+  const names = [...page.matchAll(/(?:src="|href="|[ >])(\/(?:media|app)\/[^" <]+)/g)].map(m => m[1]); assert.ok(names.some(n => n.includes('mobile-fit.js')));
+  for (const n of new Set(names)) assert.equal((await fetch('http://127.0.0.1:' + w.port + n)).status, 200, n);
+});

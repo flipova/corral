@@ -29,7 +29,7 @@
   const post = (type, extra = {}) => api.postMessage({ type, ...extra });
   /** A button. `kind`: primary | quiet | danger. Without a label it is an icon button and `title` names it. */
   function btn(label, onclick, { icon, kind = '', small, title, disabled, busy, badge } = {}) {
-    const cls = ['btn', kind, small && 'sm', !label && 'icon'].filter(Boolean).join(' ');
+    const cls = ['btn', kind, small && 'sm', !label && 'icon', label && icon === 'refresh' && 'refresh'].filter(Boolean).join(' ');
     return h('button', { class: cls, type: 'button', onclick, title: title || undefined, 'aria-label': title || label, disabled: disabled || busy }, busy ? h('span', { class: 'spin' }) : icon ? ic(icon) : null, label ? h('span', null, label) : null, badge ? pluginBadge(badge) : null);
   }
   /** What comes from a plugin says so: a small badge with the name of the plugin, on buttons, menu items, rows and views. */
@@ -1425,7 +1425,7 @@
     const tv = S.table;
     if (!tv?.every || !tv.again?.command || document.visibilityState !== 'visible') return;
     tv.readAt ||= Date.now();
-    if (Date.now() - tv.readAt < Math.max(30, Number(tv.every) || 0) * 1000 || tv.busy || tv.sel?.size || document.querySelector('.overlay') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
+    if (Date.now() - tv.readAt < Math.max(30, Number(tv.every) || 0) * 1000 || tv.busy || tv.order || S.dragging || tv.sel?.size || document.querySelector('.overlay') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return;
     tv.readAt = Date.now();
     tableAction(tv, { label: tv.title, command: tv.again.command, args: tv.again.args });
   };
@@ -1447,6 +1447,40 @@
     return { ...next, source, q: keep ? old.q : '', filter: keep ? old.filter : next.filter, tab: keep ? old.tab : next.tab,
       calls: old.calls, busy: old.busy, sel: new Set(keep ? [...(old.sel || [])].filter(id => selection.has(id)) : []) };
   }
+  /**
+   * Rows put in another order by hand: `reorder: { command, place }` in the view, `move: '<key>'` on the rows (those of
+   * one key go together), `held: '<why>'` on those that keep their place: what came after them cannot pass before.
+   * The order goes to the command (args.order, keys comma-separated) once it is applied, not at each move.
+   */
+  const moves = {
+    items(tv) { const m = new Map(); for (const r of tv.rows || []) if (r.move) { const x = m.get(r.move) || { key: r.move, held: '' }; x.held ||= r.held || ''; m.set(r.move, x); } return m; },
+    order(tv) { return tv.order || [...this.items(tv).keys()]; },
+    first(tv, key) { const items = [...this.items(tv).values()], own = items.findIndex(x => x.key === key), now = this.order(tv); return Math.max(0, ...items.slice(0, own).filter(x => x.held).map(x => now.indexOf(x.key) + 1)); },
+    to(tv, key, at) {
+      if (this.items(tv).get(key)?.held) return;
+      const now = this.order(tv), i = Math.max(this.first(tv, key), Math.min(now.length - 1, at)), rest = now.filter(k => k !== key); rest.splice(i, 0, key);
+      tv.order = rest.join() === [...this.items(tv).keys()].join() ? null : rest;
+    },
+    sort(tv, list, keyOf = r => r.move) { const now = this.order(tv), all = list.filter(keyOf).map((r, i) => ({ r, i })).sort((a, b) => now.indexOf(keyOf(a.r)) - now.indexOf(keyOf(b.r)) || a.i - b.i); let n = 0; return list.map(r => (keyOf(r) ? all[n++].r : r)); },
+    grab(tv, key, e) {
+      if (e.button) return;
+      e.preventDefault(); const grip = e.currentTarget, body = grip.closest('.tv-body'), before = tv.order, keyOf = x => x.dataset.move; let y = e.clientY, timer;
+      const rows = () => [...body.querySelectorAll('tr[data-move]')], mark = on => { for (const r of rows()) r.classList.toggle('tv-drag', on && keyOf(r) === key); };
+      const place = () => {
+        // the block whose middle the finger has passed
+        const now = this.order(tv), from = now.indexOf(key), mid = k => { const l = rows().filter(r => keyOf(r) === k).map(r => r.getBoundingClientRect()); return (l[0].top + l.at(-1).bottom) / 2; };
+        let to = from; while (to > 0 && y < mid(now[to - 1])) to--; if (to === from) while (to < now.length - 1 && y > mid(now[to + 1])) to++;
+        if (to === from) return;
+        this.to(tv, key, to); const list = rows(), slots = list.map(r => { const s = document.createComment(''); r.replaceWith(s); return s; }); this.sort(tv, list, keyOf).forEach((r, i) => { slots[i].replaceWith(r); const p = r.querySelector('.tv-place'); if (p) p.textContent = 'n° ' + (i + 1); });
+      };
+      const near = () => { const b = body.getBoundingClientRect(), d = y < b.top + 48 ? -10 : y > b.bottom - 48 ? 10 : 0; if (d) { body.scrollTop += d; place(); } };
+      const move = ev => { y = ev.clientY; place(); };
+      const end = keep => { clearInterval(timer); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); removeEventListener('keydown', esc, true); S.dragging = false; if (!keep) tv.order = before; render(); };
+      const up = () => end(true), cancel = () => end(false), esc = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(false); } };
+      // the page listens, not the row: a row put elsewhere in the page loses the pointer it had captured
+      S.dragging = true; mark(true); timer = setInterval(near, 30); addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc, true);
+    },
+  };
   function tableView(tv) {
     tv.sel ||= new Set();
     const cols = tv.columns || [];
@@ -1491,7 +1525,7 @@
     // the shares of the columns, whatever they add up to; the boxes and the actions have a size of their own
     const share = cols.reduce((n, c) => n + (Number(c.width) || 0), 0);
     const fit = !patch && share > 0;
-    const most = Math.max(0, ...shown.map(r => (r.actions || []).reduce((n, a) => n + (a.icon && !a.text ? 30 : 42 + 7 * String(a.label || '').length), r.url ? 30 : 0)));
+    const most = Math.max(0, ...shown.map(r => (r.actions || []).reduce((n, a) => n + (a.icon && !a.text ? 30 : 42 + 7 * String(a.label || '').length), (r.url ? 30 : 0) + (r.move ? 30 : 0))));
     const span = cols.length + (tv.select ? 1 : 0) + (patch ? 0 : 1);
     const colgroup = fit ? h('colgroup', null, tv.select ? h('col', { style: 'width:34px' }) : null, ...cols.map(c => h('col', { style: 'width:' + Math.round((Number(c.width) || 1) / share * 1000) / 10 + '%' })), h('col', { style: 'width:' + Math.max(44, most + 16) + 'px' })) : null;
     // a long name breaks after _ / or -, not in the middle of a word
@@ -1501,7 +1535,7 @@
       if (patch) return cellText(r, c);
       if (v && typeof v === 'object') {
         if (!v.text) return h('span', { class: 'faint' }, '·');
-        const main = v.tone === undefined ? h('span', { class: v.mono ? 'mono' : '' }, ...soft(v.text)) : fit ? h('span', { class: 'state ' + (v.tone || '') }, h('span', null, ...soft(v.text))) : state(String(v.text), v.tone || '');
+        const main = r.move && c.id === tv.reorder?.place ? h('span', { class: 'tv-place' }, 'n° ' + (places.get(r.id) || '')) : v.tone === undefined ? h('span', { class: v.mono ? 'mono' : '' }, ...soft(v.text)) : fit ? h('span', { class: 'state ' + (v.tone || '') }, h('span', null, ...soft(v.text))) : state(String(v.text), v.tone || '');
         return v.sub ? h('div', { class: 'tv-two' }, main, h('div', { class: 'tv-sub' + (v.tone === undefined ? '' : ' in') }, String(v.sub))) : main;
       }
       if (i === 0 && r.tone !== undefined && !cols.some(x => x.state)) return h('span', { class: 'row' }, h('i', { class: 'tv-dot ' + (r.tone || '') }), cellText(r, c));
@@ -1511,12 +1545,19 @@
     const groupOf = r => String(r.facets?.[tv.group] ?? '');
     const grouped = !!tv.group && !patch && new Set((tv.rows || []).map(groupOf)).size > 1;
     const listed = grouped ? [...new Set(shown.map(groupOf))].flatMap(g => { const of = shown.filter(r => groupOf(r) === g); return [{ heading: g, count: of.length }, ...of]; }) : shown;
-    const table = h('table', { class: 'v-table tv-table' + (patch ? ' tv-diff' : '') + (fit ? ' tv-fit' : '') }, colgroup,
+    // rows to put in order by hand: all of them in sight, or none
+    const sorting = !!tv.reorder?.command && !patch && shown.length === (tv.rows || []).length && moves.items(tv).size > 1;
+    const lines = sorting ? moves.sort(tv, listed, r => (r.heading === undefined ? r.move : '')) : listed; let n = 0;
+    const places = new Map(lines.filter(r => r.move).map(r => [r.id, ++n]));
+    const grip = r => { const at = moves.order(tv).indexOf(r.move), go = to => { moves.to(tv, r.move, to); render(); [...document.querySelectorAll('.tv-grip')].find(x => x.dataset.row === String(r.id))?.focus(); }, held = moves.items(tv).get(r.move)?.held;
+      return h('button', { class: 'tv-grip', type: 'button', 'data-row': String(r.id), disabled: !!held || tv.busy, title: held || T('Drag to change the order (or arrow keys)', 'Glissez pour changer l’ordre (ou les flèches)'), 'aria-label': T('Move', 'Déplacer') + ' ' + (places.get(r.id) || ''),
+        onpointerdown: e => moves.grab(tv, r.move, e), onkeydown: e => { const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: Infinity }[e.key]; if (to !== undefined) { e.preventDefault(); go(to); } } }, ic(held ? 'lock' : 'grip')); };
+    const table = h('table', { class: 'v-table tv-table' + (patch ? ' tv-diff' : '') + (fit ? ' tv-fit' : '') + (tv.labels === false ? ' tv-plain' : '') }, colgroup,
       h('thead', null, h('tr', null, tv.select ? h('th', { class: 'tv-check' }, check(all, on => { for (const r of shown) on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, T('Select all', 'Tout sélectionner'))) : null, ...cols.map(c => h('th', null, c.label)), patch ? null : h('th', null, ''))),
-      h('tbody', null, ...listed.map(r => (r.heading !== undefined ? h('tr', { class: 'tv-group' }, h('th', { colspan: span, scope: 'colgroup' }, r.heading, h('span', { class: 'faint' }, ' ' + r.count))) : h('tr', { class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
+      h('tbody', null, ...lines.map(r => (r.heading !== undefined ? h('tr', { class: 'tv-group' }, h('th', { colspan: span, scope: 'colgroup' }, r.heading, h('span', { class: 'faint' }, ' ' + r.count))) : h('tr', { 'data-move': sorting && r.move ? r.move : undefined, class: (tv.sel.has(r.id) ? 'on' : '') + (patch ? patchTone(r) : ''), onclick: tv.select ? e => { if (e.target.closest('button, a, input, select')) return; tv.sel.has(r.id) ? tv.sel.delete(r.id) : tv.sel.add(r.id); render(); } : null },
         tv.select ? h('td', { class: 'tv-check' }, check(tv.sel.has(r.id), on => { on ? tv.sel.add(r.id) : tv.sel.delete(r.id); render(); }, String(r.id))) : null,
-        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, cell(r, c, i))),
-        patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null)))))));
+        ...cols.map((c, i) => h('td', { 'data-label': c.label, class: (c.mono ? 'mono small' : '') + (c.preserve ? ' tv-code' : '') }, ...(i === 0 && sorting && r.move ? [h('div', { class: 'tv-moves' }, grip(r), cell(r, c, i))] : [cell(r, c, i)]))),
+        patch ? null : h('td', { class: 'tv-actions' }, h('span', { class: 'row' }, sorting && r.move && !moves.items(tv).get(r.move).held && moves.order(tv).indexOf(r.move) > moves.first(tv, r.move) ? btn('', () => { moves.to(tv, r.move, 0); render(); }, { small: true, kind: 'quiet', icon: 'up', title: T('First', 'En premier'), disabled: tv.busy }) : null, ...(r.actions || []).map(a => btn(a.icon && !a.text ? '' : a.label, e => { tableAction(tv, a, [r.id]); }, { small: true, kind: 'quiet', icon: a.icon || 'play', title: a.label, busy: calling(tv, callKey(a, [r.id])) })), r.url ? btn('', () => post('open:url', { url: r.url }), { small: true, kind: 'quiet', icon: 'external', title: r.urlTitle || T('Open on the forge', 'Ouvrir sur la forge') }) : null)))))));
     if (tv.layout === 'vault') return h('div', { class: 'gv', role: 'dialog', 'aria-label': tv.title, onkeydown: e => { if (e.key === 'Escape' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) close(); } },
       head, nav, toolbar, tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, vaultLayout(tv, shown, cols, check, all)), foot(tv));
@@ -1524,6 +1565,8 @@
       head, nav, toolbar,
       tv.problems?.length ? h('div', { class: 'gv-problems small' }, ic('warn'), h('span', null, tv.problems.slice(0, 4).join(' · '))) : null,
       h('div', { class: 'tv-body' }, shown.length ? h('div', { class: 'v-wrap' }, table) : h('div', { class: 'empty' }, ic(tv.icon || 'list'), h('h3', null, tv.empty || T('Nothing to show', 'Rien à afficher')))),
+      tv.order ? h('div', { class: 'tv-order', role: 'status' }, h('span', { class: 'grow' }, T('New order, not applied yet.', 'Nouvel ordre, pas encore appliqué.')), btn(t('cancel'), () => { tv.order = null; render(); }, { small: true, disabled: tv.busy }),
+        btn(T('Apply', 'Appliquer'), () => tableAction(tv, { label: T('Apply', 'Appliquer'), command: tv.reorder.command, args: { ...(tv.reorder.args || {}), order: tv.order.join(',') } }), { small: true, kind: 'primary', icon: 'check', busy: !!tv.busy })) : null,
       foot(tv));
   }
 
@@ -1962,6 +2005,7 @@
     return ({ watch: watchScreen, mobile: mobileScreen, home: homeScreen, fleet: fleetScreen, conformity: conformityScreen, env: envScreen, vault: vaultScreen, terminal: terminalScreen, commands: commandsScreen, scripts: scriptsScreen, history: historyScreen, outputs: outputsScreen, plugins: pluginsScreen, assistant: assistantScreen, style: styleScreen })[sc.id]();
   }
   function render() {
+    if (S.dragging) return; // the row under the finger stays; drawn again when it is let go
     const scroll = document.querySelector('.shell-body')?.scrollTop || 0;
     // the scroll of an open table or graph view, kept across renders (an action must not bring it back to the top)
     const tvScroll = document.querySelector('.tv-body')?.scrollTop || 0;
