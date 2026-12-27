@@ -1,11 +1,16 @@
 <!-- corral:section:start id="s01" type="intro" title="Corral sur le téléphone" order="1" after="" -->
 # Corral sur le téléphone
 
-Le même Corral, sur un téléphone : ses écrans, ses plugins, ses questions, pour les projets de l'ordinateur où il tourne. L'extension sert la page ; aucun autre service, aucun compte à créer. Désactivé par défaut.
+Le même Corral, sur un téléphone. Deux façons, qui vont ensemble :
+
+- **Relié à l'ordinateur** (Android, iPhone, tout navigateur) : les écrans, les plugins et les questions du Corral qui tourne sur l'ordinateur. Ordinateur éteint, le téléphone agit seul sur la forge.
+- **Sur le téléphone lui-même** (Android) : les dépôts, git, les plugins et le terminal sont sur le téléphone, qui n'a pas besoin d'ordinateur, et reste en phase avec lui.
+
+Aucun autre service, aucun compte à créer. Désactivé par défaut.
 <!-- corral:section:end id="s01" -->
 
-<!-- corral:section:start id="s02" type="section" title="Le mettre en place" order="2" after="s01" -->
-## Le mettre en place
+<!-- corral:section:start id="s02" type="section" title="Relier un téléphone à l'ordinateur" order="2" after="s01" -->
+## Relier un téléphone à l'ordinateur
 
 1. Sur l'ordinateur : Corral, écran **Téléphone** (ou la commande *Corral : Téléphone*). Choisissez comment le téléphone rejoint cet ordinateur, puis **Activer**.
 2. Scannez le QR code avec l'appareil photo du téléphone, ou ouvrez l'adresse et tapez le code.
@@ -21,8 +26,8 @@ Le même Corral, sur un téléphone : ses écrans, ses plugins, ses questions, p
 VS Code doit être ouvert avec l'espace de travail : Corral tourne dedans. Une seule fenêtre à la fois sert le téléphone.
 <!-- corral:section:end id="s02" -->
 
-<!-- corral:section:start id="s03" type="section" title="Ce qu'on y trouve" order="3" after="s02" -->
-## Ce qu'on y trouve
+<!-- corral:section:start id="s03" type="section" title="Ce que montre le téléphone relié" order="3" after="s02" -->
+## Ce que montre le téléphone relié
 
 - **Tous les écrans de Corral**, et les tableaux et graphes des plugins. Ce que VS Code demanderait (une confirmation, un nom, un choix, un dossier de l'ordinateur) s'affiche sur le téléphone qui a agi. Un fichier s'ouvre sur le téléphone et s'enregistre, sauf s'il a changé entre-temps sur l'ordinateur.
 - **Surveillance**, aussi sur l'ordinateur : les pipelines et les pull requests ouvertes de toute la flotte. Relancer, annuler, fusionner (le commit affiché, ou rien), et l'état de l'ordinateur. L'écran se relit toutes les deux minutes tant qu'il est ouvert.
@@ -41,13 +46,70 @@ Seulement pour un téléphone autorisé : **Autoriser, même ordinateur éteint*
 Les autres écrans montrent le dernier état connu. Avec un `corral.policy.json`, le téléphone seul ne fait que lire : rôles et approbations se vérifient sur l'ordinateur. Un Gitea ou un Forgejo auto-hébergé doit accepter les requêtes venant de pages (`[cors]` dans `app.ini`) ; GitHub et GitLab le font.
 <!-- corral:section:end id="s04" -->
 
-<!-- corral:section:start id="s05" type="section" title="Sécurité" order="5" after="s04" -->
+<!-- corral:section:start id="s05" type="section" title="Sur le téléphone lui-même (Android)" order="5" after="s04" -->
+## Sur le téléphone lui-même (Android)
+
+Tout l'espace de travail est dans les fichiers du téléphone, et Corral y tourne : le programme est l'extension de l'ordinateur, même version, sans VS Code.
+
+1. Sur l'ordinateur, écran **Téléphone**, activé comme plus haut. Puis **Installer**, là ou sur le téléphone relié. L'ordinateur demande votre accord.
+2. Sur le téléphone, installez **Termux** depuis [F-Droid](https://f-droid.org/packages/com.termux/). Celui du Play Store est une autre version.
+3. Copiez la commande affichée (elle sert une fois, pendant 20 minutes), collez-la dans Termux, Entrée. Elle installe Node.js, git et GitHub CLI, puis Corral, le dossier de départ, `corral.env` et le coffre.
+4. Corral s'ouvre dans le navigateur : **Sur l'écran d'accueil**. Écran **Synchronisation**, choisissez les dépôts à copier.
+
+Le dossier de départ de l'ordinateur doit être suivi par git.
+
+| Sur le téléphone | |
+|---|---|
+| Dépôts | cloner, commiter, branches, fusions, publier, supprimer, comme sur l'ordinateur |
+| **Fichiers** | les dossiers de l'espace de travail : ouvrir, modifier, créer, renommer, mettre de côté (`.corral-trash`) |
+| **Terminaux** | commandes et scripts, plusieurs à la fois |
+| Plugins, coffre, documents, assistant | pareil ; ce qui appelle un programme le demande dans Termux (`pkg install …`) |
+| Runners | liste, activité, file, répartition, pipelines. Le téléphone n'en héberge pas : le runner de GitHub n'existe pas pour Android |
+
+Les dépôts sont dans `~/corral` de Termux. Les autres applications les atteignent par le sélecteur de fichiers d'Android (Termux y apparaît comme un emplacement).
+
+**Dans Termux** : `corral open`, `start`, `stop`, `status`, `sync`, `log`. Android peut fermer ce qui tourne écran éteint : retirez Termux de l'optimisation de la batterie. Avec l'application **Termux:Boot**, Corral démarre avec le téléphone.
+
+**Sur iPhone ou iPad**, ce n'est pas possible : iOS ne laisse aucune application lancer git ou Node.js. Il reste le téléphone relié, et la forge sans l'ordinateur.
+<!-- corral:section:end id="s05" -->
+
+<!-- corral:section:start id="s06" type="section" title="Synchronisation" order="6" after="s05" -->
+## Synchronisation
+
+Écran **Synchronisation**, bouton **Synchroniser**, ou **Automatique** toutes les 5, 15 ou 60 minutes tant que Corral est ouvert. Ce qui passe d'un côté à l'autre : les commits et les branches, le travail en cours (modifications non commitées, nouveaux fichiers), `corral.env` et le coffre. Rien n'est commité sur vos branches pour cela, et rien n'est publié.
+
+| Moyen | Quand | Quoi |
+|---|---|---|
+| **Direct** | le téléphone joint l'ordinateur (même adresse que le téléphone relié) et VS Code y est ouvert | tout |
+| **Par la forge** | les deux ne se voient jamais : chacun dépose sa part, l'autre la prend plus tard. À activer sur les deux | les dépôts seulement : ni `corral.env`, ni le coffre |
+
+Par la forge, le travail voyage dans des références cachées (`refs/corral/sync/…`) : ni branche, ni pull request, ni pipeline. Un dépôt public est refusé, puisque tout le monde pourrait les lire ; de même s'il contient des fichiers qui ressemblent à des secrets et que git n'ignore pas. **Nettoyer la forge** retire ces références.
+
+### Quand les deux côtés ont changé
+
+- Fichiers différents, ou lignes différentes : les deux sont gardés, tout seuls. Une branche ne fait qu'avancer.
+- **Les mêmes lignes**, une branche avec des commits des deux côtés, la même clé de `corral.env`, le coffre : rien ne change, et l'écran demande.
+
+| | Choix |
+|---|---|
+| Travail en cours | garder cet appareil, prendre l'autre, ou fusionner avec les marques de conflit |
+| Branche | fusionner, ou garder les deux (l'autre devient une branche à part) |
+| `corral.env` | garder, ou prendre, pour les clés qui diffèrent |
+| Coffre | l'un des deux, en entier : il est chiffré |
+
+Ce qui est remplacé est gardé : les 20 derniers états de chaque dépôt dans `refs/corral/backup/` (`git for-each-ref refs/corral/backup`), les réglages et le coffre dans `.corral/out/backups/sync/`.
+
+**Pas synchronisé** : les fichiers que git ignore (`node_modules`, le `.env` d'un dépôt), les nouveaux fichiers de plus de 20 Mo, le contenu des fichiers Git LFS (git-lfs le reprend depuis la forge : `pkg install git-lfs`), les dossiers propres à un ordinateur (`CORRAL_WORKSPACE`, `CORRAL_OUT`…). Le coffre s'ouvre avec sa phrase de passe, tapée sur le téléphone. Il faut git 2.38 ou plus récent des deux côtés.
+<!-- corral:section:end id="s06" -->
+
+<!-- corral:section:start id="s07" type="section" title="Sécurité" order="7" after="s06" -->
 ## Sécurité
 
 - Un téléphone entre avec un code (10 caractères, 5 minutes, 5 essais, une fois) **et** une réponse donnée dans VS Code. Il reçoit un jeton à lui ; l'ordinateur n'en garde que le SHA-256.
 - Rien n'est servi en http simple hors de cet ordinateur.
 - Un téléphone ne peut ni en faire entrer un autre, ni se donner plus de droits : cela se fait sur l'ordinateur.
-- Une valeur du coffre ne s'affiche que sur l'écran qui l'a demandée. Le coffre, sa phrase de passe et ses valeurs ne sont jamais gardés sur le téléphone.
+- Une valeur du coffre ne s'affiche que sur l'écran qui l'a demandée. Un téléphone relié ne garde jamais le coffre, sa phrase de passe ni ses valeurs.
 - Ordinateur éteint, un plugin tourne dans un worker sans réseau ni stockage ; il n'atteint la forge que par Corral, pour les dépôts de la flotte.
-- **Téléphone perdu** : écran **Téléphone**, **Retirer** : sa session se ferme aussitôt. S'il était autorisé ordinateur éteint, révoquez aussi le jeton, sur la forge.
-<!-- corral:section:end id="s05" -->
+- **Un téléphone qui a son propre Corral** contient tout l'espace de travail : dépôts, coffre (chiffré), jetons de forge (chiffrés, avec une clé gardée dans les fichiers de Termux). L'installation demande un accord sur l'ordinateur, et la page ne répond que sur le téléphone lui-même. Verrouillez le téléphone.
+- **Téléphone perdu** : écran **Téléphone**, **Retirer** : sa session se ferme aussitôt. S'il était autorisé ordinateur éteint, ou avait son propre Corral, révoquez aussi les jetons, sur la forge ; avec son propre Corral, il a aussi une copie du coffre, que l'ancienne phrase de passe ouvre toujours : remplacez les secrets eux-mêmes si elle peut être devinée.
+<!-- corral:section:end id="s07" -->

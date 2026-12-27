@@ -272,7 +272,7 @@
   function load(sc) {
     if (sc.id === 'env') post('env:state');
     if (sc.id === 'watch') readWatch();
-    if (sc.id === 'mobile') post('mobile:state');
+    if (sc.id === 'mobile') { post('mobile:state'); post('sync:look'); }
     if (sc.id === 'history') post('guide:history');
     if (sc.id === 'scripts') post('script:list');
     if (sc.id === 'conformity') post('conform:get');
@@ -288,6 +288,7 @@
     const f = S.fleet;
     if (id === 'fleet') return f ? f.repos.filter(r => r.enabled && !r.cloned).length : 0;
     if (id === 'conformity') return f ? Object.values(f.conformity || {}).filter(s => s.ok < s.total).length : 0;
+    if (id === 'mobile') return syncWaits();
     return repo?.badge(id) || 0;
   }
 
@@ -314,6 +315,9 @@
   }
   const look = () => S.fleet?.appearance || { theme: 'auto', style: 'organization', brand: null };
 
+  // on the phone's own Corral, the screen of the phone is the one of the synchronization
+  const nameOf = id => (id === 'mobile' && window.corralPhone?.local ? T('Synchronization', 'Synchronisation') : t('nav.' + id));
+  const syncWaits = () => (S.sync ? S.sync.repos.reduce((n, r) => n + (r.conflicts?.length || 0), 0) + (S.sync.files?.env?.length ? 1 : 0) + (S.sync.files?.vault ? 1 : 0) : 0);
   function rail() {
     const nav = h('nav', { class: 'rail', 'aria-label': 'Corral' });
     const brand = look().brand;
@@ -325,9 +329,10 @@
       for (const sc of list) {
         const n = badge(sc.id);
         nav.append(h('button', { class: 'rail-item' + (S.screen === sc.id ? ' active' : '') + (sc.repo && !repo?.selected() ? ' muted' : ''), 'aria-current': S.screen === sc.id ? 'page' : undefined, title: t('desc.' + sc.id), onclick: () => go(sc.id) },
-          ic(sc.icon), h('span', { class: 'label' }, t('nav.' + sc.id)), n ? h('span', { class: 'count' }, n) : null));
+          ic(sc.icon), h('span', { class: 'label' }, nameOf(sc.id)), n ? h('span', { class: 'count' }, n) : null));
       }
     }
+    if (window.corralPhone) nav.append(h('div', { class: 'rail-group' }, T('Files and programs', 'Fichiers et programmes')), h('button', { class: 'rail-item', onclick: () => window.corralPhone.files() }, ic('folder'), h('span', { class: 'label' }, T('Files', 'Fichiers'))), window.corralPhone.local ? h('button', { class: 'rail-item', onclick: () => window.corralPhone.terminals() }, ic('terminal'), h('span', { class: 'label' }, T('Terminals', 'Terminaux'))) : null);
     return nav;
   }
 
@@ -339,7 +344,7 @@
       ...list.filter(r => r.starter).map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, T('Starter · ', 'Départ · ') + r.name)),
       ...list.filter(r => !r.starter).map(r => h('option', { value: r.id, selected: r.id === repo.selected() }, r.name)));
     return h('header', { class: 'bar' },
-      h('div', { class: 'title' }, h('h1', null, t('nav.' + sc.id)), h('p', null, t('desc.' + sc.id))),
+      h('div', { class: 'title' }, h('h1', null, nameOf(sc.id)), h('p', null, t('desc.' + sc.id))),
       h('div', { class: 'bar-actions' },
         sc.repo ? h('label', { class: 'repo-field', title: t('repo.pick') }, ic('source'), select) : null,
         btn('', () => openPalette(), { icon: 'search', kind: 'quiet', title: t('search') + ' (Ctrl+K)' }),
@@ -1791,8 +1796,51 @@
     ['address', T('My own address', 'Mon adresse'), T('An https address that leads to this computer: Cloudflare Tunnel, a reverse proxy… Whoever runs the tunnel can read what goes through. Also works with the computer off.', 'Une adresse https qui mène à cet ordinateur : tunnel Cloudflare, proxy inverse… Qui gère le tunnel peut lire ce qui passe. Marche aussi ordinateur éteint.')],
     ['wifi', T('Same Wi-Fi', 'Même Wi-Fi'), T('Nothing to install. The phone warns once about the certificate of this computer. Only at home, and only with the computer on.', 'Rien à installer. Le téléphone avertit une fois pour le certificat de cet ordinateur. Seulement sur place, et ordinateur allumé.')],
   ];
+  /** The synchronization between a computer and the Corral of a phone (core/syncer.cjs), the same on both. */
+  function syncPanels() {
+    const s = S.sync; if (!s) return [empty('sync', t('loading'), '')];
+    const here = T('this device', 'cet appareil'), run = (type, extra) => { post(type, extra); };
+    const pick = (label, m, kind = '') => btn(label, () => { S.syncAct = JSON.stringify(m); render(); run('sync:resolve', m); }, { small: true, kind, busy: S.syncAct === JSON.stringify(m), disabled: s.running });
+    const files = l => l.slice(0, 6).join(', ') + (l.length > 6 ? ' +' + (l.length - 6) : '');
+    const waits = s.repos.flatMap(r => (r.conflicts || []).map(c => {
+      const m = how => ({ name: r.name, choice: { kind: c.kind, branch: c.branch, how } });
+      return c.kind === 'branch'
+        ? row({ icon: 'branch', title: (r.label || r.name) + ' · ' + c.branch, sub: [T('Commits on both sides.', 'Des commits des deux côtés.')], actions: [pick(T('Merge', 'Fusionner'), m('merge'), 'primary'), pick(T('Keep both', 'Garder les deux'), m('apart'))] })
+        : row({ icon: 'source', title: r.label || r.name, sub: [T('The same lines changed on both sides: ', 'Les mêmes lignes modifiées des deux côtés : ') + files(c.files)], actions: [pick(T('Keep ', 'Garder ') + here, m('mine')), pick(T('Take ', 'Prendre ') + c.peerName, m('theirs')), pick(T('Merge, with marks', 'Fusionner, avec marques'), m('marks'))] });
+    }));
+    if (s.files?.env?.length) waits.push(row({ icon: 'env', title: 'corral.env', sub: [T('Different on both sides: ', 'Différent des deux côtés : ') + files(s.files.env)], actions: [pick(T('Keep ', 'Garder ') + here, { name: 'corral.env', choice: { how: 'mine' } }), pick(T('Take the computer', 'Prendre l’ordinateur'), { name: 'corral.env', choice: { how: 'theirs' } })] }));
+    if (s.files?.vault) waits.push(row({ icon: 'lock', title: 'corral.vault', sub: [T('Changed on both sides. It is encrypted: one of the two is taken whole, the other one kept in the backups.', 'Modifié des deux côtés. Il est chiffré : l’un des deux est pris en entier, l’autre gardé dans les sauvegardes.')], actions: [pick(T('Keep ', 'Garder ') + here, { name: 'corral.vault', choice: { how: 'mine' } }), pick(T('Take the computer', 'Prendre l’ordinateur'), { name: 'corral.vault', choice: { how: 'theirs' } })] }));
+    const WORK = { 'other branch': T('another branch is open there', 'une autre branche est ouverte là-bas'), busy: T('a merge is under way here', 'une fusion est en cours ici'), apart: T('branch kept apart', 'branche gardée à part') };
+    const size = n => (n > 1e6 ? Math.round(n / 1e6) + T(' MB', ' Mo') : Math.max(1, Math.round(n / 1e3)) + T(' KB', ' Ko'));
+    const chosen = S.syncPick ||= new Set();
+    return [
+      panel({ title: T('Synchronization', 'Synchronisation'), sub: s.running ? s.step || '…' : s.last ? T('last one ', 'dernière ') + ago(s.last) : T('never yet', 'jamais encore'), actions: [btn(T('Synchronize', 'Synchroniser'), () => run('sync:run'), { icon: 'sync', kind: 'primary', small: true, busy: s.running })] }, rows(
+        s.direct ? row({ icon: 'server', title: s.direct.name, sub: [state(s.direct.reachable === null ? T('not checked', 'non vérifié') : s.direct.reachable ? T('reachable: direct', 'joignable : directe') : T('out of reach', 'hors de portée'), s.direct.reachable ? 'ok' : s.direct.reachable === false ? 'warn' : '')] }) : null,
+        row({ icon: 'history', title: T('By itself', 'Automatique'), sub: [T('While Corral is open. What cannot be decided always waits for you.', 'Tant que Corral est ouvert. Ce qui ne peut pas être décidé vous attend toujours.')], actions: [h('select', { class: 'input', 'aria-label': T('By itself', 'Automatique'), onchange: e => run('sync:set', { auto: Number(e.target.value) }) }, ...[[0, T('No', 'Non')], [5, '5 min'], [15, '15 min'], [60, '1 h']].map(([v, l]) => h('option', { value: String(v), selected: s.auto === v }, l)))] }),
+        row({ icon: 'globe', title: T('Through the forge', 'Par la forge'), sub: [T('When the two devices do not meet. Private repositories only, in hidden references: no branch, no pipeline. To turn on both devices. Neither corral.env nor the vault.', 'Quand les deux appareils ne se voient pas. Dépôts privés seulement, dans des références cachées : ni branche, ni pipeline. À activer sur les deux appareils. Ni corral.env, ni le coffre.')], actions: [btn(s.forge ? T('Turn off', 'Désactiver') : T('Turn on', 'Activer'), () => run('sync:set', { forge: !s.forge }), { small: true }), s.forge ? null : btn(T('Clean the forge', 'Nettoyer la forge'), async () => { if (await ask({ title: T('Remove the references of Corral from the forge?', 'Retirer de la forge les références de Corral ?'), text: T('Those of every device, in every repository here. Nothing else changes.', 'Celles de tous les appareils, dans chaque dépôt d’ici. Rien d’autre ne change.'), confirm: T('Remove', 'Retirer') })) run('sync:leave'); }, { small: true, kind: 'quiet' })] }))),
+      s.error ? note(s.error, 'warn') : null,
+      waits.length ? panel({ title: T('To choose', 'À choisir'), sub: T('Nothing was changed. What you replace is kept in the backups.', 'Rien n’a été modifié. Ce que vous remplacez est gardé dans les sauvegardes.') }, rows(...waits)) : null,
+      s.missing?.length ? panel({ title: T('On the computer, not here', 'Sur l’ordinateur, pas ici'), sub: String(s.missing.length), actions: [btn(T('Copy here', 'Copier ici') + (chosen.size ? ' (' + chosen.size + ')' : ''), () => { run('sync:fetch', { names: chosen.size ? [...chosen] : s.missing.map(r => r.name) }); chosen.clear(); render(); }, { icon: 'download', kind: 'primary', small: true, busy: s.running })] },
+        rows(...s.missing.map(r => row({ icon: h('input', { type: 'checkbox', checked: chosen.has(r.name), 'aria-label': r.name }), title: r.name, sub: [size(r.size) + (r.branch ? ' · ' + r.branch : '')], onclick: () => { chosen.has(r.name) ? chosen.delete(r.name) : chosen.add(r.name); render(); } })))) : null,
+      s.repos.length ? panel({ title: T('Repositories', 'Dépôts') }, rows(...s.repos.map(r => row({ icon: r.name === '@starter' ? 'home' : 'folder', title: r.label || r.name, sub: [r.error ? state(r.error, 'bad') : r.conflicts?.length ? state(T('waits for your choice', 'attend votre choix'), 'warn') : r.skipped ? state(r.skipped, '') : state(T('in step', 'en phase'), 'ok'), WORK[r.work] && !r.error ? WORK[r.work] : null, r.at ? ago(r.at) : null] })))) : null,
+      s.update ? note(T('The computer has Corral ', 'L’ordinateur a Corral ') + s.update + '.', '', btn(T('Update', 'Mettre à jour'), () => run('sync:update'), { icon: 'refresh', small: true })) : null,
+    ];
+  }
+  /** The command that installs Corral on an Android phone, once asked and allowed. */
+  function installPanel(phone) {
+    const c = S.mobileCommand, copy = () => (phone ? phone.copy(c.command) : navigator.clipboard.writeText(c.command).then(() => toast(T('Copied', 'Copié'), 'ok')));
+    const step = (n, text, ...more) => h('div', { class: 'install-step' }, h('span', { class: 'step-n' }, String(n)), h('div', { class: 'stack xs grow' }, h('span', null, text), ...more));
+    return panel({ title: T('Corral on the phone itself', 'Corral sur le téléphone lui-même'), sub: 'Android' }, h('div', { class: 'panel-b stack sm' },
+      phone && !phone.android ? h('p', { class: 'muted' }, T('Not on an iPhone or an iPad: iOS lets no app run git or Node.js. This phone keeps driving the computer, and acting on the forge without it.', 'Pas sur iPhone ni iPad : iOS ne laisse aucune app lancer git ou Node.js. Ce téléphone continue de piloter l’ordinateur, et d’agir sur la forge sans lui.'))
+        : [h('p', { class: 'muted' }, T('The whole workspace in the files of the phone: repositories, git, plugins, terminal, without the computer; and kept in step with it.', 'Tout l’espace de travail dans les fichiers du téléphone : dépôts, git, plugins, terminal, sans l’ordinateur ; et gardé en phase avec lui.')),
+          !c ? h('div', { class: 'row' }, h('span', { class: 'grow faint small' }, T('Asks for your agreement on the computer.', 'Demande votre accord sur l’ordinateur.')), btn(T('Install', 'Installer'), () => { S.mobileBusy = true; render(); post('mobile:install'); }, { icon: 'download', kind: 'primary', busy: S.mobileBusy }))
+            : [step(1, T('On the phone, install Termux from F-Droid (not from the Play Store).', 'Sur le téléphone, installez Termux depuis F-Droid (pas depuis le Play Store).'), h('div', null, btn('F-Droid · Termux', () => post('open:url', { url: 'https://f-droid.org/packages/com.termux/' }), { icon: 'external', small: true }))),
+              step(2, T('Copy this command. It works once, until ', 'Copiez cette commande. Elle sert une fois, jusqu’à ') + new Date(c.until).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) + '.', h('code', { class: 'ask-path' }, c.command), h('div', null, btn(T('Copy', 'Copier'), copy, { icon: 'copy', kind: 'primary', small: true }))),
+              step(3, T('Paste it in Termux, then Enter. Corral opens in the browser.', 'Collez-la dans Termux, puis Entrée. Corral s’ouvre dans le navigateur.'))]]));
+  }
   function mobileScreen() {
     const phone = PHONE();
+    if (phone?.local) return h('div', { class: 'stack' }, ...syncPanels());
     if (phone) {
       const q = phone.queue(), on = phone.state === 'on';
       return h('div', { class: 'stack' },
@@ -1802,6 +1850,7 @@
           phone.installed() ? null : row({ icon: 'download', title: T('Install it', 'L’installer'), sub: [T('Browser menu, "Add to Home Screen": full screen, and there with the computer off. On an iPhone, the installed app is paired with a code of its own.', 'Menu du navigateur, « Sur l’écran d’accueil » : plein écran, et là ordinateur éteint. Sur iPhone, l’app installée se relie avec un code à elle.')] }))),
         panel({ title: T('Waiting for the computer', 'En attente de l’ordinateur'), sub: q.length ? String(q.length) : '', actions: [q.length && on ? btn(T('Run', 'Lancer'), () => phone.run(), { icon: 'play', kind: 'primary', small: true }) : null].filter(Boolean) },
           q.length ? rows(...q.map(x => row({ icon: 'history', title: x.label, sub: [[x.repo, ago(x.at)].filter(Boolean).join(' · ')], actions: [btn('', () => phone.drop(x.id), { icon: 'trash', small: true, kind: 'quiet', title: T('Forget', 'Oublier') })] }))) : h('div', { class: 'panel-b muted' }, T('Nothing.', 'Rien.'))),
+        installPanel(phone),
         h('div', { class: 'row' }, btn(T('Forget this computer', 'Oublier cet ordinateur'), () => phone.forget(), { icon: 'trash', kind: 'danger' })));
     }
     const m = S.mobile;
@@ -1819,11 +1868,12 @@
           h('div', { class: 'panel-b stack sm' },
             d.via === 'address' ? field(T('Address', 'Adresse'), h('input', { class: 'input', id: 'mobile-address', placeholder: 'https://corral.exemple.fr', value: d.address, oninput: e => { d.address = e.target.value; } }), T('The tunnel leads to http://127.0.0.1:', 'Le tunnel mène à http://127.0.0.1:') + d.port) : null,
             h('div', { class: 'row' }, h('span', { class: 'faint small grow' }, T('Off by default. A phone enters with a code, and your agreement in VS Code.', 'Désactivé par défaut. Un téléphone entre avec un code, et votre accord dans VS Code.')), btn(T('Turn on', 'Activer'), turnOn, { icon: 'check', kind: 'primary', busy: S.mobileBusy })))),
-      m.devices.length ? panel({ title: T('Phones', 'Téléphones'), sub: String(m.devices.length) }, rows(...m.devices.map(x => row({ icon: 'link', title: x.name, sub: [state(x.online ? T('connected', 'connecté') : T('seen ', 'vu ') + ago(x.seen), x.online ? 'ok' : ''), x.offline ? tag(T('also with the computer off', 'aussi ordinateur éteint')) : null],
-        actions: [btn(x.offline ? T('Computer on only', 'Ordinateur allumé seulement') : T('Also with it off', 'Aussi ordinateur éteint'), async () => {
+      m.devices.length ? panel({ title: T('Phones', 'Téléphones'), sub: String(m.devices.length) }, rows(...m.devices.map(x => row({ icon: 'link', title: x.name, sub: [state(x.online ? T('connected', 'connecté') : T('seen ', 'vu ') + ago(x.seen), x.online ? 'ok' : ''), x.workspace ? tag(T('has the workspace', 'a l’espace de travail')) : x.offline ? tag(T('also with the computer off', 'aussi ordinateur éteint')) : null],
+        actions: [x.workspace ? null : btn(x.offline ? T('Computer on only', 'Ordinateur allumé seulement') : T('Also with it off', 'Aussi ordinateur éteint'), async () => {
           if (!x.offline && !await ask({ title: x.name, text: T('This phone receives the forge tokens of the fleet, kept encrypted, to act on the forge by itself. If it is lost, revoke them on the forge.', 'Ce téléphone reçoit les jetons de forge de la flotte, gardés chiffrés, pour agir seul sur la forge. S’il est perdu, révoquez-les sur la forge.'), confirm: T('Allow', 'Autoriser') })) return;
           post('mobile:offline', { id: x.id, on: !x.offline }); }, { small: true }),
-        btn(T('Remove', 'Retirer'), async () => { if (await ask({ title: T('Remove ', 'Retirer ') + x.name + ' ?', text: x.offline ? T('Its session ends now. It may have kept forge tokens: if it is lost, revoke them on the forge.', 'Sa session se ferme maintenant. Il a pu garder des jetons de forge : s’il est perdu, révoquez-les sur la forge.') : T('Its session ends now.', 'Sa session se ferme maintenant.'), confirm: T('Remove', 'Retirer'), danger: true })) post('mobile:unpair', { id: x.id }); }, { small: true, kind: 'danger', icon: 'trash' })] })))) : null);
+        btn(T('Remove', 'Retirer'), async () => { if (await ask({ title: T('Remove ', 'Retirer ') + x.name + ' ?', text: x.offline ? T('Its session ends now. It may have kept forge tokens: if it is lost, revoke them on the forge.', 'Sa session se ferme maintenant. Il a pu garder des jetons de forge : s’il est perdu, révoquez-les sur la forge.') : T('Its session ends now.', 'Sa session se ferme maintenant.'), confirm: T('Remove', 'Retirer'), danger: true })) post('mobile:unpair', { id: x.id }); }, { small: true, kind: 'danger', icon: 'trash' })] })))) : null,
+      m.live ? installPanel(null) : null, ...(m.devices.some(x => x.workspace) || S.sync?.forge ? syncPanels() : []));
   }
 
   // ---- quick search ----------------------------------------------------------------------------------------------------------
@@ -1909,6 +1959,8 @@
     switch (m?.type) {
       case 'fleet': S.fleet = m; applyLook(m.appearance); typing() ? renderKeepFocus() : render(); break;
       case 'env': S.env = m; renderKeepFocus(); break;
+      case 'mobile:command': S.mobileCommand = m; S.mobileBusy = false; if (S.screen === 'mobile') render(); break;
+      case 'sync:state': S.sync = m; if (!m.running) S.syncAct = ''; if (S.screen === 'mobile') renderKeepFocus(); break;
       case 'mobile:state': S.mobile = m; S.mobileBusy = false; if (S.screen === 'mobile') renderKeepFocus(); break;
       case 'mobile:link': case 'mobile:queue': if (m.state === 'on' && S.watch) S.watch.at = 0; if (S.screen === 'mobile') render(); break;
       case 'watch:machine': if (S.watch) S.watch.machine = m.machine; break;
@@ -1916,7 +1968,7 @@
       case 'watch:done': S.watch?.acting.delete(m.key); if (S.screen === 'watch') render(); break;
       case 'watch': { const w = S.watch ||= { acting: new Set() }; Object.assign(w, { rows: m.rows.length || !m.error ? new Map(m.rows.map(r => [r.repo, r])) : w.rows || new Map(), at: m.at, busy: false, error: m.error || '', machine: m.machine }); if (S.screen === 'watch') renderKeepFocus(); break; }
       case 'busy': S.busy = m.busy; document.querySelector('.progress')?.classList.toggle('on', S.busy || !!repo?.busy()); break;
-      case 'toast': toast(m.text, m.tone); break;
+      case 'toast': toast(m.text, m.tone); if (m.tone === 'bad' && (S.mobileBusy || S.syncAct)) { S.mobileBusy = false; S.syncAct = ''; if (S.screen === 'mobile') render(); } break;
       case 'navigate': go(m.screen); break;
       case 'solo': {
         S.solo = { id: m.id, command: m.command, title: m.title };
@@ -2023,6 +2075,7 @@
   post('script:list');
   post('conform:get');
   post('plugin:list');
+  if (window.corralPhone?.local) post('sync:look');
   repo?.start();
   load(screenOf(S.screen));
 })();

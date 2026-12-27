@@ -95,4 +95,4 @@ async function adoptFolder({ dir, url, git, review, cancelled = () => false, log
     await fs.rm(temp, { recursive: true, force: true });
   }
 }
-module.exports = { adoptFolder, assertPlainFolder };
+module.exports = { adoptFolder, assertPlainFolder, sensitive };

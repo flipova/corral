@@ -7,7 +7,7 @@
  */
 const crypto = require('node:crypto');
 const path = require('node:path');
-const vscode = require('vscode');
+const vscode = require('./ui.cjs');
 const schemas = require('./schemas.cjs');
 const { isFr } = require('./lang.cjs');
 

@@ -4,7 +4,12 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
-## Since 3.4.1
+## Since 4.0.0
+
+- **Corral on the phone itself** (Android, in Termux): one button installs it from the computer, with the workspace in the files of the phone: repositories, git, plugins, files, terminals, without VS Code and without the computer. `docs/telephone.md`.
+- **Synchronization** between the phone and the computer, by hand or by itself: branches, work in progress, `corral.env`, vault; directly, or through hidden references of the forge for the private repositories. What both changed waits for a choice, and what is replaced is kept.
+
+## 4.0.0
 
 - **Corral on the phone**: every screen, every plugin and every question on a phone, paired by QR code and allowed in VS Code; with the computer off, the phone acts on the forge by itself and keeps the rest for its return. `docs/telephone.md`.
 - **Watch**: the pipelines and the pull requests of the whole fleet on one screen; run again, cancel, merge.

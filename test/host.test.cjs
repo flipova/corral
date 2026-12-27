@@ -98,9 +98,9 @@ test('every prefix the webview sends is routed to the host, not to the repositor
   for (const file of ['host.cjs', 'extension.cjs']) {
     const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const list = /\/\^\((fleet\|[a-z|]+)\):\//.exec(src)[1].split('|');
-    // mobile: goes to core/mobile.cjs, before the others
-    if (file === 'extension.cjs') assert.match(src, /startsWith\('mobile:'\)[^\n]*mobile\.handle/);
-    for (const p of sent) assert.ok(p === 'mobile' || list.includes(p), `${file} does not route ${p}: (lang:set, mode:set answered "Choose a repository first")`);
+    // mobile: goes to core/mobile.cjs and sync: to core/syncer.cjs, before the others
+    if (file === 'extension.cjs') { assert.match(src, /startsWith\('mobile:'\)[^\n]*mobile\.handle/); assert.match(src, /startsWith\('sync:'\)[^\n]*syncer\.handle/); }
+    for (const p of sent) assert.ok(['mobile', 'sync'].includes(p) || list.includes(p), `${file} does not route ${p}: (lang:set, mode:set answered "Choose a repository first")`);
   }
 });
 

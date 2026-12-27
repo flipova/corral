@@ -3964,6 +3964,16 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       finally { post({ type: 'plugin:done', id, command }); }
     },
     where: () => where,
+    /** The repositories of repos.txt with their folder, for the synchronization (core/syncer.cjs). */
+    repos: () => (where ? [...fleet.map(r => ({ name: r.name, enabled: r.enabled, dir: r.dir, cloned: r.cloned })), ...strays.map(name => ({ name, enabled: false, dir: path.join(where.workspace, name), cloned: true }))] : []),
+    postPlugins,
+    /** Whether only its members read a repository: true, false, or null when the forge does not say. */
+    async isPrivate(dir) { const at = await addressOf(dir); if (!at) return null; const info = await forge.adapter(at.host, at.org).then(fw => forge.repoInfo(fw, at)).catch(() => null); return info ? info.visibility !== 'public' : null; },
+    /** What a phone takes over with the workspace: who commits, and the settings that are not of this computer. */
+    async about() {
+      const id = async k => (await runProcess(gitPath(), ['config', '--get', k], { cwd: where.starter, timeout: 15000 }).catch(() => '')).trim();
+      return { name: await id('user.name'), email: await id('user.email'), settings: Object.fromEntries(['language', 'theme', 'style', 'mode', 'forgeTypes', 'docsLanguage', 'runnerLabels', 'hostedRunnerLabel', 'fetchMinutes', 'vault.lockMinutes', 'pluginsRepository'].map(k => [k, cfg().get(k)]).filter(([, v]) => v !== undefined && v !== '')) };
+    },
     /** The forges of the fleet: which one a host is, its token, publishing to its CI (core/fleetforge.cjs). */
     fleet: forge,
     dispose() { watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },

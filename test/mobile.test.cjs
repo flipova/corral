@@ -16,10 +16,10 @@ const monitor = require('../core/monitor.cjs');
 const root = path.join(__dirname, '..');
 
 /** A server, a host that says what it receives, and the person at the computer who answers `answer`. */
-async function world(t, { answer = 'Autoriser', on = m => ({ type: 'echo', of: m.type }), exec, via = 'address', trusted = true } = {}) {
+async function world(t, { workspace = '', answer = 'Autoriser', on = m => ({ type: 'echo', of: m.type }), exec, via = 'address', trusted = true } = {}) {
   const memory = new Map(), kept = new Map(), views = [], asked = [], disposed = [];
   const mobile = createMobile({
-    root, ui, lang: () => 'fr', mode: () => 'full', isTrusted: () => trusted,
+    root, ui, workspace: () => workspace, lang: () => 'fr', mode: () => 'full', isTrusted: () => trusted,
     state: { get: (k, d) => (memory.has(k) ? memory.get(k) : d), update: async (k, v) => { memory.set(k, v); } },
     secrets: { get: async k => kept.get(k), store: async (k, v) => { kept.set(k, v); } },
     bind: view => { views.push(view); const sub = view.onDidReceiveMessage(async m => { const x = await on(m, view); if (x) await view.postMessage(x); }); return { dispose: () => { disposed.push(view); sub.dispose(); } }; },
@@ -111,6 +111,15 @@ test('a file opened on the phone is written back only when it did not change mea
   await fs.writeFile(file, 'changed'); await a.send({ type: 'mobile:save', id: f.id, text: 'lost' });
   assert.equal((await a.next('toast')).tone, 'bad'); assert.equal(await fs.readFile(file, 'utf8'), 'changed');
   await a.send({ type: 'mobile:save', id: crypto.randomUUID(), text: 'x' }); assert.equal((await a.next('toast')).tone, 'bad', 'a file nobody opened');
+});
+
+test('the files of the workspace: opened, made, renamed, put aside; nothing outside it nor inside .git', async t => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'corral-phone-'))); t.after(() => fs.rm(dir, { recursive: true, force: true })); const ws = path.join(dir, 'ws');
+  await fs.mkdir(path.join(ws, 'api', '.git'), { recursive: true }); await fs.writeFile(path.join(ws, 'api', '.git', 'config'), 'x'); await fs.writeFile(path.join(dir, 'outside.txt'), 'x'); await fs.symlink(dir, path.join(ws, 'link')).catch(() => {});
+  const w = await world(t, { workspace: ws }); const a = await w.open(await w.pair()); const op = async (type, m) => { await a.send({ type: 'mobile:file:' + type, id: 'q', ...m }); }; const there = f => fs.stat(f).then(() => true, () => false);
+  await op('new', { path: path.join(ws, 'api', 'n.txt') }); await a.next('mobile:dir'); await op('rename', { path: path.join(ws, 'api', 'n.txt'), to: path.join(ws, 'api', 'm.txt') }); await a.next('mobile:dir'); assert.ok(await there(path.join(ws, 'api', 'm.txt')));
+  await op('trash', { path: path.join(ws, 'api', 'm.txt') }); await a.next('mobile:dir'); assert.ok(!await there(path.join(ws, 'api', 'm.txt'))); assert.equal((await fs.readdir(path.join(ws, '.corral-trash'))).length, 1);
+  for (const f of [path.join(dir, 'outside.txt'), path.join(ws, '..', 'outside.txt'), path.join(ws, 'link', 'outside.txt'), path.join(ws, 'api', '.git', 'config'), ws]) { await op('trash', { path: f }); assert.equal((await a.next('toast')).tone, 'bad', f); await a.next('mobile:dir'); assert.ok(await there(f), f); }
 });
 
 test('the forge tokens go only to a phone allowed to work without the computer, and only the computer allows it', async t => {

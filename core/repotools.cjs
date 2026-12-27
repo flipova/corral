@@ -148,7 +148,7 @@ function createRepoTools(git) {
   /** The last `count` commits of every branch, laid out in lanes. */
   async function graph(dir, count = 150) {
     const fmt = ['%H', '%h', '%P', '%D', '%s', '%an', '%aI'].join(SEP);
-    const raw = lines(await run(dir, 'log', '--all', '--date-order', '-n', String(Math.min(400, count)), '--format=' + fmt).catch(() => ''));
+    const raw = lines(await run(dir, 'log', '--exclude=refs/corral/*', '--all', '--date-order', '-n', String(Math.min(400, count)), '--format=' + fmt).catch(() => ''));
     const commits = raw.map(r => {
       const [sha, short, parents, refs, subject, author, date] = r.split(SEP);
       return { sha, short, parents: parents ? parents.split(' ') : [], refs: refs ? refs.split(', ').map(x => x.replace(/^HEAD -> /, 'HEAD → ')) : [], subject, author, date };

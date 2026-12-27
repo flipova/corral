@@ -57,3 +57,11 @@ The separate window needs VS Code 1.86 or later.
 ## The public site refuses a document
 
 The site takes only public content without open fields, and files named by a reference (`CRL-001_…`). Fill the fields in the Documents screen.
+
+## Android stops Corral
+
+Turn off the battery optimization for Termux (settings of Android, Apps, Termux, Battery), then `corral open` in Termux. `corral log` gives the reason of a start that failed.
+
+## The phone does not synchronize
+
+**Out of reach**: the computer is asleep, VS Code is closed, or the network that links them (Tailscale, Wi-Fi) is off on one side. Turn on **Through the forge** on both devices to do without. **Public repository**: its work in progress would be readable by everyone, it only goes directly. The screen **Synchronization** gives the reason for each repository.

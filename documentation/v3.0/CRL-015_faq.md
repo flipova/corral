@@ -85,3 +85,15 @@ La fenêtre à part demande VS Code 1.86 ou plus récent.
 
 Le site n'accepte que le contenu public sans zone ouverte et des fichiers nommés par une référence (`CRL-001_…`). Remplissez les zones dans l'écran Documents.
 <!-- corral:section:end id="s15" -->
+
+<!-- corral:section:start id="s16" type="section" title="Android arrête Corral" order="16" after="s15" -->
+## Android arrête Corral
+
+Retirez Termux de l'optimisation de la batterie (réglages d'Android, Applications, Termux, Batterie), puis `corral open` dans Termux. `corral log` donne la raison d'un démarrage raté.
+<!-- corral:section:end id="s16" -->
+
+<!-- corral:section:start id="s17" type="section" title="Le téléphone ne se synchronise pas" order="17" after="s16" -->
+## Le téléphone ne se synchronise pas
+
+**Hors de portée** : l'ordinateur dort, VS Code est fermé, ou le réseau qui les relie (Tailscale, Wi-Fi) est coupé d'un côté. Activez **Par la forge** sur les deux appareils pour s'en passer. **Dépôt public** : son travail en cours serait lisible par tous, il ne passe qu'en direct. L'écran **Synchronisation** donne la raison pour chaque dépôt.
+<!-- corral:section:end id="s17" -->

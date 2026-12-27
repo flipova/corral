@@ -58,6 +58,7 @@ const windowFor = {
     return { document: given, selection: undefined, revealRange() {}, edit: async () => false };
   },
   createTerminal(r, ...args) {
+    if (vscode.standalone) return vscode.window.createTerminal(...args); // it shows on the page by itself
     r.tell({ type: 'toast', tone: 'info', text: t('Opened in a terminal of VS Code, on the computer.', 'Ouvert dans un terminal de VS Code, sur l’ordinateur.') });
     return vscode.window.createTerminal(...args);
   },
@@ -74,6 +75,9 @@ const commandsFor = {
     if (id === 'setContext') return vscode.commands.executeCommand(id, ...args);
     if (SCREEN_OF[id]) { r.tell({ type: 'navigate', screen: typeof args[0] === 'string' ? args[0] : SCREEN_OF[id] }); return undefined; }
     if (/^markdown\.showPreview/.test(id)) return undefined; // the file itself is already on the phone
+    if (id === 'vscode.openWith') { await windowFor.showTextDocument(r, args[0]); return undefined; } // the form of a JSON file: its text
+    if (/^reveal/.test(id) && args[0]?.fsPath) { r.tell({ type: 'mobile:explore', path: args[0].fsPath }); return undefined; }
+    if (vscode.standalone && id === 'vscode.openFolder') { const at = args[0] || (await windowFor.showOpenDialog(r, { canSelectFolders: true, canSelectFiles: false }))?.[0]; return at && vscode.commands.executeCommand(id, at); }
     r.tell({ type: 'toast', tone: 'info', text: t('This opens on the computer only.', 'Ceci s’ouvre sur l’ordinateur seulement.') });
     return undefined;
   },
