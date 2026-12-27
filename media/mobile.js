@@ -9,7 +9,8 @@
   const fr = document.documentElement.lang === 'fr';
   const T = (en, f) => (fr ? f : en);
   const ic = corralIcons.icon;
-  const VERSION = document.body.dataset.version;
+  /** This page is served by the Corral of this very phone (standalone/), not by a computer. */
+  const LOCAL = 'local' in document.body.dataset;
   const store = { get: k => { try { return JSON.parse(localStorage.getItem('corral.' + k)); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem('corral.' + k) : localStorage.setItem('corral.' + k, JSON.stringify(v)); return true; } catch { return false; } } };
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -158,7 +159,8 @@
       return data;
     } finally { clearTimeout(timer); }
   }
-  const dirOf = path => new Promise(resolve => { const id = String(++seq); dirs.set(id, resolve); link.send({ type: 'mobile:dir', id, path }); setTimeout(() => { if (dirs.delete(id)) resolve({ path, up: '', entries: [], error: T('No answer.', 'Pas de réponse.') }); }, 10000); });
+  /** A folder; or, with `m`, an operation on a file, answered the same way. */
+  const dirOf = (path, all, m) => new Promise(resolve => { const id = String(++seq); dirs.set(id, resolve); link.send(m ? { ...m, id } : { type: 'mobile:dir', id, path, all }); setTimeout(() => { if (dirs.delete(id)) resolve({ path, up: '', entries: [], error: T('No answer.', 'Pas de réponse.') }); }, 10000); });
   const link = {
     state: 'wait', session: null, after: 0, out: [], sending: false, computer: me?.computer || '',
     set(state) { if (link.state === state) return; link.state = state; draw(); show({ type: 'mobile:link', state }); },
@@ -211,7 +213,7 @@
     if (host.selected()) void link.send({ type: 'select', id: host.selected(), requestId: 0 });
     else void link.send({ type: 'refresh', requestId: 0 });
     for (const type of ['fleet:refresh', 'term:help', 'script:list', 'conform:get', 'plugin:list']) void link.send({ type });
-    show({ type: 'toast', tone: 'ok', text: T('Computer back.', 'Ordinateur de retour.') });
+    show({ type: 'toast', tone: 'ok', text: LOCAL ? T('Corral is back.', 'Corral est de retour.') : T('Computer back.', 'Ordinateur de retour.') });
     if (queue().length) void offerQueue();
   }
   async function refreshPack(s) {
@@ -225,11 +227,13 @@
       case 'mobile:dir': dirs.get(m.id)?.(m); dirs.delete(m.id); return;
       case 'mobile:settled': settled.get(m.id)?.(true); settled.delete(m.id); return;
       case 'mobile:file': showFile(m); return;
+      case 'mobile:explore': tools.explore(m.path); return;
+      case 'mobile:term': case 'mobile:terms': tools.receive(m); return;
       case 'mobile:saved': toast(T('Saved', 'Enregistré'), 'ok'); return;
       case 'mobile:link': openUrl(m.url); return;
       case 'mobile:copy': void copy(m.text); return;
       case 'mobile:progress': m.done ? progress.delete(m.title) : progress.set(m.title, m.text); draw(); return;
-      default: cache.keep(m); if (m.type === 'state' && m.requestId !== undefined) host.select(m.selected || ''); if (m.type === 'watch') badge(m.rows); show(m);
+      default: cache.keep(m); if (m.type === 'state' && m.requestId !== undefined) host.select(m.selected || ''); if (m.type === 'watch') badge(m.rows); if (m.type === 'sync:state') { const n = waiting(m); sync = m.running ? m.step || T('synchronizing…', 'synchronisation…') : n ? n + T(' to choose', ' à choisir') : m.last ? T('synchronized ', 'synchronisé ') + new Date(m.last).toLocaleTimeString(document.documentElement.lang, { hour: '2-digit', minute: '2-digit' }) : ''; draw(); } show(m);
     }
   }
 
@@ -241,11 +245,11 @@
   async function alone(m) {
     const how = await host.handle(m).catch(e => { toast(e.message, 'bad'); return true; });
     if (how === true) return;
-    if (how === 'no') { toast(T('This needs the computer.', 'Ceci a besoin de l’ordinateur.')); if (m.type === 'term:run') show({ type: 'term:done' }); return; }
+    if (how === 'no') { toast(LOCAL ? T('Corral is stopped on this phone. In Termux: corral', 'Corral est arrêté sur ce téléphone. Dans Termux : corral') : T('This needs the computer.', 'Ceci a besoin de l’ordinateur.')); if (m.type === 'term:run') show({ type: 'term:done' }); return; }
     if (m.type === 'plugin:run') show({ type: 'plugin:done', id: m.id, command: m.command });
     if (m.type === 'term:run') show({ type: 'term:done' });
     const repo = (cache.get('state')?.repositories || []).find(r => r.id === (m.dir || m.repoId || host.selected()))?.name || m.name || '';
-    const yes = await ask('message', { text: T('The computer is off. Do this when it is back?', 'L’ordinateur est éteint. Le faire à son retour ?'), detail: nameOf(m) + (repo ? '\n' + repo : ''), buttons: [T('Do it later', 'Mettre en attente')] });
+    const yes = await ask('message', { text: LOCAL ? T('Corral is stopped on this phone (Termux: corral). Do this when it is back?', 'Corral est arrêté sur ce téléphone (Termux : corral). Le faire à son retour ?') : T('The computer is off. Do this when it is back?', 'L’ordinateur est éteint. Le faire à son retour ?'), detail: nameOf(m) + (repo ? '\n' + repo : ''), buttons: [T('Do it later', 'Mettre en attente')] });
     if (yes !== 0) return;
     const { requestId, ...kept } = m; void requestId;
     store.set('queue', [...queue(), { id: Date.now() + '-' + ++seq, at: Date.now(), m: kept, dir: host.selected(), label: nameOf(m), repo }]);
@@ -270,13 +274,14 @@
   }
 
   // ---- the frame of the phone --------------------------------------------------------------------------------------------
-  let screen = store.get('ui')?.screen || 'home', failing = 0;
+  let screen = store.get('ui')?.screen || 'home', failing = 0, sync = '';
+  const waiting = m => m.repos.reduce((n, r) => n + (r.conflicts?.length || 0), 0) + (m.files?.env?.length ? 1 : 0) + (m.files?.vault ? 1 : 0);
   const strip = h('div', { class: 'phone-strip', role: 'status' }), bar = h('nav', { class: 'phone-bar', 'aria-label': 'Corral' });
   const badge = rows => { failing = rows.filter(r => r.state === 'failed').length; draw(); };
   function draw() {
     const n = queue().length, busy = [...progress.entries()].at(-1);
     strip.className = 'phone-strip ' + link.state;
-    strip.replaceChildren(h('span', { class: 'phone-dot' }), h('span', { class: 'ellipsis grow' }, busy ? busy[0] + (busy[1] ? ' · ' + busy[1] : '') : link.state === 'on' ? link.computer : link.state === 'wait' ? T('Connecting…', 'Connexion…') : link.computer + ' · ' + (host.usable() ? T('off, acting on the forge', 'éteint, action directe sur la forge') : T('off', 'éteint'))), ...(n ? [h('button', { type: 'button', class: 'link', onclick: () => (link.state === 'on' ? offerQueue() : show({ type: 'navigate', screen: 'mobile' })) }, n + T(' waiting', ' en attente'))] : []));
+    strip.replaceChildren(h('span', { class: 'phone-dot' }), h('span', { class: 'ellipsis grow' }, busy ? busy[0] + (busy[1] ? ' · ' + busy[1] : '') : link.state === 'on' ? (LOCAL ? T('On this phone', 'Sur ce téléphone') + (sync ? ' · ' + sync : '') : link.computer) : link.state === 'wait' ? T('Connecting…', 'Connexion…') : LOCAL ? T('Corral stopped: open Termux, type corral', 'Corral arrêté : ouvrez Termux, tapez corral') : link.computer + ' · ' + (host.usable() ? T('off, acting on the forge', 'éteint, action directe sur la forge') : T('off', 'éteint'))), ...(n ? [h('button', { type: 'button', class: 'link', onclick: () => (link.state === 'on' ? offerQueue() : show({ type: 'navigate', screen: 'mobile' })) }, n + T(' waiting', ' en attente'))] : []));
     const tab = (id, icon, label, count) => h('button', { type: 'button', class: screen === id ? 'on' : '', 'aria-current': screen === id ? 'page' : undefined, onclick: () => { menu(false); show({ type: 'navigate', screen: id }); } }, h('span', { class: 'phone-ic' }, ic(icon), count ? h('i', null, count) : null), h('span', null, label));
     bar.replaceChildren(tab('home', 'home', T('Home', 'Accueil')), tab('watch', 'eye', T('Watch', 'Surveiller'), failing), tab('fleet', 'fleet', T('Repos', 'Dépôts')), tab('ci', 'ci', 'Pipelines'), h('button', { type: 'button', class: ['home', 'watch', 'fleet', 'ci'].includes(screen) ? '' : 'on', 'aria-expanded': String(document.body.classList.contains('nav-open')), onclick: () => menu() }, h('span', { class: 'phone-ic' }, ic('menu')), h('span', null, T('More', 'Plus'))));
   }
@@ -288,8 +293,9 @@
     if (why) try { sessionStorage.setItem('corral.why', why); } catch { /* said once, or not */ }
     location.reload();
   }
+  const tools = window.corralTools({ T, ic, h, btn, dialog, ask, link, dirOf, isLocal: LOCAL });
   /** What the screens may ask of the phone (the Phone screen of corral.js). */
-  window.corralPhone = { get state() { return link.state; }, get computer() { return link.computer; }, get offline() { return host.usable(); }, queue, run: offerQueue, drop: id => { store.set('queue', queue().filter(q => q.id !== id)); draw(); show({ type: 'mobile:queue' }); }, forget: async () => { if (await ask('message', { text: T('Forget this computer?', 'Oublier cet ordinateur ?'), detail: T('What this phone keeps is erased, forge tokens included. Remove the phone on the computer as well.', 'Ce que garde ce téléphone est effacé, jetons de forge compris. Retirez aussi le téléphone sur l’ordinateur.'), buttons: [T('Forget', 'Oublier')] }) === 0) await forget(); }, kept: () => vault.set('probe', 1), installed: () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
+  window.corralPhone = { local: LOCAL, android: /Android/.test(navigator.userAgent), copy, files: () => tools.explore(), terminals: () => tools.terminals(), get state() { return link.state; }, get computer() { return link.computer; }, get offline() { return host.usable(); }, queue, run: offerQueue, drop: id => { store.set('queue', queue().filter(q => q.id !== id)); draw(); show({ type: 'mobile:queue' }); }, forget: async () => { if (await ask('message', { text: T('Forget this computer?', 'Oublier cet ordinateur ?'), detail: T('What this phone keeps is erased, forge tokens included. Remove the phone on the computer as well.', 'Ce que garde ce téléphone est effacé, jetons de forge compris. Retirez aussi le téléphone sur l’ordinateur.'), buttons: [T('Forget', 'Oublier')] }) === 0) await forget(); }, kept: () => vault.set('probe', 1), installed: () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true };
 
   function launch() {
     window.acquireVsCodeApi = () => ({
@@ -323,7 +329,7 @@
         history.replaceState(null, '', '/'); location.reload();
       } catch (e) { me = null; error.textContent = e.name === 'AbortError' ? T('No answer.', 'Pas de réponse.') : e.message; go.disabled = false; go.lastChild.textContent = T('Pair', 'Relier'); }
     }, { kind: 'primary' });
-    document.getElementById('shell').replaceChildren(h('main', { class: 'phone-pair' }, ic('mark'), h('h1', null, 'Corral'), h('p', { class: 'muted' }, T('On the computer: Corral, screen Phone, Pair a phone.', 'Sur l’ordinateur : Corral, écran Téléphone, Relier un téléphone.')), h('label', { class: 'field' }, h('span', null, 'Code'), code), h('label', { class: 'field' }, h('span', null, T('Name of this phone', 'Nom de ce téléphone')), label), error, go));
+    document.getElementById('shell').replaceChildren(h('main', { class: 'phone-pair' }, ic('mark'), h('h1', null, 'Corral'), h('p', { class: 'muted' }, LOCAL ? T('In Termux, type: corral open', 'Dans Termux, tapez : corral open') : T('On the computer: Corral, screen Phone, Pair a phone.', 'Sur l’ordinateur : Corral, écran Téléphone, Relier un téléphone.')), h('label', { class: 'field' }, h('span', null, 'Code'), code), h('label', { class: 'field' }, h('span', null, T('Name of this phone', 'Nom de ce téléphone')), label), error, go));
   }
 
   // the page is kept only on an address the browser trusts; without it, everything works but the computer has to be on

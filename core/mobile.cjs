@@ -22,7 +22,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 
 const KEY = 'corral:mobile', DEVICES = 'corral:mobile:devices', CERT = 'corral:mobile:cert';
-const PORT = 7717, TS_PORT = 8443;
+const PORT = 7717, TS_PORT = 8443, INSTALL_MS = 20 * 60 * 1000;
 const PAIR_MS = 5 * 60 * 1000, WAIT_MS = 25000, IDLE_MS = 10 * 60 * 1000, ASK_MS = 15 * 60 * 1000;
 const MAX_BODY = 12 * 1024 * 1024, MAX_FILE = 1024 * 1024, MAX_QUEUE = 3000;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,13 +41,15 @@ const localAddresses = () => Object.entries(os.networkInterfaces()).filter(([n])
 /**
  * deps: { root (folder of the extension), state (Memento), secrets, bind(view) → Disposable, ui (core/ui.cjs), lang(),
  *   mode(), isTrusted(), confirmAtComputer(text, detail, buttons) → the button, exec(program, args) → { code, stdout, stderr },
- *   pack() → what works without the computer, changed() }
+ *   pack() → what works without the computer, changed(), workspace() → its folder, saved(file),
+ *   sync (core/syncer.cjs), local: { port, control } when this Corral runs on the phone itself (standalone/): only 127.0.0.1,
+ *   terminal(m, tell) there, for the programs it runs }
  */
 function createMobile(deps) {
   const t = (en, fr) => (deps.lang() === 'fr' ? fr : en);
-  let server = null, live = null, problem = '', pairing = null, starting = null;
+  let server = null, live = null, problem = '', pairing = null, starting = null, install = null;
   const sessions = new Map();
-  const config = () => ({ enabled: false, via: '', address: '', port: PORT, ...deps.state.get(KEY, {}) });
+  const config = () => (deps.local ? { enabled: true, via: 'local', address: '', port: deps.local.port } : { enabled: false, via: '', address: '', port: PORT, ...deps.state.get(KEY, {}) });
   const devices = () => deps.state.get(DEVICES, []);
   const saveDevices = list => deps.state.update(DEVICES, list);
 
@@ -88,7 +90,9 @@ function createMobile(deps) {
         if (typeof m?.type !== 'string') return;
         if (m.type === 'mobile:answer') { asks.get(m.id)?.end(m.value); return; }
         if (m.type === 'mobile:check') { const a = asks.get(m.id); s.tell({ type: 'mobile:checked', id: m.id, seq: m.seq, error: a?.check ? String(await a.check(m.value) || '') : '' }); return; }
-        if (m.type === 'mobile:dir') { s.tell({ type: 'mobile:dir', id: m.id, ...(await listDir(m.path)) }); return; }
+        if (m.type === 'mobile:dir') { s.tell({ type: 'mobile:dir', id: m.id, ...(await listDir(m.path, m.all)) }); return; }
+        if (/^mobile:file:/.test(m.type)) { await onFile(m).catch(e => s.tell({ type: 'toast', tone: 'bad', text: e.message })); s.tell({ type: 'mobile:dir', id: m.id, done: true }); return; }
+        if (/^mobile:term/.test(m.type)) { if (deps.terminal) deps.terminal(m, s.tell); return; }
         if (m.type === 'mobile:save') { await saveFile(m).catch(e => s.tell({ type: 'toast', tone: 'bad', text: e.message })); return; }
         // a question of this work goes to this phone (core/ui.cjs)
         await deps.ui.withRemote(s, () => Promise.all([...handlers].map(h => h(m)))).catch(e => s.tell({ type: 'toast', tone: 'bad', text: e.message }));
@@ -105,8 +109,17 @@ function createMobile(deps) {
       if (sha(await fs.readFile(f.file, 'utf8').catch(() => '')) !== f.was) throw Error(t('The file changed on the computer since: open it again.', 'Le fichier a changé sur l’ordinateur depuis : rouvrez-le.'));
       const tmp = f.file + '.' + process.pid + '.tmp';
       await fs.writeFile(tmp, m.text, { mode: (await fs.stat(f.file)).mode }); await fs.rename(tmp, f.file);
-      f.was = sha(m.text);
+      f.was = sha(m.text); deps.saved?.(f.file);
       s.tell({ type: 'mobile:saved', id: m.id });
+    }
+    /** Opens, creates, renames, puts aside: in the workspace only, never inside .git. */
+    async function onFile(m) {
+      const root = await fs.realpath(deps.workspace?.() || ''), inside = async p => { const at = path.resolve(String(p)), real = path.join(await fs.realpath(path.dirname(at)), path.basename(at)), rel = path.relative(root, real); if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.split(path.sep).includes('.git')) throw Error(t('Only the files of the workspace.', 'Seulement les fichiers de l’espace de travail.')); return real; };
+      const file = await inside(m.path), op = m.type.slice(12);
+      if (op === 'open') { const st = await fs.stat(file); if (!st.isFile()) return; if (st.size > MAX_FILE) throw Error(t('Too large to open here.', 'Trop gros pour s’ouvrir ici.')); s.file({ path: file, text: await fs.readFile(file, 'utf8') }); }
+      if (op === 'new') { if (m.dir) await fs.mkdir(file); else await (await fs.open(file, 'wx')).close(); }
+      if (op === 'rename') { const to = await inside(m.to); if (await fs.lstat(to).then(() => true, () => false)) throw Error(path.basename(to) + ': ' + t('already there', 'existe déjà')); await fs.rename(file, to); }
+      if (op === 'trash') { const bin = path.join(root, '.corral-trash'); await fs.mkdir(bin, { recursive: true }); await fs.rename(file, path.join(bin, new Date().toISOString().replace(/[:.]/g, '-') + '-' + path.basename(file))); }
     }
     // what bind() of the extension expects of a webview
     s.view = {
@@ -129,11 +142,11 @@ function createMobile(deps) {
   const sweep = setInterval(() => { for (const s of sessions.values()) if (Date.now() - s.at > IDLE_MS) close(s); if (pairing && pairing.until < Date.now()) { pairing = null; deps.changed?.(); } }, 30000);
   sweep.unref?.();
 
-  async function listDir(wanted) {
-    const dir = path.resolve(wanted ? String(wanted) : os.homedir());
+  async function listDir(wanted, all) {
+    const dir = path.resolve(wanted ? String(wanted) : all && deps.workspace?.() || os.homedir());
     try {
       const real = (await fs.stat(dir)).isDirectory() ? dir : path.dirname(dir);
-      const entries = (await fs.readdir(real, { withFileTypes: true })).filter(e => !e.name.startsWith('.')).slice(0, 1000).map(e => ({ name: e.name, dir: e.isDirectory(), path: path.join(real, e.name) }));
+      const entries = (await fs.readdir(real, { withFileTypes: true })).filter(e => (all ? e.name !== '.git' : !e.name.startsWith('.'))).slice(0, 1000).map(e => ({ name: e.name, dir: e.isDirectory(), path: path.join(real, e.name) }));
       return { path: real, up: path.dirname(real) === real ? '' : path.dirname(real), entries: entries.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name)) };
     } catch (e) { return { path: dir, up: path.dirname(dir), entries: [], error: e.message }; }
   }
@@ -148,7 +161,7 @@ function createMobile(deps) {
     p.busy = true; // once, whatever the answer
     const label = String(name || '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 40) || t('Phone', 'Téléphone');
     const plain = t('Allow', 'Autoriser'), full = t('Allow, computer off as well', 'Autoriser, même ordinateur éteint');
-    const answer = await deps.confirmAtComputer(t('Allow "', 'Autoriser « ') + label + t('" to use Corral?', ' » à utiliser Corral ?'),
+    const answer = deps.local ? full : await deps.confirmAtComputer(t('Allow "', 'Autoriser « ') + label + t('" to use Corral?', ' » à utiliser Corral ?'),
       t('This phone will do everything this Corral does: repositories, pipelines, plugins, and the vault once it is unlocked.\n\n"Computer off as well" also gives it the forge tokens of the fleet, kept encrypted on the phone, to act on the forge by itself. If the phone is lost: remove it here, and revoke the token on the forge.',
         'Ce téléphone fera tout ce que fait ce Corral : dépôts, pipelines, plugins, et le coffre une fois déverrouillé.\n\n« Même ordinateur éteint » lui donne aussi les jetons de forge de la flotte, gardés chiffrés sur le téléphone, pour agir seul sur la forge. Téléphone perdu : retirez-le ici, et révoquez le jeton sur la forge.'), [plain, full]);
     if (pairing === p) pairing = null;
@@ -158,6 +171,31 @@ function createMobile(deps) {
     await saveDevices([...devices(), device]);
     deps.changed?.();
     return { token, id: device.id, name: label, offline: device.offline, computer: os.hostname() };
+  }
+  /**
+   * Corral on the phone itself: a command to type there, that works once, for twenty minutes. Asked at the computer:
+   * this phone will then hold the whole workspace.
+   */
+  async function startInstall(name) {
+    if (!live || deps.local) throw Error(t('Turn the access on first.', 'Activez d’abord l’accès.'));
+    const go = t('Allow', 'Autoriser');
+    const yes = await deps.confirmAtComputer(t('Install Corral and this workspace on "', 'Installer Corral et cet espace de travail sur « ') + name + t('"?', ' » ?'),
+      t('The phone will hold, and keep in step with this computer: the starter folder, the repositories chosen there with their work in progress, corral.env, corral.vault (still encrypted: its passphrase stays with you) and the forge tokens.\n\nIf it is lost: remove it here, and revoke the tokens on the forge.',
+        'Le téléphone détiendra, et gardera en phase avec cet ordinateur : le dossier de départ, les dépôts choisis sur place avec leur travail en cours, corral.env, corral.vault (toujours chiffré : sa phrase de passe reste avec vous) et les jetons de forge.\n\nS’il est perdu : retirez-le ici, et révoquez les jetons sur la forge.'), [go]);
+    if (yes !== go) throw Error(t('Refused on the computer.', 'Refusé sur l’ordinateur.'));
+    install = { code: code() + code(), until: Date.now() + INSTALL_MS, name, tries: 0 };
+    const c = live.via === 'wifi' ? await certificate([]) : null;
+    const pin = c && 'sha256//' + crypto.createHash('sha256').update(new crypto.X509Certificate(c.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
+    install.ca = c?.cert || ''; install.pin = pin || '';
+    return { command: 'curl -fsS' + (c ? "k --pinnedpubkey '" + pin + "'" : '') + ' ' + live.address + '/install/' + install.code + ' | sh', until: install.until };
+  }
+  const installOf = given => { const p = install; if (!p || p.until < Date.now() || !same(sha(String(given)), sha(p.code))) { if (p && ++p.tries >= 10) install = null; throw Object.assign(Error(t('This installation has expired: ask for it again.', 'Cette installation a expiré : redemandez-la.')), { status: 404 }); } return p; };
+  async function finishInstall({ code: given, name }) {
+    const p = installOf(given); install = null;
+    const token = crypto.randomBytes(32).toString('base64url');
+    const device = { id: crypto.randomUUID(), name: (String(name || '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 40) || p.name) + ' · Corral', hash: sha(token), offline: true, workspace: true, created: Date.now(), seen: Date.now() };
+    await saveDevices([...devices(), device]); deps.changed?.();
+    return { token, id: device.id, name: os.hostname() };
   }
   function startPairing() {
     if (!live) throw Error(t('Turn the access on first.', 'Activez d’abord l’accès.'));
@@ -173,7 +211,7 @@ function createMobile(deps) {
     if (built) return built;
     const map = new Map();
     const read = f => fs.readFile(path.join(deps.root, f));
-    for (const f of [...SCRIPTS, 'corral.css', 'mobile.css', 'mobile.js', 'mobile-host.js', 'corral.svg', 'icon.png', 'mobile-192.png', 'mobile-512.png']) map.set('/media/' + f, await read('media/' + f));
+    for (const f of [...SCRIPTS, 'corral.css', 'mobile.css', 'mobile.js', 'mobile-tools.js', 'mobile-host.js', 'corral.svg', 'icon.png', 'mobile-192.png', 'mobile-512.png']) map.set('/media/' + f, await read('media/' + f));
     map.set('/services/forge.mjs', await read('services/forge.mjs'));
     const modules = await Promise.all(MODULES.map(async f => JSON.stringify(f) + ': function (require, module, exports) {\n' + (await read(f)).toString('utf8') + '\n}'));
     // `import('../services/forge.mjs')` of these modules is relative to this file: /app/modules.js
@@ -188,8 +226,8 @@ function createMobile(deps) {
   const page = v => '<!doctype html><html lang="' + deps.lang() + '"><head><meta charset="utf-8"><title>Corral</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">'
     + '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1d1f23" media="(prefers-color-scheme: dark)"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">'
     + '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/media/corral.svg?v=' + v + '"><link rel="apple-touch-icon" href="/media/mobile-192.png?v=' + v + '">'
-    + '<link rel="stylesheet" href="/media/corral.css?v=' + v + '"><link rel="stylesheet" href="/media/mobile.css?v=' + v + '"></head><body class="phone" data-mode="' + deps.mode() + '" data-version="' + v + '"><div id="shell"></div>'
-    + ['/app/modules.js', '/media/icons.js', '/media/mobile-host.js', '/media/mobile.js'].map(f => '<script src="' + f + '?v=' + v + '"></script>').join('')
+    + '<link rel="stylesheet" href="/media/corral.css?v=' + v + '"><link rel="stylesheet" href="/media/mobile.css?v=' + v + '"></head><body class="phone" data-mode="' + deps.mode() + '"' + (deps.local ? ' data-local' : '') + ' data-version="' + v + '"><div id="shell"></div>'
+    + ['/app/modules.js', '/media/icons.js', '/media/mobile-host.js', '/media/mobile-tools.js', '/media/mobile.js'].map(f => '<script src="' + f + '?v=' + v + '"></script>').join('')
     + '<template id="corral-scripts">' + SCRIPTS.filter(f => f !== 'icons.js').map(f => '/media/' + f + '?v=' + v).join(' ') + '</template></body></html>';
   const manifest = () => JSON.stringify({ name: 'Corral', short_name: 'Corral', start_url: '/', scope: '/', display: 'standalone', background_color: '#ffffff', theme_color: '#ffffff', icons: [{ src: '/media/mobile-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/media/mobile-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] });
   // `connect-src https:` : with the computer off the page talks to the forges; it loads no script but its own
@@ -214,7 +252,7 @@ function createMobile(deps) {
   async function answer(req, res) {
     const url = new URL(req.url, 'http://x');
     const send = (status, type, data, headers = {}) => {
-      const zip = data.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '') && !/image|font/.test(type);
+      const zip = data.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '') && !/image|font|gzip|octet/.test(type);
       res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', ...(zip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}), ...headers });
       res.end(zip ? zlib.gzipSync(data) : data);
     };
@@ -222,10 +260,14 @@ function createMobile(deps) {
     try {
       if (url.pathname.startsWith('/api/')) {
         // a page of another site cannot read us; nor can it send: no cookie, and a JSON body it may not post
-        if (req.method === 'POST' && !/^application\/json/.test(req.headers['content-type'] || '')) throw Object.assign(Error('JSON expected.'), { status: 415 });
+        if (req.method === 'POST' && !(url.pathname === '/api/sync/take' ? /^application\/octet-stream/ : /^application\/json/).test(req.headers['content-type'] || '')) throw Object.assign(Error('JSON expected.'), { status: 415 });
         if (url.pathname === '/api/hello' && req.method === 'GET') return json(200, { corral: true });
         if (!deps.isTrusted()) throw Object.assign(Error(t('Trust this workspace in VS Code first.', 'Approuvez d’abord cet espace de travail dans VS Code.')), { status: 503 });
         if (url.pathname === '/api/pair' && req.method === 'POST') return json(200, await pair(await body(req)));
+        if (url.pathname === '/api/install' && req.method === 'POST' && !deps.local) return json(200, await finishInstall(await body(req)));
+        // the command `corral open`, on the phone itself
+        if (url.pathname === '/api/local' && req.method === 'POST' && deps.local) { if (!same(sha(String(req.headers['x-corral-control'] || '')), sha(deps.local.control))) throw wrong(); return json(200, { link: live.address + '/#' + startPairing().code }); }
+        if (url.pathname === '/api/local/sync' && req.method === 'POST' && deps.local) { if (!same(sha(String(req.headers['x-corral-control'] || '')), sha(deps.local.control))) throw wrong(); await deps.sync.run(); const x = deps.sync.state(); return json(200, { text: x.error || x.repos.map(r => (r.label || r.name) + ': ' + (r.error || (r.conflicts?.length ? t('to choose', 'à choisir') : 'ok'))).join('\n') }); }
         const device = deviceOf(req);
         if (url.pathname === '/api/open' && req.method === 'POST') {
           const { client } = await body(req);
@@ -238,6 +280,7 @@ function createMobile(deps) {
           if (!device.offline) throw Object.assign(Error(t('Not allowed for this phone.', 'Pas autorisé pour ce téléphone.')), { status: 403 });
           return json(200, await deps.pack());
         }
+        if (url.pathname.startsWith('/api/sync/')) return await syncApi(url.pathname.slice(10), req, res, device, json, send);
         const s = sessions.get(url.searchParams.get('session') || '');
         if (!s || s.device !== device.id) throw Object.assign(Error('session'), { status: 410 });
         s.at = Date.now();
@@ -257,6 +300,8 @@ function createMobile(deps) {
         throw Object.assign(Error('Not found.'), { status: 404 });
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw Object.assign(Error('Method.'), { status: 405 });
+      const it = /^\/install\/([A-Z0-9]{20})(\/app\.tgz)?$/.exec(url.pathname);
+      if (it && !deps.local) { const p = installOf(it[1]); const { appArchive, installScript } = require('./apppack.cjs'); return it[2] ? send(200, 'application/gzip', await appArchive(deps.root)) : send(200, 'text/plain; charset=utf-8', Buffer.from(installScript({ address: live.address, code: p.code, ca: p.ca, pin: p.pin }))); }
       const f = await files();
       if (url.pathname === '/') return send(200, TYPES['.html'], Buffer.from(page(f.version)), { 'Content-Security-Policy': CSP });
       if (url.pathname === '/manifest.webmanifest') return send(200, TYPES['.webmanifest'], Buffer.from(manifest()));
@@ -272,6 +317,28 @@ function createMobile(deps) {
       if (res.headersSent) return res.destroy();
       return json(e.status || 500, { error: e.status ? e.message : t('Corral could not answer: ', 'Corral n’a pas pu répondre : ') + e.message });
     }
+  }
+
+  /** The synchronization, for a phone that holds the workspace (core/link.cjs is its other end). */
+  async function syncApi(what, req, res, device, json, send) {
+    if (!device.workspace || !deps.sync) throw Object.assign(Error(t('Not allowed for this phone.', 'Pas autorisé pour ce téléphone.')), { status: 403 });
+    const { readPack, writePack } = require('./link.cjs'), serve = deps.sync.serve, get = req.method === 'GET';
+    void saveDevices(devices().map(d => (d.id === device.id ? { ...d, seen: Date.now() } : d)));
+    if (what === 'list' && get) return json(200, await serve.list());
+    if (what === 'files') return get ? json(200, await serve.files()) : json(200, (await serve.putFiles(await body(req))) || {});
+    if (what === 'vault' && get) return send(200, 'application/octet-stream', await serve.vault());
+    if (what === 'app' && get) return send(200, 'application/gzip', await require('./apppack.cjs').appArchive(deps.root));
+    if (what === 'pack' && !get) {
+      const { repo, have, all } = await body(req), p = await serve.pack(String(repo), Array.isArray(have) ? have.map(String) : [], !!all);
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      try { await require('node:stream/promises').pipeline(writePack({ refs: p.refs, have: p.have, main: p.main }, p.file), res); } catch { res.destroy(); } finally { if (p.file) await fs.rm(path.dirname(p.file), { recursive: true, force: true }); }
+      return undefined;
+    }
+    if (what === 'take' && !get) {
+      req.setTimeout?.(0);
+      const p = await readPack(req); try { return json(200, await serve.take(String(p.value.repo), { id: String(p.value.id), name: String(p.value.name) }, { refs: p.value.refs, file: p.file })); } finally { await p.done(); }
+    }
+    throw Object.assign(Error('Not found.'), { status: 404 });
   }
 
   // ---- on and off ----------------------------------------------------------------------------------------------------
@@ -292,17 +359,18 @@ function createMobile(deps) {
   async function start() {
     const c = config();
     problem = '';
-    if (!['tailscale', 'address', 'wifi'].includes(c.via)) throw Error(t('Choose how the phone reaches this computer.', 'Choisissez comment le téléphone rejoint cet ordinateur.'));
+    if (!['tailscale', 'address', 'wifi', ...(deps.local ? ['local'] : [])].includes(c.via)) throw Error(t('Choose how the phone reaches this computer.', 'Choisissez comment le téléphone rejoint cet ordinateur.'));
     if (c.via === 'address' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(c.address)) throw Error(t('An address in https:// is expected, without a path.', 'Une adresse en https:// est attendue, sans chemin.'));
     const ips = c.via === 'wifi' ? localAddresses() : [];
     if (c.via === 'wifi' && !ips.length) throw Error(t('This computer is on no local network.', 'Cet ordinateur n’est sur aucun réseau local.'));
     const srv = c.via === 'wifi' ? https.createServer(await certificate(ips).then(({ cert, key }) => ({ cert, key })), answer) : http.createServer(answer);
-    srv.keepAliveTimeout = 65000; srv.headersTimeout = 20000; srv.requestTimeout = 60000;
+    srv.keepAliveTimeout = 65000; srv.headersTimeout = 20000; srv.requestTimeout = 30 * 60000; // a repository takes its time
     srv.on('clientError', (_e, socket) => socket.destroy());
     const port = await listen(srv, c.port, c.via === 'wifi' ? '0.0.0.0' : '127.0.0.1').catch(e => { throw e.code === 'EADDRINUSE' ? Error(t('Port ', 'Le port ') + c.port + t(' is taken: Corral is already open for the phone in another window of VS Code, or change the port.', ' est pris : Corral est déjà ouvert pour le téléphone dans une autre fenêtre de VS Code, ou changez de port.')) : e; });
     server = srv;
     try {
       let address = c.address.replace(/\/$/, '');
+      if (c.via === 'local') address = 'http://127.0.0.1:' + port;
       if (c.via === 'wifi') address = 'https://' + ips[0] + ':' + port;
       if (c.via === 'tailscale') {
         const name = JSON.parse(await tailscale('status', '--json')).Self?.DNSName?.replace(/\.$/, '');
@@ -341,20 +409,23 @@ function createMobile(deps) {
     return {
       type: 'mobile:state', enabled: c.enabled, via: c.via, address: c.address, port: c.port, live: live && { via: live.via, address: live.address, port: live.port }, problem,
       pairing: link ? { code: pairing.code.slice(0, 5) + '-' + pairing.code.slice(5), until: pairing.until, link, qr: require('./qr.cjs').svgPath(link), waiting: !!pairing.busy } : null,
-      devices: devices().map(d => ({ id: d.id, name: d.name, offline: d.offline, created: d.created, seen: d.seen, online: [...sessions.values()].some(s => s.device === d.id && Date.now() - s.at < 60000) })),
+      devices: devices().map(d => ({ id: d.id, name: d.name, offline: d.offline, workspace: !!d.workspace, created: d.created, seen: d.seen, online: [...sessions.values()].some(s => s.device === d.id && Date.now() - s.at < 60000) })),
     };
   }
   /** The messages of the Phone screen. Only from the computer: a phone cannot let another one in, nor widen its own rights. */
   async function handle(view, m) {
+    if (view.remote && m.type === 'mobile:install') return view.postMessage({ type: 'mobile:command', ...(await startInstall(devices().find(d => d.id === view.remote.device)?.name || t('Phone', 'Téléphone'))) });
     if (view.remote) { if (m.type !== 'mobile:state') throw Error(t('This is set on the computer.', 'Ceci se règle sur l’ordinateur.')); return view.postMessage({ ...state(), pairing: null, self: view.remote.device }); }
     if (m.type === 'mobile:on') { await deps.state.update(KEY, { ...config(), enabled: true, via: String(m.via || ''), address: String(m.address || '').trim(), port: Number(m.port) > 1023 && Number(m.port) < 65536 ? Number(m.port) : PORT }); await apply(); if (live && !devices().length) startPairing(); }
     if (m.type === 'mobile:off') { await deps.state.update(KEY, { ...config(), enabled: false }); await apply(); }
     if (m.type === 'mobile:pair') startPairing();
+    if (m.type === 'mobile:install') return view.postMessage({ type: 'mobile:command', ...(await startInstall(t('an Android phone', 'un téléphone Android'))) });
     if (m.type === 'mobile:unpair') { await saveDevices(devices().filter(d => d.id !== m.id)); for (const s of [...sessions.values()]) if (s.device === m.id) close(s); }
     if (m.type === 'mobile:offline') await saveDevices(devices().map(d => (d.id === m.id ? { ...d, offline: !!m.on } : d)));
     deps.changed?.();
     return view.postMessage(state());
   }
-  return { apply, stop, handle, state, config, online: () => sessions.size, dispose() { clearInterval(sweep); return stop(); }, _test: { pair, startPairing, sessions, files } };
+  const everyone = m => { for (const s of sessions.values()) s.tell(m); };
+  return { apply, stop, handle, everyone, live: () => live, problem: () => problem, state, config, online: () => sessions.size, dispose() { clearInterval(sweep); return stop(); }, _test: { pair, startPairing, sessions, files } };
 }
 module.exports = { createMobile, localAddresses };

@@ -49,6 +49,7 @@ What Corral does not do itself, a plugin can: the [corral.plugins library](https
 | **Where** | The Corral icon in the activity bar opens Corral in the center, in a tab (Ctrl+Alt+C), which can be moved to a separate window. |
 | **Guided** | The home screen shows the ten setup steps and the next action. The guided tour *Run your fleet with Corral* walks through it step by step. |
 | **Keyboard** | Ctrl+K searches a screen, a repository or a command. Ctrl+\` opens the mini terminal at the bottom of each screen. |
+| **On the phone** | The same screens on a phone linked to the computer; on Android, the whole workspace on the phone, synchronized. See `docs/telephone.md`. |
 | **Command line** | Every action of the screens exists as a `corral …` command, in the panel or in a *Corral* VS Code terminal (Ctrl+Alt+T). |
 
 ## Requirements
@@ -170,7 +171,7 @@ The guides ship with the extension, in the `docs/` folder. The **Corral: Documen
 - `docs/demarrage.md`: Getting started
 - `docs/reglages.md`: Settings checklist (computer, starter folder, forge, VS Code)
 - `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs)
-- `docs/telephone.md`: Corral on the phone
+- `docs/telephone.md`: Corral on the phone (linked to the computer, or installed on it), synchronization
 - `docs/plugins.md`: Plugins (system, API, work environments)
 - `docs/assistant.md`: Assistant and skills
 - `docs/forges.md`: The forges (GitHub, GitLab, Gitea, Forgejo)

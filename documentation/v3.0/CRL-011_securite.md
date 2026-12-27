@@ -14,4 +14,5 @@
 11. **Fichiers ignorés** : `corral.env`, `corral.vault` et `.corral/` sont ajoutés au `.gitignore` du dossier de départ ; le garde-fou pre-commit bloque les `.env` et les clés privées dans les dépôts.
 12. **Jetons de forge** : lus dans l'environnement, `corral.env` ou le stockage secret de VS Code (`corral forge login`), jamais écrits dans une URL, un remote git ou un journal ; `corral forge logout` oublie le jeton enregistré.
 13. **Pas de blocage** : les opérations d'un dépôt sont mises en file (jamais refusées), les écritures de `repos.txt`, `corral.env` et `corral.vault` prennent un verrou de fichier partagé avec la CLI (repris s'il est périmé ou si son processus a disparu), et les refus de git pour `index.lock` sont réessayés.
+14. **Téléphone** : un téléphone entre avec un code à usage unique et une réponse donnée sur l'ordinateur, en https seulement ; il ne contient l'espace de travail que s'il y a été installé, avec un second accord. Synchronisé par la forge : dépôts privés seulement, jamais `corral.env` ni le coffre.
 <!-- corral:section:end id="s01" -->

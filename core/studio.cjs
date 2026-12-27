@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const vscode = require('vscode');
+const vscode = require('./ui.cjs');
 const config = require('./config.cjs');
 const vault = require('./vault.cjs');
 const {safeDestination,exportDocument} = require('./migration.cjs');

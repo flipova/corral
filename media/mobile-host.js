@@ -141,7 +141,7 @@ window.corralPhoneHost = ({ T, emit, ask, tell, cache, pack, openUrl }) => {
       return true;
     }
     if (m.type === 'open:url') { openUrl(m.url); return true; }
-    if (m.type === 'mobile:state') return true;
+    if (m.type === 'mobile:state' || m.type === 'sync:look') return true;
     const direct = LISTS.includes(m.type) || ['dispatch', 'createIssue', 'pipelineLog', 'watch:list', 'watch:act', 'plugin:call'].includes(m.type) || (m.type === 'plugin:run' && pack()?.plugins?.some(p => p.id === m.id));
     if (!direct) { if (QUIET.test(m.type) && !LATER.test(m.type)) { reply({ type: 'idle' }); return true; } if (m.requestId) reply({ type: 'idle' }); return LATER.test(m.type) ? 'later' : 'no'; }
     if (!usable()) {

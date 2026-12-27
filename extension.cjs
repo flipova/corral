@@ -24,8 +24,9 @@ const { TARGETS, translationPlan, generateTranslations } = require('./core/trans
 const { createHost } = require('./host.cjs');
 const { createSidebar } = require('./sidebar.cjs');
 const { createMobile } = require('./core/mobile.cjs');
+const { createSyncer } = require('./core/syncer.cjs');
 function activate(context) {
-  let panel, host, mobile, pendingScreen;
+  let panel, host, mobile, syncer, pendingScreen;
   const auditFor = root => createAudit(path.join(context.globalStorageUri.fsPath, 'audit',
     crypto.createHash('sha256').update(root).digest('hex')));
   const cfg = () => vscode.workspace.getConfiguration('corral');
@@ -301,6 +302,7 @@ function activate(context) {
       if (!m || typeof m.type !== 'string') return;
       const solo = soloPending.get(view);
       if (solo) { soloPending.delete(view); setTimeout(() => send(view, solo), 50); }
+      if (m.type.startsWith('sync:')) { try { if (m.type === 'sync:update') await vscode.standalone?.update(); else await syncer.handle(m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); await send(view, syncer.state()); } return; }
       if (m.type.startsWith('mobile:')) { try { await mobile.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); } return; }
       if (/^(fleet|watch|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) {
         if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
@@ -1411,7 +1413,20 @@ function activate(context) {
     },
   });
   // Corral on a phone: one more view, over https (core/mobile.cjs); off until it is turned on in the Phone screen
+  // Corral on the phone itself (standalone/) says how it is started and linked; here in VS Code, nothing of it
+  const alone = vscode.standalone || null, id = context.globalState.get('corral:sync:id') || (alone ? 'phone-' : 'computer-') + crypto.randomBytes(8).toString('hex');
+  void context.globalState.update('corral:sync:id', id);
+  const everyone = m => { for (const v of boundViews) Promise.resolve(v.postMessage(m)).catch(() => undefined); };
+  syncer = createSyncer({
+    state: context.globalState, secrets: context.secrets, t: (en, fr) => (require('./core/lang.cjs').isFr() ? fr : en), version: require('./package.json').version,
+    where: () => host.where(), repos: () => host.repos(), git: () => cfg().get('gitPath') || 'git', id: () => id, name: () => alone?.name || require('node:os').hostname(),
+    tell: everyone, refresh: async () => { await host.push(); await host.postPlugins().catch(() => undefined); everyone({ type: 'repo:changed', dir: '' }); for (const v of boundViews) if (selections.get(v)) await refresh(v).catch(() => undefined); }, isPrivate: r => host.isPrivate(r.dir),
+    lockVault: () => host.execute('vault lock', () => undefined), link: alone?.link || null, about: () => host.about(),
+  });
+  context.subscriptions.push(syncer);
   mobile = createMobile({
+    sync: syncer, workspace: () => host.where()?.workspace || (vscode.workspace.workspaceFolders || [])[0]?.uri.fsPath || '', local: alone ? { port: alone.port, control: alone.control } : null, terminal: alone?.terminal,
+    saved: file => alone?.saved(file),
     root: context.extensionUri.fsPath, state: context.globalState, secrets: context.secrets, bind, ui: vscode,
     lang: () => (require('./core/lang.cjs').isFr() ? 'fr' : 'en'),
     mode: () => (['simple', 'full'].includes(cfg().get('mode')) ? cfg().get('mode') : ''),
@@ -1422,7 +1437,8 @@ function activate(context) {
     changed: () => { const s = mobile?.state(); if (s) for (const v of boundViews) if (!v.remote) Promise.resolve(v.postMessage(s)).catch(() => undefined); },
   });
   context.subscriptions.push({ dispose: () => mobile.dispose() });
-  if (mobile.config().enabled) void mobile.apply();
+  if (alone) alone.started = mobile.apply().then(() => mobile);
+  else if (mobile.config().enabled) void mobile.apply();
   const sidebar = createSidebar(context, host);
   const launcher = vscode.window.createStatusBarItem('corral.open', vscode.StatusBarAlignment.Left, 20);
   launcher.name = 'Corral';
