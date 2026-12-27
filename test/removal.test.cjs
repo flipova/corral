@@ -16,6 +16,9 @@ const there = p => fs.access(p).then(() => true, () => false);
 
 async function temp(t, name) { const d = await fs.mkdtemp(path.join(os.tmpdir(), name)); t.after(() => fs.rm(d, { recursive: true, force: true })); return d; }
 
+/** What this file changes for everyone, as it was before its first test: a test may build two fleets, and the CI runs all the files in one process. */
+const saved = { fetch: globalThis.fetch, env: { ...process.env }, box: vscode.window.showInputBox, warn: vscode.window.showWarningMessage, pick: vscode.window.showQuickPick, fs: vscode.workspace.fs };
+
 /** A fleet of real repositories (`one`, `two`), their origins on disk, and a forge that answers over a fake `fetch`. */
 async function fleet(t, { host = 'github.com', api = 'https://api.github.com', kind, lfs, deny, renamed, scopes } = {}) {
   const root = await temp(t, 'corral-delete-');
@@ -35,7 +38,6 @@ async function fleet(t, { host = 'github.com', api = 'https://api.github.com', k
     git(d, 'remote', 'add', 'origin', path.join(origins, n + '.git')); git(d, 'push', '-q', '-u', 'origin', 'main');
   }
   // the address of the forge leads to the folder of the origins
-  const saved = { fetch: globalThis.fetch, env: { ...process.env }, box: vscode.window.showInputBox, warn: vscode.window.showWarningMessage, pick: vscode.window.showQuickPick, fs: vscode.workspace.fs };
   // the tokens of this computer come before those of corral.env
   for (const k of ['CORRAL_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN', 'GITLAB_TOKEN', 'GL_TOKEN', 'GITEA_TOKEN', 'FORGEJO_TOKEN']) delete process.env[k];
   Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.' + origins + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://' + host + '/acme/' });
@@ -288,4 +290,9 @@ test('the list of the forges: each at its place, what is cloned left out', async
   for (let i = 0; i < 60 && !f.msgs.some(m => m.type === 'remote:repos'); i++) await new Promise(r => setTimeout(r, 50));
   const groups = f.msgs.find(m => m.type === 'remote:repos').groups.map(g => [g.place, g.main, g.repos.map(r => r.name)]);
   assert.deepEqual(groups, [['github.com/acme', true, ['two', 'far']], ['codeberg.org/other', false, ['old']], ['gitlab.com/team/sub', false, ['lab', 'spare']]]);
+});
+
+test('this file leaves the environment and the window as it found them', () => {
+  assert.deepEqual({ ...process.env }, saved.env);
+  assert.equal(globalThis.fetch, saved.fetch); assert.equal(vscode.window.showInputBox, saved.box);
 });
