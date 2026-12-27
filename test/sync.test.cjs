@@ -128,3 +128,8 @@ test('many random rounds: what was written on one device is never lost', async t
   for (const m of wrote) assert.ok(a.split('\n').includes(m), m + ' is missing');
   assert.equal(git(w.pc, 'rev-parse', 'HEAD'), git(w.tel, 'rev-parse', 'HEAD')); assert.equal(git(w.pc, 'status', '--porcelain'), git(w.tel, 'status', '--porcelain')); git(w.pc, 'fsck', '--connectivity-only');
 });
+
+test('two devices with nothing under way start from the same commit, whatever the hour', async t => {
+  const w = await world(t); await w.first(); const own = async d => { for (const r of git(d, 'for-each-ref', '--format=%(refname)', 'refs/corral').split('\n').filter(Boolean)) git(d, 'update-ref', '-d', r); return (await sync.publish(d)).work; };
+  const a = await own(w.pc); await new Promise(r => setTimeout(r, 1100)); assert.equal(await own(w.tel), a);
+});

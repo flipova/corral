@@ -18,9 +18,27 @@ There is no other service and no account to create. Off by default.
 
 | Way | From where | Computer off | To know |
 |---|---|---|---|
-| **Tailscale** (recommended) | anywhere | yes | the free app on both, same account, with HTTPS certificates turned on in its console; Corral runs `tailscale serve` on port 8443 |
-| **My own address** | anywhere | yes | an https address that leads to `http://127.0.0.1:7717`: Cloudflare Tunnel, a reverse proxy. Whoever runs the tunnel can read what goes through |
+| **Tailscale** (recommended) | anywhere | yes | private network, free app on both sides, same account. **Set everything up** does the rest |
+| **My domain, through Cloudflare** | anywhere | yes | nothing to install on the phone; a domain managed by Cloudflare. **Set everything up** does the rest. Cloudflare can read what goes through |
+| **My own address** | anywhere | yes | an https address that leads to `http://127.0.0.1:7717`; the configuration of Caddy or nginx is written for you. Whoever runs the way can read what goes through |
 | **Same Wi-Fi** | at home | no | nothing to install; the browser warns once about the certificate of this computer |
+
+### Set everything up
+
+For Tailscale and for Cloudflare, one button runs the steps one after the other, and goes on by itself when each is done:
+
+| | Tailscale | Cloudflare |
+|---|---|---|
+| 1 | installs the program, in a terminal (or opens its page) | the same, with `cloudflared` |
+| 2 | opens the browser to sign in, or to create the free account | opens the browser to sign in and choose the domain |
+| 3 | opens the page that allows HTTPS, the first time: one click | makes the tunnel and its DNS entry; an entry that exists already is never replaced |
+| 4 | runs `tailscale serve` on port 8443, and shows the QR code | starts the tunnel, and shows the QR code |
+
+You only answer what these programs ask: the administrator of the computer, your account. Corral sees no password. On the phone, Tailscale needs its app, signed in with the same account; the links are on the screen.
+
+The Cloudflare tunnel starts and stops with Corral. **Turn off** leaves the tunnel and its DNS entry in your account, for the next time; to remove them, use the Cloudflare console. Cloudflare limits what is sent at once (100 MB on the free plan): a very large repository goes better through Tailscale or the Wi-Fi.
+
+Once open, Corral checks that the address leads to it, and says so when it does not.
 
 ### Same Wi-Fi: "site unreachable"
 

@@ -40,12 +40,15 @@ const MODULES = ['core/fleetforge.cjs', 'core/vaultplan.cjs', 'core/sealedbox.cj
  *   mode(), isTrusted(), confirmAtComputer(text, detail, buttons) → the button, exec(program, args) → { code, stdout, stderr },
  *   pack() → what works without the computer, changed(), workspace() → its folder, saved(file),
  *   sync (core/syncer.cjs), local: { port, control } when this Corral runs on the phone itself (standalone/): only 127.0.0.1,
- *   terminal(m, tell) there, for the programs it runs }
+ *   terminal(m, tell) there, for the programs it runs, typeInTerminal(title, command) and openUrl(url) for the setup of a way,
+ *   noCheck, spawn for the tests }
  */
 function createMobile(deps) {
   const t = (en, fr) => (deps.lang() === 'fr' ? fr : en);
   let server = null, live = null, problem = '', pairing = null, starting = null, install = null;
   const sessions = new Map();
+  const ways = require('./ways.cjs').createWays({ t, exec: deps.exec, spawn: deps.spawn }), { HOST } = require('./ways.cjs');
+  let setup = null, tunnel = null, consent = '';
   const config = () => (deps.local ? { enabled: true, via: 'local', address: '', port: deps.local.port } : { enabled: false, via: '', address: '', port: PORT, ...deps.state.get(KEY, {}) });
   const devices = () => deps.state.get(DEVICES, []);
   const saveDevices = list => deps.state.update(DEVICES, list);
@@ -274,7 +277,7 @@ function createMobile(deps) {
       if (url.pathname.startsWith('/api/')) {
         // a page of another site cannot read us; nor can it send: no cookie, and a JSON body it may not post
         if (req.method === 'POST' && !(url.pathname === '/api/sync/take' ? /^application\/octet-stream/ : /^application\/json/).test(req.headers['content-type'] || '')) throw Object.assign(Error('JSON expected.'), { status: 415 });
-        if (url.pathname === '/api/hello' && req.method === 'GET') return json(200, { corral: true });
+        if (url.pathname === '/api/hello' && req.method === 'GET') return json(200, { corral: true, ...(live?.nonce && url.searchParams.get('n') === live.nonce ? { here: true } : {}) });
         if (!deps.isTrusted()) throw Object.assign(Error(t('Trust this workspace in VS Code first.', 'Approuvez d’abord cet espace de travail dans VS Code.')), { status: 503 });
         if (url.pathname === '/api/pair' && req.method === 'POST') return json(200, await pair(await body(req)));
         if (url.pathname === '/api/install' && req.method === 'POST' && !deps.local) return json(200, await finishInstall(await body(req)));
@@ -390,15 +393,69 @@ function createMobile(deps) {
     live.firewall = true;
   }
   async function tailscale(...args) {
-    const r = await deps.exec('tailscale', args);
+    const r = await deps.exec(ways.program('tailscale'), args);
     if (r.code === 127) throw Error(t('Tailscale is not installed on this computer (https://tailscale.com/download). Install it here and on the phone, with the same account.', 'Tailscale n’est pas installé sur cet ordinateur (https://tailscale.com/download). Installez-le ici et sur le téléphone, avec le même compte.'));
     if (r.code !== 0) throw Error('Tailscale: ' + (r.stderr || r.stdout || '').trim().split('\n').slice(0, 4).join(' ').slice(0, 400));
     return r.stdout || '';
   }
+  /** `serve` gives an address, and waits, as long as HTTPS is not turned on for the account. */
+  async function serveTailscale(target) {
+    const r = await ways.serve(['serve', '--bg', '--https=' + TS_PORT, target]);
+    if (r.link) { consent = r.link; throw Error(t('Tailscale: HTTPS is not turned on for your account yet. One click in its console is enough.', 'Tailscale : HTTPS n’est pas encore activé pour votre compte. Un clic dans sa console suffit.')); }
+    if (r.code !== 0) throw Error('Tailscale: ' + r.text.trim().split('\n').slice(0, 4).join(' ').slice(0, 400) + (/access denied|operator/i.test(r.text) ? ' → sudo tailscale set --operator=$USER' : ''));
+  }
+  /** Does the address lead here? Asked from this computer, a few times: a certificate or a DNS entry just made takes a while. */
+  async function checkAddress(l) {
+    for (let i = 0; i < 8 && live === l; i++) {
+      const ok = await fetch(l.address + '/api/hello?n=' + l.nonce, { signal: AbortSignal.timeout(10000), redirect: 'error' }).then(r => r.json()).then(j => !!j.here).catch(() => false);
+      if (live !== l) return;
+      if (ok || i === 7) { l.check = ok ? 'ok' : 'no'; deps.changed?.(); return; }
+      await new Promise(r => { setTimeout(r, 6000).unref?.(); });
+    }
+  }
+
+  // ---- set up by itself ------------------------------------------------------------------------------------------------
+  async function look(way, host) {
+    if (way === 'tailscale') { const s = await ways.tailscale(); return { steps: [['install', s.installed], ['connect', s.state === 'Running'], ['on', live?.via === way]], phones: s.phones, waits: s.state === 'NeedsMachineAuth' }; }
+    const s = await ways.cloudflare(config().tunnel, host); return { steps: [['install', s.installed], ['sign', s.signed || s.ready], ['tunnel', s.ready], ['on', live?.via === way]] };
+  }
+  const endSetup = error => { if (!setup) return; clearInterval(setup.timer); ways.cancel(); setup = error ? { ...setup, running: false, busy: false, error } : null; deps.changed?.(); };
+  /** The next step, as soon as the one before is done; each is started once. */
+  async function advance() {
+    const s = setup; if (!s?.running || s.busy) return; s.busy = true;
+    const mine = () => setup === s && s.running;
+    try {
+      if (Date.now() > s.until) return endSetup(t('Stopped after 20 minutes. Start again: what is done stays done.', 'Arrêté après 20 minutes. Relancez : ce qui est fait reste fait.'));
+      const seen = await look(s.way, s.host); if (!mine()) return;
+      Object.assign(s, seen); const next = seen.steps.find(x => !x[1])?.[0];
+      if (!next) return endSetup();
+      const fresh = next !== s.step; if (fresh) { s.step = next; s.link = ''; s.at = Date.now(); deps.changed?.(); }
+      const link = url => { if (mine()) { s.link = url; deps.changed?.(); } }, ended = what => r => { if (mine() && s.step === next && r.code !== 0) endSetup(what + ': ' + (r.text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || r.code)); };
+      if (next === 'install' && fresh) { const i = ways.installer(s.way); if (i.command) deps.typeInTerminal(s.way === 'tailscale' ? 'Tailscale' : 'Cloudflare', i.command); else deps.openUrl(i.page); s.link = i.page; }
+      if (next === 'connect' && fresh) { if (ways.platform === 'linux') deps.typeInTerminal('Tailscale', 'sudo tailscale up --operator=$USER'); else void ways.connect(url => { link(url); deps.openUrl(url); }).then(ended('Tailscale')); }
+      if (next === 'sign' && fresh) void ways.signIn(link).then(ended('Cloudflare')); // it opens the browser itself
+      if (next === 'tunnel') { const made = await ways.createTunnel(s.host); await deps.state.update(KEY, { ...config(), tunnel: made }); }
+      if (next === 'on' && (fresh || Date.now() - s.at > 10000)) {
+        s.at = Date.now(); await deps.state.update(KEY, { ...config(), enabled: true, via: s.way }); await apply(); if (!mine()) return;
+        if (live) { endSetup(); if (!devices().length) startPairing(); return; }
+        if (!consent) return endSetup(problem);
+        if (!s.link) deps.openUrl(consent); s.link = consent;
+      }
+      deps.changed?.();
+    } catch (e) { if (mine()) endSetup(e.message); } finally { s.busy = false; }
+  }
+  function startSetup(way, host) {
+    if (!['tailscale', 'cloudflare'].includes(way)) throw Error(String(way));
+    host = String(host || '').trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '');
+    if (way === 'cloudflare' && !HOST.test(host)) throw Error(t('A name in your domain is expected, for example corral.example.com.', 'Un nom de votre domaine est attendu, par exemple corral.exemple.fr.'));
+    endSetup(); setup = { way, host, running: true, steps: [], step: '', link: '', error: '', until: Date.now() + 20 * 60000 };
+    setup.timer = setInterval(() => void advance(), 3000); setup.timer.unref?.(); return advance();
+  }
   async function start() {
     const c = config();
-    problem = '';
-    if (!['tailscale', 'address', 'wifi', ...(deps.local ? ['local'] : [])].includes(c.via)) throw Error(t('Choose how the phone reaches this computer.', 'Choisissez comment le téléphone rejoint cet ordinateur.'));
+    problem = ''; consent = '';
+    if (!['tailscale', 'cloudflare', 'address', 'wifi', ...(deps.local ? ['local'] : [])].includes(c.via)) throw Error(t('Choose how the phone reaches this computer.', 'Choisissez comment le téléphone rejoint cet ordinateur.'));
+    if (c.via === 'cloudflare' && !c.tunnel?.id) throw Error(t('The tunnel is not made yet.', 'Le tunnel n’est pas encore créé.'));
     if (c.via === 'address' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(c.address)) throw Error(t('An address in https:// is expected, without a path.', 'Une adresse en https:// est attendue, sans chemin.'));
     const ips = c.via === 'wifi' ? localAddresses(await routeAddress()) : [];
     if (c.via === 'wifi' && !ips.length) throw Error(t('This computer is on no local network.', 'Cet ordinateur n’est sur aucun réseau local.'));
@@ -419,15 +476,20 @@ function createMobile(deps) {
         const served = JSON.parse((await tailscale('serve', 'status', '--json')) || '{}').Web?.[name + ':' + TS_PORT]?.Handlers || {};
         const ours = 'http://127.0.0.1:' + port;
         if (Object.values(served).some(h => h.Proxy !== ours)) throw Error('Tailscale: ' + t('port ', 'le port ') + TS_PORT + t(' already serves something else.', ' sert déjà autre chose.'));
-        await tailscale('serve', '--bg', '--https=' + TS_PORT, ours);
+        await serveTailscale(ours);
         address = 'https://' + name + ':' + TS_PORT;
       }
-      live = { via: c.via, address, port, addresses: ips };
+      if (c.via === 'cloudflare') {
+        tunnel = await ways.runTunnel(c.tunnel, port, why => { problem = t('The tunnel stopped; it starts again in a moment. ', 'Le tunnel s’est arrêté ; il redémarre dans un instant. ') + why; deps.changed?.(); setTimeout(() => { if (config().enabled && config().via === 'cloudflare') void apply(); }, 15000).unref?.(); });
+        address = 'https://' + c.tunnel.host;
+      }
+      live = { via: c.via, address, port, addresses: ips, nonce: crypto.randomBytes(12).toString('hex') };
+      if (['tailscale', 'cloudflare', 'address'].includes(c.via) && !deps.noCheck) { live.check = 'wait'; void checkAddress(live); }
     } catch (e) { await stop(); throw e; }
   }
   async function stop() {
     const was = live, srv = server;
-    server = null; live = null; pairing = null;
+    server = null; live = null; pairing = null; tunnel?.stop(); tunnel = null;
     for (const s of [...sessions.values()]) close(s);
     if (was?.via === 'tailscale') await tailscale('serve', '--https=' + TS_PORT, 'off').catch(() => undefined);
     if (srv) { srv.closeAllConnections?.(); await new Promise(r => srv.close(r)); }
@@ -447,7 +509,8 @@ function createMobile(deps) {
     const c = config();
     const link = live && pairing && pairing.until > Date.now() ? live.address + '/#' + pairing.code : '';
     return {
-      type: 'mobile:state', enabled: c.enabled, via: c.via, address: c.address, port: c.port, live: live && { via: live.via, address: live.address, port: live.port, ...(live.via === 'wifi' ? { addresses: live.addresses, reached: live.reached || 0, firewall: !!live.firewall, system: inWsl() ? 'wsl' : process.platform } : {}) }, problem,
+      type: 'mobile:state', enabled: c.enabled, via: c.via, address: c.address, port: c.port, live: live && { via: live.via, address: live.address, port: live.port, check: live.check || '', ...(live.via === 'wifi' ? { addresses: live.addresses, reached: live.reached || 0, firewall: !!live.firewall, system: inWsl() ? 'wsl' : process.platform } : {}) }, problem, consent, host: c.tunnel?.host || '',
+      setup: setup && { way: setup.way, host: setup.host, running: !!setup.running, steps: setup.steps, step: setup.step, link: setup.link, error: setup.error, phones: setup.phones || [], waits: !!setup.waits },
       pairing: link ? { code: pairing.code.slice(0, 5) + '-' + pairing.code.slice(5), until: pairing.until, link, qr: require('./qr.cjs').svgPath(link), waiting: !!pairing.busy } : null,
       devices: devices().map(d => ({ id: d.id, name: d.name, offline: d.offline, workspace: !!d.workspace, created: d.created, seen: d.seen, online: [...sessions.values()].some(s => s.device === d.id && Date.now() - s.at < 60000) })),
     };
@@ -455,9 +518,13 @@ function createMobile(deps) {
   /** The messages of the Phone screen. Only from the computer: a phone cannot let another one in, nor widen its own rights. */
   async function handle(view, m) {
     if (view.remote && m.type === 'mobile:install') return view.postMessage({ type: 'mobile:command', ...(await startInstall(devices().find(d => d.id === view.remote.device)?.name || t('Phone', 'Téléphone'))) });
-    if (view.remote) { if (m.type !== 'mobile:state') throw Error(t('This is set on the computer.', 'Ceci se règle sur l’ordinateur.')); return view.postMessage({ ...state(), pairing: null, self: view.remote.device }); }
-    if (m.type === 'mobile:on') { await deps.state.update(KEY, { ...config(), enabled: true, via: String(m.via || ''), address: String(m.address || '').trim(), port: Number(m.port) > 1023 && Number(m.port) < 65536 ? Number(m.port) : PORT }); await apply(); if (live && !devices().length) startPairing(); }
-    if (m.type === 'mobile:off') { await deps.state.update(KEY, { ...config(), enabled: false }); await apply(); }
+    if (view.remote) { if (m.type !== 'mobile:state') throw Error(t('This is set on the computer.', 'Ceci se règle sur l’ordinateur.')); return view.postMessage({ ...state(), pairing: null, setup: null, consent: '', self: view.remote.device }); }
+    if (m.type === 'mobile:setup') { await startSetup(String(m.way), m.host); return view.postMessage(state()); }
+    if (m.type === 'mobile:setup:stop') endSetup();
+    if (m.type === 'mobile:look' && !setup?.running && ['tailscale', 'cloudflare'].includes(m.way)) { const s = await look(m.way, String(m.host || config().tunnel?.host || '')); if (!setup?.running) setup = { way: m.way, host: '', step: '', link: '', error: '', ...s }; }
+    if (m.type === 'mobile:proxy') { if (!HOST.test(String(m.host))) throw Error(t('Type the address first, for example https://corral.example.com.', 'Tapez d’abord l’adresse, par exemple https://corral.exemple.fr.')); return view.postMessage({ type: 'mobile:proxy', ...ways.proxyExamples(String(m.host).toLowerCase(), config().port) }); }
+    if (m.type === 'mobile:on') { endSetup(); await deps.state.update(KEY, { ...config(), enabled: true, via: String(m.via || ''), address: String(m.address || '').trim(), port: Number(m.port) > 1023 && Number(m.port) < 65536 ? Number(m.port) : PORT }); await apply(); if (live && !devices().length) startPairing(); }
+    if (m.type === 'mobile:off') { endSetup(); await deps.state.update(KEY, { ...config(), enabled: false }); await apply(); }
     if (m.type === 'mobile:pair') startPairing();
     if (m.type === 'mobile:lan' && live?.via === 'wifi' && live.addresses.includes(m.ip)) { await deps.state.update(KEY, { ...config(), lan: m.ip }); live.address = 'https://' + m.ip + ':' + live.port; install = null; }
     if (m.type === 'mobile:firewall') await openFirewall();
@@ -468,6 +535,6 @@ function createMobile(deps) {
     return view.postMessage(state());
   }
   const everyone = m => { for (const s of sessions.values()) s.tell(m); };
-  return { apply, stop, handle, everyone, live: () => live, problem: () => problem, state, config, online: () => sessions.size, dispose() { clearInterval(sweep); return stop(); }, _test: { pair, startPairing, sessions, files } };
+  return { apply, stop, handle, everyone, live: () => live, problem: () => problem, state, config, online: () => sessions.size, dispose() { clearInterval(sweep); endSetup(); return stop(); }, _test: { pair, startPairing, sessions, files } };
 }
 module.exports = { createMobile };
