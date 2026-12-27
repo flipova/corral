@@ -86,13 +86,17 @@ function createSync({ gitPath = () => 'git' } = {}) {
       const chain = 'refs/corral/chain/' + w.branch;
       const last = (await run(dir, ['rev-parse', '-q', '--verify', chain + '^{commit}'], { ok: [0, 1] })).out.trim();
       if (last && (await treeOf(dir, last)) === s.tree && (await metaOf(dir, last)).head === w.head) work = last;
-      else { work = await commitWork(dir, s.tree, [last, w.head], w.branch, w.head); lines.push('update ' + chain + ' ' + work); }
+      else {
+        // nothing under way and nothing before: the same commit on every device, whatever the hour, so that they start from the same one
+        const date = !last && s.tree === await treeOf(dir, w.head) ? await text(dir, ['show', '-s', '--format=%ct', w.head]) + ' +0000' : '';
+        work = await commitWork(dir, s.tree, [last, w.head], w.branch, w.head, date); lines.push('update ' + chain + ' ' + work);
+      }
       if (before.work !== work) lines.push('update ' + SELF + 'work ' + work);
     } else if (before.work) lines.push('delete ' + SELF + 'work');
     await updateRefs(dir, lines);
     return { ...w, heads, work, big };
   }
-  const commitWork = (dir, tree, parents, branch, head) => text(dir, ['commit-tree', tree, ...[...new Set(parents.filter(Boolean))].flatMap(p => ['-p', p])], { env: ME, input: 'corral: work in progress\n\nBranch: ' + branch + '\nHead: ' + head + '\n' });
+  const commitWork = (dir, tree, parents, branch, head, date = '') => text(dir, ['commit-tree', tree, ...[...new Set(parents.filter(Boolean))].flatMap(p => ['-p', p])], { env: date ? { ...ME, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : ME, input: 'corral: work in progress\n\nBranch: ' + branch + '\nHead: ' + head + '\n' });
 
   async function backup(dir, refs) {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z') + '-' + crypto.randomBytes(2).toString('hex');
