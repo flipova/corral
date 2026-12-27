@@ -1,5 +1,5 @@
 'use strict';
-const vscode = require('vscode');
+const vscode = require('./core/ui.cjs'); // vscode, whose windows go to the phone when the work comes from it
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -23,8 +23,9 @@ const { configureForgejoRunner, installRunner, runnerCommands, runnerPlatform } 
 const { TARGETS, translationPlan, generateTranslations } = require('./core/translate.cjs');
 const { createHost } = require('./host.cjs');
 const { createSidebar } = require('./sidebar.cjs');
+const { createMobile } = require('./core/mobile.cjs');
 function activate(context) {
-  let panel, host, pendingScreen;
+  let panel, host, mobile, pendingScreen;
   const auditFor = root => createAudit(path.join(context.globalStorageUri.fsPath, 'audit',
     crypto.createHash('sha256').update(root).digest('hex')));
   const cfg = () => vscode.workspace.getConfiguration('corral');
@@ -300,7 +301,8 @@ function activate(context) {
       if (!m || typeof m.type !== 'string') return;
       const solo = soloPending.get(view);
       if (solo) { soloPending.delete(view); setTimeout(() => send(view, solo), 50); }
-      if (/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) {
+      if (m.type.startsWith('mobile:')) { try { await mobile.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); } return; }
+      if (/^(fleet|watch|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) {
         if (!vscode.workspace.isTrusted) { await send(view, { type: 'toast', tone: 'bad', text: 'Trust this workspace before using Corral.' }); return; }
         if (m.type === 'fleet:refresh' && pendingScreen && view === panel?.webview) { const screen = pendingScreen; pendingScreen = undefined; await send(view, { type: 'navigate', screen }); }
         try { await host.handle(view, m); } catch (e) { await send(view, { type: 'toast', tone: 'bad', text: e.message }); }
@@ -1345,7 +1347,7 @@ function activate(context) {
       finally { await reply(view, { type: 'idle' }); }
       }, { id: JSON.stringify(m) });
     });
-    return vscode.Disposable.from(saved, messages, { dispose: () => host.detach(view) });
+    return vscode.Disposable.from(saved, messages, { dispose: () => { host.detach(view); boundViews.delete(view); } });
   }
   /**
    * A view of a plugin (a table, a graph) in a window of its own: an editor tab that can be moved, split, pinned, put in
@@ -1354,6 +1356,9 @@ function activate(context) {
   const soloPending = new Map();
   const pluginPanels = new Map();
   async function openPluginView({ id, command, title, value }) {
+    // on a phone, the view opens over its screen
+    const phone = vscode.remote();
+    if (phone) { await phone.view.postMessage({ type: 'plugin:result', id, command, value }); return; }
     // one tab per view of a plugin (its title), not per command: a command that shows the same view again (a fill from
     // a review, a publish from a table) lands in the tab already open
     const key = id + ':' + (value?.view?.title || command);
@@ -1369,6 +1374,8 @@ function activate(context) {
   /** The Corral panel, in the editor area; `screen` opens one of its screens. */
   async function open(screen) {
     const wanted = typeof screen === 'string' && screen ? screen : undefined;
+    const phone = vscode.remote();
+    if (phone) { if (wanted) await phone.view.postMessage({ type: 'navigate', screen: wanted }); return; }
     if (!panel) {
       pendingScreen = wanted;
       panel = vscode.window.createWebviewPanel('corral.workspace', 'Corral', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
@@ -1395,13 +1402,27 @@ function activate(context) {
     },
     onSelectRepo: async (dir, screen) => {
       await open(screen || 'source');
-      if (!panel) return;
+      const view = vscode.remote()?.view || panel?.webview;
+      if (!view) return;
       await discover();
       const real = await fs.realpath(dir).catch(() => dir);
-      selections.set(panel.webview, repositories.has(real) ? real : '');
-      await refresh(panel.webview);
+      selections.set(view, repositories.has(real) ? real : '');
+      await refresh(view);
     },
   });
+  // Corral on a phone: one more view, over https (core/mobile.cjs); off until it is turned on in the Phone screen
+  mobile = createMobile({
+    root: context.extensionUri.fsPath, state: context.globalState, secrets: context.secrets, bind, ui: vscode,
+    lang: () => (require('./core/lang.cjs').isFr() ? 'fr' : 'en'),
+    mode: () => (['simple', 'full'].includes(cfg().get('mode')) ? cfg().get('mode') : ''),
+    isTrusted: () => vscode.workspace.isTrusted,
+    confirmAtComputer: (message, detail, buttons) => vscode.atComputer(() => vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
+    exec: (program, args) => new Promise(resolve => require('node:child_process').execFile(program, args, { timeout: 30000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 127) : 0, stdout: String(stdout || ''), stderr: String(stderr || '') }))),
+    pack: () => host.offlinePack(),
+    changed: () => { const s = mobile?.state(); if (s) for (const v of boundViews) if (!v.remote) Promise.resolve(v.postMessage(s)).catch(() => undefined); },
+  });
+  context.subscriptions.push({ dispose: () => mobile.dispose() });
+  if (mobile.config().enabled) void mobile.apply();
   const sidebar = createSidebar(context, host);
   const launcher = vscode.window.createStatusBarItem('corral.open', vscode.StatusBarAlignment.Left, 20);
   launcher.name = 'Corral';
@@ -1424,6 +1445,7 @@ function activate(context) {
     vscode.window.registerTerminalProfileProvider('corral.terminal', { provideTerminalProfile: () => new vscode.TerminalProfile({ name: 'Corral', pty: host.pseudoterminal(), iconPath: vscode.Uri.joinPath(context.extensionUri, 'media', 'corral.svg') }) }),
     vscode.commands.registerCommand('corral.open', screen => open(typeof screen === 'string' ? screen : 'home')),
     vscode.commands.registerCommand('corral.fleet', () => open('fleet')),
+    vscode.commands.registerCommand('corral.mobile', () => open('mobile')),
     vscode.commands.registerCommand('corral.detach', async () => {
       await open();
       try { await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }
@@ -1440,7 +1462,7 @@ function activate(context) {
     vscode.commands.registerCommand('corral.forge', () => run('forge login')),
     vscode.commands.registerCommand('corral.docs', async () => {
       const fr = require('./core/lang.cjs').isFr();
-      const docs = [['README.md', fr ? 'Vue d’ensemble' : 'Overview'], ['docs/demarrage.md', fr ? 'Prise en main' : 'Getting started'], ['docs/reglages.md', fr ? 'Réglages à faire' : 'Settings checklist'], ['docs/forges.md', fr ? 'Les forges' : 'Forges'], ['docs/flotte.md', fr ? 'La flotte et repos.txt' : 'The fleet and repos.txt'], ['docs/conformite.md', fr ? 'Conformité' : 'Conformity'], ['docs/environnement.md', 'corral.env'], ['docs/coffre.md', fr ? 'Le coffre' : 'The vault'], ['docs/terminal.md', fr ? 'Terminal et commandes' : 'Terminal and commands'], ['docs/scripts.md', 'Scripts'], ['docs/depot.md', fr ? 'Écrans du dépôt' : 'Repository screens'], ['docs/documents.md', fr ? 'Documents et pack d’assets' : 'Documents and assets pack'], ['docs/migration.md', fr ? 'Venir de l’ancienne CLI' : 'Coming from the CLI'], ['docs/securite.md', fr ? 'Principes de sécurité' : 'Security principles'], ['docs/plugins.md', 'Plugins'], ['docs/faq.md', fr ? 'Questions fréquentes' : 'Questions and troubleshooting'], ['docs/notes-de-version.md', fr ? 'Notes de version' : 'Release notes']];
+      const docs = [['README.md', fr ? 'Vue d’ensemble' : 'Overview'], ['docs/demarrage.md', fr ? 'Prise en main' : 'Getting started'], ['docs/reglages.md', fr ? 'Réglages à faire' : 'Settings checklist'], ['docs/telephone.md', fr ? 'Corral sur le téléphone' : 'Corral on the phone'], ['docs/forges.md', fr ? 'Les forges' : 'Forges'], ['docs/flotte.md', fr ? 'La flotte et repos.txt' : 'The fleet and repos.txt'], ['docs/conformite.md', fr ? 'Conformité' : 'Conformity'], ['docs/environnement.md', 'corral.env'], ['docs/coffre.md', fr ? 'Le coffre' : 'The vault'], ['docs/terminal.md', fr ? 'Terminal et commandes' : 'Terminal and commands'], ['docs/scripts.md', 'Scripts'], ['docs/depot.md', fr ? 'Écrans du dépôt' : 'Repository screens'], ['docs/documents.md', fr ? 'Documents et pack d’assets' : 'Documents and assets pack'], ['docs/migration.md', fr ? 'Venir de l’ancienne CLI' : 'Coming from the CLI'], ['docs/securite.md', fr ? 'Principes de sécurité' : 'Security principles'], ['docs/plugins.md', 'Plugins'], ['docs/faq.md', fr ? 'Questions fréquentes' : 'Questions and troubleshooting'], ['docs/notes-de-version.md', fr ? 'Notes de version' : 'Release notes']];
       const pick = await vscode.window.showQuickPick(docs.map(([file, label]) => ({ label, description: file, file })), { title: fr ? 'Documentation Corral (en français)' : 'Corral documentation (in French)' });
       if (pick) await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.joinPath(context.extensionUri, ...pick.file.split('/')));
     }),

@@ -9,6 +9,7 @@
   "cmd.conformity": "Conformité de la flotte",
   "cmd.environment": "Environnement (corral.env)",
   "cmd.vault": "Coffre (corral.vault)",
+  "cmd.mobile": "Téléphone : ouvrir ce Corral depuis un téléphone",
   "cmd.commands": "Catalogue des commandes",
   "cmd.terminal": "Ouvrir le terminal Corral",
   "cmd.miniTerminal": "Mini terminal dans le panneau",

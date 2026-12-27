@@ -707,3 +707,13 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 
 .tv-workspace-tools { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 12px; border-bottom:1px solid var(--line); }
 .tv-workspace-tools .tv-search { min-width:140px; flex:1 1 160px; max-width:280px; }
+
+/* ---- watch, phone ---------------------------------------------------------------------------------------------------- */
+.watch-top { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.watch-n { display: flex; flex-direction: column; } .watch-n strong { font-size: 22px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--faint); }
+.watch-n.bad strong { color: var(--bad); } .watch-n.warn strong { color: var(--warn); } .watch-n.ok strong { color: var(--ok); } .watch-n.run strong { color: var(--accent); }
+.watch-pc { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); }
+.pair { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; } .pair p { margin: 0; }
+.qr { width: 220px; height: 220px; background: #fff; border-radius: var(--r); flex: none; } .qr path { fill: #000; }
+.pair-code { font-size: 22px; letter-spacing: 2px; }
+.r.on .r-ic svg.ic { color: var(--accent); }

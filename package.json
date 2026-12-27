@@ -84,6 +84,12 @@
         "icon": "$(lock)"
       },
       {
+        "command": "corral.mobile",
+        "title": "%cmd.mobile%",
+        "category": "%category%",
+        "icon": "$(device-mobile)"
+      },
+      {
         "command": "corral.commands",
         "title": "%cmd.commands%",
         "category": "%category%",

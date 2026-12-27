@@ -1,0 +1,360 @@
+'use strict';
+/**
+ * Corral on a phone: a small web server in the extension, that gives the phone the same page as the panel (media/) and
+ * carries the same messages. A phone is one more view of the host; `core/ui.cjs` sends it the questions of its own work.
+ *
+ *  - Off until it is turned on. Three ways in: Tailscale (a private network, a real certificate), an https address of
+ *    one's own (a tunnel, a reverse proxy) that leads to 127.0.0.1, or the same Wi-Fi with a certificate of this computer.
+ *    Plain http is never served beyond this computer.
+ *  - A phone is paired with a code (10 characters, 5 minutes, 5 tries, once) AND an answer given in VS Code. It gets a
+ *    token of its own; only its SHA-256 is kept here. Removing the phone ends its session at once.
+ *  - Messages: POST to send, a GET that waits to receive (numbered: a phone that slept gets what it missed). Nothing but
+ *    https is needed, whatever stands between.
+ *  - With the computer off, the page kept by the phone talks to the forge itself: `pack` gives it, only when allowed for
+ *    that phone, the addresses and the forge tokens of the fleet. Never the vault.
+ */
+const http = require('node:http');
+const https = require('node:https');
+const crypto = require('node:crypto');
+const os = require('node:os');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+const KEY = 'corral:mobile', DEVICES = 'corral:mobile:devices', CERT = 'corral:mobile:cert';
+const PORT = 7717, TS_PORT = 8443;
+const PAIR_MS = 5 * 60 * 1000, WAIT_MS = 25000, IDLE_MS = 10 * 60 * 1000, ASK_MS = 15 * 60 * 1000;
+const MAX_BODY = 12 * 1024 * 1024, MAX_FILE = 1024 * 1024, MAX_QUEUE = 3000;
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const sha = x => crypto.createHash('sha256').update(x).digest('hex');
+const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const code = () => Array.from(crypto.randomBytes(10), b => ALPHABET[b % 32]).join('');
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff': 'font/woff', '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json' };
+const SCRIPTS = ['icons.js', 'i18n.js', 'graph.js', 'markdown-it.min.js', 'editor.js', 'repo.js', 'corral.js', 'vendor/mermaid.min.js'];
+/** The parts of Corral the phone runs by itself. */
+const MODULES = ['core/fleetforge.cjs', 'core/vaultplan.cjs', 'core/sealedbox.cjs', 'core/github-rate.cjs', 'core/remote.cjs', 'core/infrastructure.cjs', 'core/project.cjs', 'core/monitor.cjs'];
+
+/** The addresses of this computer on its local networks. */
+const localAddresses = () => Object.entries(os.networkInterfaces()).filter(([n]) => !/^(docker|br-|veth|virbr|vEthernet|vmnet|vboxnet|tailscale|utun|tun|wg)/i.test(n)).flatMap(([, l]) => l || [])
+  .filter(a => (a.family === 'IPv4' || a.family === 4) && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)).map(a => a.address);
+
+/**
+ * deps: { root (folder of the extension), state (Memento), secrets, bind(view) → Disposable, ui (core/ui.cjs), lang(),
+ *   mode(), isTrusted(), confirmAtComputer(text, detail, buttons) → the button, exec(program, args) → { code, stdout, stderr },
+ *   pack() → what works without the computer, changed() }
+ */
+function createMobile(deps) {
+  const t = (en, fr) => (deps.lang() === 'fr' ? fr : en);
+  let server = null, live = null, problem = '', pairing = null, starting = null;
+  const sessions = new Map();
+  const config = () => ({ enabled: false, via: '', address: '', port: PORT, ...deps.state.get(KEY, {}) });
+  const devices = () => deps.state.get(DEVICES, []);
+  const saveDevices = list => deps.state.update(DEVICES, list);
+
+  // ---- one phone, one view -------------------------------------------------------------------------------------------
+  function openSession(device, client) {
+    for (const s of sessions.values()) if (s.device === device.id && s.client === client) return s;
+    const queue = []; const asks = new Map(); const files = new Map(); const handlers = new Set(); const seen = new Set();
+    let n = 0, waiter = null, subscription = null;
+    const s = {
+      id: crypto.randomBytes(18).toString('base64url'), device: device.id, client, at: Date.now(),
+      tell(message) {
+        if (s.closed) return;
+        queue.push({ n: ++n, m: message });
+        if (queue.length > MAX_QUEUE) { close(s); return; } // a phone gone for long starts again from a fresh state
+        waiter?.();
+      },
+      /** A question; the answer, or undefined when the phone closes it or never comes back. */
+      ask(kind, payload, check) {
+        if (s.closed) return Promise.resolve(undefined);
+        const id = crypto.randomUUID();
+        return new Promise(resolve => {
+          const timer = setTimeout(() => end(undefined), ASK_MS); timer.unref?.();
+          const end = value => { clearTimeout(timer); asks.delete(id); resolve(value === null ? undefined : value); };
+          asks.set(id, { end, check });
+          s.tell({ type: 'mobile:ask', id, kind, ...payload });
+        });
+      },
+      /** A file to read on the phone, and to change when it is one of the disk: it alone can be written back. */
+      file({ path: file, text, readonly }) {
+        if (Buffer.byteLength(text) > MAX_FILE || text.includes('\0')) { s.tell({ type: 'toast', tone: 'info', text: t('Too large, or not a text: open it on the computer.', 'Trop gros, ou pas un texte : ouvrez-le sur l’ordinateur.') }); return; }
+        const id = crypto.randomUUID();
+        if (file && !readonly) files.set(id, { file, was: sha(text) });
+        s.tell({ type: 'mobile:file', id, name: path.basename(file || '') || t('Preview', 'Aperçu'), path: file, text, editable: !!file && !readonly });
+      },
+      async receive(id, m) {
+        if (seen.has(id)) return; // sent again after a lost answer
+        seen.add(id);
+        if (typeof m?.type !== 'string') return;
+        if (m.type === 'mobile:answer') { asks.get(m.id)?.end(m.value); return; }
+        if (m.type === 'mobile:check') { const a = asks.get(m.id); s.tell({ type: 'mobile:checked', id: m.id, seq: m.seq, error: a?.check ? String(await a.check(m.value) || '') : '' }); return; }
+        if (m.type === 'mobile:dir') { s.tell({ type: 'mobile:dir', id: m.id, ...(await listDir(m.path)) }); return; }
+        if (m.type === 'mobile:save') { await saveFile(m).catch(e => s.tell({ type: 'toast', tone: 'bad', text: e.message })); return; }
+        // a question of this work goes to this phone (core/ui.cjs)
+        await deps.ui.withRemote(s, () => Promise.all([...handlers].map(h => h(m)))).catch(e => s.tell({ type: 'toast', tone: 'bad', text: e.message }));
+        s.tell({ type: 'mobile:settled', id });
+      },
+      take(after) { while (queue.length && queue[0].n <= after) queue.shift(); return queue.slice(0, 400); },
+      wait(ms) { return new Promise(resolve => { const timer = setTimeout(done, ms); function done() { clearTimeout(timer); if (waiter === done) waiter = null; resolve(); } waiter?.(); waiter = done; }); },
+      dispose() { s.closed = true; for (const a of [...asks.values()]) a.end(undefined); subscription?.dispose?.(); waiter?.(); },
+    };
+    async function saveFile(m) {
+      const f = files.get(m.id);
+      if (!f || typeof m.text !== 'string') throw Error(t('This file is no longer open.', 'Ce fichier n’est plus ouvert.'));
+      if (Buffer.byteLength(m.text) > MAX_FILE) throw Error(t('Too large.', 'Trop gros.'));
+      if (sha(await fs.readFile(f.file, 'utf8').catch(() => '')) !== f.was) throw Error(t('The file changed on the computer since: open it again.', 'Le fichier a changé sur l’ordinateur depuis : rouvrez-le.'));
+      const tmp = f.file + '.' + process.pid + '.tmp';
+      await fs.writeFile(tmp, m.text, { mode: (await fs.stat(f.file)).mode }); await fs.rename(tmp, f.file);
+      f.was = sha(m.text);
+      s.tell({ type: 'mobile:saved', id: m.id });
+    }
+    // what bind() of the extension expects of a webview
+    s.view = {
+      options: {}, html: '', cspSource: '', remote: s,
+      asWebviewUri: uri => uri,
+      onDidReceiveMessage: h => { handlers.add(h); return { dispose: () => handlers.delete(h) }; },
+      postMessage: async m => {
+        if (s.closed) throw Error('closed');
+        // a value of the vault goes to the screen that asked for it, not to every phone
+        if (/^vault:(value|resolved)$/.test(m?.type) && deps.ui.remote() !== s) return true;
+        s.tell(m); return true;
+      },
+    };
+    sessions.set(s.id, s);
+    subscription = deps.bind(s.view);
+    deps.changed?.();
+    return s;
+  }
+  function close(s) { if (!sessions.delete(s.id)) return; s.dispose(); deps.changed?.(); }
+  const sweep = setInterval(() => { for (const s of sessions.values()) if (Date.now() - s.at > IDLE_MS) close(s); if (pairing && pairing.until < Date.now()) { pairing = null; deps.changed?.(); } }, 30000);
+  sweep.unref?.();
+
+  async function listDir(wanted) {
+    const dir = path.resolve(wanted ? String(wanted) : os.homedir());
+    try {
+      const real = (await fs.stat(dir)).isDirectory() ? dir : path.dirname(dir);
+      const entries = (await fs.readdir(real, { withFileTypes: true })).filter(e => !e.name.startsWith('.')).slice(0, 1000).map(e => ({ name: e.name, dir: e.isDirectory(), path: path.join(real, e.name) }));
+      return { path: real, up: path.dirname(real) === real ? '' : path.dirname(real), entries: entries.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name)) };
+    } catch (e) { return { path: dir, up: path.dirname(dir), entries: [], error: e.message }; }
+  }
+
+  // ---- pairing -------------------------------------------------------------------------------------------------------
+  const wrong = () => Object.assign(Error(t('Code refused: ask for a new one on the computer.', 'Code refusé : demandez-en un nouveau sur l’ordinateur.')), { status: 403 });
+  async function pair({ code: given, name }) {
+    const p = pairing;
+    if (!p || p.until < Date.now() || p.busy) throw wrong();
+    const typed = String(given || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!same(sha(typed), sha(p.code))) { if (++p.tries >= 5) { pairing = null; deps.changed?.(); } throw wrong(); }
+    p.busy = true; // once, whatever the answer
+    const label = String(name || '').replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 40) || t('Phone', 'Téléphone');
+    const plain = t('Allow', 'Autoriser'), full = t('Allow, computer off as well', 'Autoriser, même ordinateur éteint');
+    const answer = await deps.confirmAtComputer(t('Allow "', 'Autoriser « ') + label + t('" to use Corral?', ' » à utiliser Corral ?'),
+      t('This phone will do everything this Corral does: repositories, pipelines, plugins, and the vault once it is unlocked.\n\n"Computer off as well" also gives it the forge tokens of the fleet, kept encrypted on the phone, to act on the forge by itself. If the phone is lost: remove it here, and revoke the token on the forge.',
+        'Ce téléphone fera tout ce que fait ce Corral : dépôts, pipelines, plugins, et le coffre une fois déverrouillé.\n\n« Même ordinateur éteint » lui donne aussi les jetons de forge de la flotte, gardés chiffrés sur le téléphone, pour agir seul sur la forge. Téléphone perdu : retirez-le ici, et révoquez le jeton sur la forge.'), [plain, full]);
+    if (pairing === p) pairing = null;
+    if (![plain, full].includes(answer)) { deps.changed?.(); throw Object.assign(Error(t('Refused on the computer.', 'Refusé sur l’ordinateur.')), { status: 403 }); }
+    const token = crypto.randomBytes(32).toString('base64url');
+    const device = { id: crypto.randomUUID(), name: label, hash: sha(token), offline: answer === full, created: Date.now(), seen: Date.now() };
+    await saveDevices([...devices(), device]);
+    deps.changed?.();
+    return { token, id: device.id, name: label, offline: device.offline, computer: os.hostname() };
+  }
+  function startPairing() {
+    if (!live) throw Error(t('Turn the access on first.', 'Activez d’abord l’accès.'));
+    pairing = { code: code(), until: Date.now() + PAIR_MS, tries: 0 };
+    deps.changed?.();
+    return pairing;
+  }
+
+  // ---- files of the page ---------------------------------------------------------------------------------------------
+  let built = null;
+  /** What the phone keeps to work without the computer, under one version: the hash of everything. */
+  async function files() {
+    if (built) return built;
+    const map = new Map();
+    const read = f => fs.readFile(path.join(deps.root, f));
+    for (const f of [...SCRIPTS, 'corral.css', 'mobile.css', 'mobile.js', 'mobile-host.js', 'corral.svg', 'icon.png', 'mobile-192.png', 'mobile-512.png']) map.set('/media/' + f, await read('media/' + f));
+    map.set('/services/forge.mjs', await read('services/forge.mjs'));
+    const modules = await Promise.all(MODULES.map(async f => JSON.stringify(f) + ': function (require, module, exports) {\n' + (await read(f)).toString('utf8') + '\n}'));
+    // `import('../services/forge.mjs')` of these modules is relative to this file: /app/modules.js
+    map.set('/app/modules.js', Buffer.from('window.corralModules = {\n' + modules.join(',\n') + '\n};\nwindow.corralPluginRunner = ' + JSON.stringify((await read('core/plugin-runner.cjs')).toString('utf8')) + ';\n'));
+    map.set(SANDBOX, await read('media/mobile-sandbox.js'));
+    const version = sha(Buffer.concat([...map.values(), await read('media/mobile-sw.js')])).slice(0, 12);
+    const list = [...map.keys()];
+    map.set('/sw.js', Buffer.from('const VERSION = ' + JSON.stringify(version) + ';\nconst FILES = ' + JSON.stringify(list.map(f => f + '?v=' + version)) + ';\n' + (await read('media/mobile-sw.js')).toString('utf8')));
+    built = { map, version, zipped: new Map() };
+    return built;
+  }
+  const page = v => '<!doctype html><html lang="' + deps.lang() + '"><head><meta charset="utf-8"><title>Corral</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">'
+    + '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1d1f23" media="(prefers-color-scheme: dark)"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">'
+    + '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/media/corral.svg?v=' + v + '"><link rel="apple-touch-icon" href="/media/mobile-192.png?v=' + v + '">'
+    + '<link rel="stylesheet" href="/media/corral.css?v=' + v + '"><link rel="stylesheet" href="/media/mobile.css?v=' + v + '"></head><body class="phone" data-mode="' + deps.mode() + '" data-version="' + v + '"><div id="shell"></div>'
+    + ['/app/modules.js', '/media/icons.js', '/media/mobile-host.js', '/media/mobile.js'].map(f => '<script src="' + f + '?v=' + v + '"></script>').join('')
+    + '<template id="corral-scripts">' + SCRIPTS.filter(f => f !== 'icons.js').map(f => '/media/' + f + '?v=' + v).join(' ') + '</template></body></html>';
+  const manifest = () => JSON.stringify({ name: 'Corral', short_name: 'Corral', start_url: '/', scope: '/', display: 'standalone', background_color: '#ffffff', theme_color: '#ffffff', icons: [{ src: '/media/mobile-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/media/mobile-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] });
+  // `connect-src https:` : with the computer off the page talks to the forges; it loads no script but its own
+  const CSP = "default-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+  // the plugins, on the phone: a worker with no network (media/mobile-sandbox.js)
+  const SANDBOX = '/app/sandbox.js', SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'; worker-src 'none'";
+
+  // ---- requests ------------------------------------------------------------------------------------------------------
+  const body = req => new Promise((resolve, reject) => {
+    const parts = []; let size = 0;
+    req.on('data', d => { size += d.length; if (size > MAX_BODY) { reject(Object.assign(Error('Too large.'), { status: 413 })); req.destroy(); } else parts.push(d); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch { reject(Object.assign(Error('JSON expected.'), { status: 400 })); } });
+    req.on('error', reject);
+  });
+  function deviceOf(req) {
+    const m = /^Bearer ([\w-]{20,100})$/.exec(req.headers.authorization || '');
+    const hash = m && sha(m[1]);
+    const d = hash && devices().find(x => same(x.hash, hash));
+    if (!d) throw Object.assign(Error(t('This phone is not paired.', 'Ce téléphone n’est pas relié.')), { status: 401 });
+    return d;
+  }
+  async function answer(req, res) {
+    const url = new URL(req.url, 'http://x');
+    const send = (status, type, data, headers = {}) => {
+      const zip = data.length > 1024 && /\bgzip\b/.test(req.headers['accept-encoding'] || '') && !/image|font/.test(type);
+      res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', ...(zip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}), ...headers });
+      res.end(zip ? zlib.gzipSync(data) : data);
+    };
+    const json = (status, value) => send(status, TYPES['.json'], Buffer.from(JSON.stringify(value)));
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        // a page of another site cannot read us; nor can it send: no cookie, and a JSON body it may not post
+        if (req.method === 'POST' && !/^application\/json/.test(req.headers['content-type'] || '')) throw Object.assign(Error('JSON expected.'), { status: 415 });
+        if (url.pathname === '/api/hello' && req.method === 'GET') return json(200, { corral: true });
+        if (!deps.isTrusted()) throw Object.assign(Error(t('Trust this workspace in VS Code first.', 'Approuvez d’abord cet espace de travail dans VS Code.')), { status: 503 });
+        if (url.pathname === '/api/pair' && req.method === 'POST') return json(200, await pair(await body(req)));
+        const device = deviceOf(req);
+        if (url.pathname === '/api/open' && req.method === 'POST') {
+          const { client } = await body(req);
+          if (!/^[\w-]{8,64}$/.test(String(client))) throw Object.assign(Error('client'), { status: 400 });
+          await saveDevices(devices().map(d => (d.id === device.id ? { ...d, seen: Date.now() } : d)));
+          const s = openSession(device, client); s.at = Date.now();
+          return json(200, { session: s.id, name: device.name, offline: device.offline, computer: os.hostname(), version: (await files()).version });
+        }
+        if (url.pathname === '/api/pack' && req.method === 'GET') {
+          if (!device.offline) throw Object.assign(Error(t('Not allowed for this phone.', 'Pas autorisé pour ce téléphone.')), { status: 403 });
+          return json(200, await deps.pack());
+        }
+        const s = sessions.get(url.searchParams.get('session') || '');
+        if (!s || s.device !== device.id) throw Object.assign(Error('session'), { status: 410 });
+        s.at = Date.now();
+        if (url.pathname === '/api/send' && req.method === 'POST') {
+          const { messages } = await body(req);
+          for (const x of Array.isArray(messages) ? messages.slice(0, 200) : []) void s.receive(String(x.id), x.m);
+          return json(200, {});
+        }
+        if (url.pathname === '/api/poll' && req.method === 'GET') {
+          const after = Number(url.searchParams.get('after')) || 0;
+          if (!s.take(after).length && !s.closed) await Promise.race([s.wait(WAIT_MS), new Promise(r => res.on('close', r))]);
+          if (res.destroyed) return undefined;
+          if (s.closed) throw Object.assign(Error('session'), { status: 410 });
+          s.at = Date.now();
+          return json(200, { messages: s.take(after) });
+        }
+        throw Object.assign(Error('Not found.'), { status: 404 });
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw Object.assign(Error('Method.'), { status: 405 });
+      const f = await files();
+      if (url.pathname === '/') return send(200, TYPES['.html'], Buffer.from(page(f.version)), { 'Content-Security-Policy': CSP });
+      if (url.pathname === '/manifest.webmanifest') return send(200, TYPES['.webmanifest'], Buffer.from(manifest()));
+      const data = f.map.get(url.pathname);
+      if (!data) throw Object.assign(Error('Not found.'), { status: 404 });
+      if (!f.zipped.has(url.pathname)) f.zipped.set(url.pathname, zlib.gzipSync(data));
+      const fixed = url.searchParams.get('v') === f.version;
+      const headers = { ...(fixed ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {}), ...(url.pathname === SANDBOX ? { 'Content-Security-Policy': SANDBOX_CSP } : {}) };
+      const zip = /\bgzip\b/.test(req.headers['accept-encoding'] || '') && !/\.(png|woff)$/.test(url.pathname);
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(url.pathname)], 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', ...headers, ...(zip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}) });
+      return res.end(zip ? f.zipped.get(url.pathname) : data);
+    } catch (e) {
+      if (res.headersSent) return res.destroy();
+      return json(e.status || 500, { error: e.status ? e.message : t('Corral could not answer: ', 'Corral n’a pas pu répondre : ') + e.message });
+    }
+  }
+
+  // ---- on and off ----------------------------------------------------------------------------------------------------
+  const listen = (srv, port, host) => new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(port, host, () => { srv.off('error', reject); resolve(srv.address().port); }); });
+  async function certificate(ips) {
+    const kept = await deps.secrets.get(CERT).then(x => x && JSON.parse(x)).catch(() => null);
+    if (kept && kept.until > Date.now() + 30 * 86400000 && ips.every(ip => kept.ips.includes(ip))) return kept;
+    const fresh = { ...require('./selfcert.cjs').selfSigned([...new Set([...ips, ...(kept?.ips || [])])].slice(0, 12), { name: 'Corral ' + os.hostname().replace(/[^\w.-]/g, '').slice(0, 40) }), until: Date.now() + 790 * 86400000 };
+    await deps.secrets.store(CERT, JSON.stringify(fresh));
+    return fresh;
+  }
+  async function tailscale(...args) {
+    const r = await deps.exec('tailscale', args);
+    if (r.code === 127) throw Error(t('Tailscale is not installed on this computer (https://tailscale.com/download). Install it here and on the phone, with the same account.', 'Tailscale n’est pas installé sur cet ordinateur (https://tailscale.com/download). Installez-le ici et sur le téléphone, avec le même compte.'));
+    if (r.code !== 0) throw Error('Tailscale: ' + (r.stderr || r.stdout || '').trim().split('\n').slice(0, 4).join(' ').slice(0, 400));
+    return r.stdout || '';
+  }
+  async function start() {
+    const c = config();
+    problem = '';
+    if (!['tailscale', 'address', 'wifi'].includes(c.via)) throw Error(t('Choose how the phone reaches this computer.', 'Choisissez comment le téléphone rejoint cet ordinateur.'));
+    if (c.via === 'address' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(c.address)) throw Error(t('An address in https:// is expected, without a path.', 'Une adresse en https:// est attendue, sans chemin.'));
+    const ips = c.via === 'wifi' ? localAddresses() : [];
+    if (c.via === 'wifi' && !ips.length) throw Error(t('This computer is on no local network.', 'Cet ordinateur n’est sur aucun réseau local.'));
+    const srv = c.via === 'wifi' ? https.createServer(await certificate(ips).then(({ cert, key }) => ({ cert, key })), answer) : http.createServer(answer);
+    srv.keepAliveTimeout = 65000; srv.headersTimeout = 20000; srv.requestTimeout = 60000;
+    srv.on('clientError', (_e, socket) => socket.destroy());
+    const port = await listen(srv, c.port, c.via === 'wifi' ? '0.0.0.0' : '127.0.0.1').catch(e => { throw e.code === 'EADDRINUSE' ? Error(t('Port ', 'Le port ') + c.port + t(' is taken: Corral is already open for the phone in another window of VS Code, or change the port.', ' est pris : Corral est déjà ouvert pour le téléphone dans une autre fenêtre de VS Code, ou changez de port.')) : e; });
+    server = srv;
+    try {
+      let address = c.address.replace(/\/$/, '');
+      if (c.via === 'wifi') address = 'https://' + ips[0] + ':' + port;
+      if (c.via === 'tailscale') {
+        const name = JSON.parse(await tailscale('status', '--json')).Self?.DNSName?.replace(/\.$/, '');
+        if (!name) throw Error(t('Tailscale is not connected.', 'Tailscale n’est pas connecté.'));
+        // what someone else put on this port is not ours to replace
+        const served = JSON.parse((await tailscale('serve', 'status', '--json')) || '{}').Web?.[name + ':' + TS_PORT]?.Handlers || {};
+        const ours = 'http://127.0.0.1:' + port;
+        if (Object.values(served).some(h => h.Proxy !== ours)) throw Error('Tailscale: ' + t('port ', 'le port ') + TS_PORT + t(' already serves something else.', ' sert déjà autre chose.'));
+        await tailscale('serve', '--bg', '--https=' + TS_PORT, ours);
+        address = 'https://' + name + ':' + TS_PORT;
+      }
+      live = { via: c.via, address, port };
+    } catch (e) { await stop(); throw e; }
+  }
+  async function stop() {
+    const was = live, srv = server;
+    server = null; live = null; pairing = null;
+    for (const s of [...sessions.values()]) close(s);
+    if (was?.via === 'tailscale') await tailscale('serve', '--https=' + TS_PORT, 'off').catch(() => undefined);
+    if (srv) { srv.closeAllConnections?.(); await new Promise(r => srv.close(r)); }
+  }
+  /** Follows the setting: started, stopped or started again. The problem, if any, is kept for the screen. */
+  function apply() {
+    starting = (starting || Promise.resolve()).then(async () => {
+      await stop();
+      problem = '';
+      if (config().enabled) await start().catch(e => { problem = e.message; });
+      deps.changed?.();
+    });
+    return starting;
+  }
+
+  function state() {
+    const c = config();
+    const link = live && pairing && pairing.until > Date.now() ? live.address + '/#' + pairing.code : '';
+    return {
+      type: 'mobile:state', enabled: c.enabled, via: c.via, address: c.address, port: c.port, live: live && { via: live.via, address: live.address, port: live.port }, problem,
+      pairing: link ? { code: pairing.code.slice(0, 5) + '-' + pairing.code.slice(5), until: pairing.until, link, qr: require('./qr.cjs').svgPath(link), waiting: !!pairing.busy } : null,
+      devices: devices().map(d => ({ id: d.id, name: d.name, offline: d.offline, created: d.created, seen: d.seen, online: [...sessions.values()].some(s => s.device === d.id && Date.now() - s.at < 60000) })),
+    };
+  }
+  /** The messages of the Phone screen. Only from the computer: a phone cannot let another one in, nor widen its own rights. */
+  async function handle(view, m) {
+    if (view.remote) { if (m.type !== 'mobile:state') throw Error(t('This is set on the computer.', 'Ceci se règle sur l’ordinateur.')); return view.postMessage({ ...state(), pairing: null, self: view.remote.device }); }
+    if (m.type === 'mobile:on') { await deps.state.update(KEY, { ...config(), enabled: true, via: String(m.via || ''), address: String(m.address || '').trim(), port: Number(m.port) > 1023 && Number(m.port) < 65536 ? Number(m.port) : PORT }); await apply(); if (live && !devices().length) startPairing(); }
+    if (m.type === 'mobile:off') { await deps.state.update(KEY, { ...config(), enabled: false }); await apply(); }
+    if (m.type === 'mobile:pair') startPairing();
+    if (m.type === 'mobile:unpair') { await saveDevices(devices().filter(d => d.id !== m.id)); for (const s of [...sessions.values()]) if (s.device === m.id) close(s); }
+    if (m.type === 'mobile:offline') await saveDevices(devices().map(d => (d.id === m.id ? { ...d, offline: !!m.on } : d)));
+    deps.changed?.();
+    return view.postMessage(state());
+  }
+  return { apply, stop, handle, state, config, online: () => sessions.size, dispose() { clearInterval(sweep); return stop(); }, _test: { pair, startPairing, sessions, files } };
+}
+module.exports = { createMobile, localAddresses };

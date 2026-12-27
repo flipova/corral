@@ -10,7 +10,7 @@
  *    person chooses ~/.corral/key, the CLI's own place; values are shown only on an explicit « Reveal »;
  *  - git runs without prompts (GIT_TERMINAL_PROMPT=0); a clone has a long timeout and can be cancelled.
  */
-const vscode = require('vscode');
+const vscode = require('./core/ui.cjs'); // vscode, whose windows go to the phone when the work comes from it
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -26,6 +26,7 @@ const cli = require('./core/cli.cjs');
 const { createFleetForge } = require('./core/fleetforge.cjs');
 const { createWorkAccounts, gitAuthEnv } = require('./core/work-accounts.cjs');
 const organization = require('./core/organization.cjs');
+const monitor = require('./core/monitor.cjs');
 const { createQueue, withFileLock, retryGitLock, staleGitLock } = require('./core/queue.cjs');
 const envseed = require('./core/envseed.cjs');
 const schemas = require('./core/schemas.cjs');
@@ -2355,7 +2356,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       // a table or a graph opens in a window of its own (a tab that can be moved, pinned, put in the side bar), unless
       // corral.pluginWindows is false: then over the screen, as before
       const v = value?.view;
-      if (v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && cfg().get('pluginWindows') !== false) {
+      if (v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && (vscode.remote() || cfg().get('pluginWindows') !== false)) {
         const title = (fr() ? p.manifest?.l10n?.fr?.name : '') || p.manifest.name;
         const cmd = (p.manifest.contributes?.commands || []).find(c => c.id === command);
         const ctitle = (fr() ? p.manifest?.l10n?.fr?.commands?.[command]?.title : '') || cmd?.title || command;
@@ -2994,9 +2995,61 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     await postPack();
   }
 
+  // ---- the Watch screen, and what a phone keeps for the hours without this computer (core/monitor.cjs, core/mobile.cjs) --
+  const machine = () => ({ name: os.hostname(), system: os.type() + ' ' + os.release(), cpus: os.cpus().length, load: os.loadavg()[0], memory: [os.totalmem() - os.freemem(), os.totalmem()], uptime: os.uptime(), corral: CORRAL_VERSION });
+  async function watchFleet(view, m) {
+    const list = fleet.filter(r => r.enabled && r.cloned && (!m.repo || r.name === m.repo));
+    if (!m.repo) await view.postMessage({ type: 'watch:machine', machine: machine() });
+    const entries = await pool(list, 6, async r => { const at = await forgeOf(r.name).catch(() => null); return { repo: r.name, remote: at?.remote || null, client: async () => { if (!at) throw Error(t('no origin on a forge', 'pas d’origine sur une forge')); return forge.client(at.fw); } }; });
+    const rows = await monitor.lookAll(entries, row => { void view.postMessage({ type: 'watch:row', row }); });
+    if (!m.repo) await view.postMessage({ type: 'watch', rows, at: Date.now(), machine: machine() });
+  }
+  async function watchAct(view, m) {
+    const a = Object.hasOwn(monitor.ACTIONS, m.action) && monitor.ACTIONS[m.action];
+    if (!a) return;
+    const { remote, fw } = await forgeOf(String(m.repo));
+    const label = t(a.en, a.fr);
+    if (!await confirm(label + ' · ' + m.repo + ' ?', String(m.title || '').slice(0, 300), label)) return;
+    await authorize?.(repoDir(m.repo), a.policy, [m.action, String(m.id), String(m.sha || '')], label + ' ' + m.id);
+    const client = await forge.client(fw);
+    await monitor.act(remote, client, m);
+    await record?.('Watch: ' + m.action + ' ' + m.repo + ' ' + m.id);
+    await view.postMessage({ type: 'toast', tone: 'ok', text: m.repo + ' · ' + t('done', 'fait') });
+    await view.postMessage({ type: 'watch:row', row: await monitor.look(m.repo, remote, client) });
+  }
+  /**
+   * What a phone needs to act on the forges by itself: the addresses of the clones, the tokens of these forges, the
+   * settings that say which forge is which, and the enabled plugins that may use the forge. Nothing of the vault.
+   */
+  async function offlinePack() {
+    if (!where) await locate();
+    if (!fleet.length) await scanFleet();
+    const repos = {}, tokens = {}, types = {};
+    for (const r of fleet.filter(x => x.cloned)) {
+      const at = await forgeOf(r.name).catch(() => null);
+      if (!at) continue;
+      const { host, org, repo } = at.remote, key = (host + '/' + org).toLowerCase();
+      repos[r.name] = { host, org, repo, enabled: !!r.enabled, branch: r.main || r.branch || '' };
+      types[host] = at.fw.kind;
+      if (!(key in tokens)) { const x = await forge.token(at.fw).catch(() => null); if (x?.token) tokens[key] = x.token; }
+    }
+    const env = settings();
+    const list = [];
+    for (const p of await pluginList().catch(() => [])) {
+      if (p.state !== 'enabled' || !(p.manifest?.permissions || []).includes('forge')) continue;
+      const files = {}; let size = 0;
+      const walk = async dir => { for (const e of await fs.readdir(path.join(p.dir, dir), { withFileTypes: true })) { const f = dir ? dir + '/' + e.name : e.name; if (e.isDirectory()) { if (!['test', 'node_modules', '.git', 'docs'].includes(e.name)) await walk(f); } else if (/\.(cjs|js|json)$/.test(e.name)) { files[f] = await fs.readFile(path.join(p.dir, f), 'utf8'); size += files[f].length; } } };
+      await walk('').catch(() => undefined);
+      if (size && size < 1024 * 1024) list.push({ id: p.id, manifest: p.manifest, files });
+    }
+    // a policy needs the computer (roles, approvals): the phone then only reads
+    const policy = (await Promise.all([where?.starter, where?.workspace, ...fleet.filter(r => r.cloned).map(r => r.dir)].filter(Boolean).map(d => starter.exists(path.join(d, 'corral.policy.json'))))).some(Boolean);
+    return { at: Date.now(), version: CORRAL_VERSION, repos, tokens, types, policy, plugins: list, env: Object.fromEntries(['CORRAL_HOST', 'CORRAL_ORG', 'CORRAL_FORGE', 'CORRAL_API_URL'].filter(k => env[k]).map(k => [k, env[k]])) };
+  }
+
   /** Handles a message of the new screens. Returns true when it was one of them. */
   async function handle(webview, m) {
-    if (typeof m?.type !== 'string' || !/^(fleet|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) return false;
+    if (typeof m?.type !== 'string' || !/^(fleet|watch|env|vault|conform|term|script|guide|gh|starter|open|forge|branch|release|doc|pack|out|config|plugin|ai|skill|connector|look|lang|mode|bots):/.test(m.type)) return false;
     if (webview) views.add(webview);
     const say = (text, tone) => post({ type: 'term:out', text, tone });
     const act = (fn, args = { _: [], flags: {}, rest: [] }) => {
@@ -3376,6 +3429,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       }
       case 'env:unset': await act(api.envUnset, A(m.key)); post({ type: 'env', rows: envRows(), exists: true }); break;
       case 'env:edit': await act(api.envEdit); break;
+      case 'watch:list': await watchFleet(webview, m); break;
+      case 'watch:act': await watchAct(webview, m).catch(e => webview.postMessage({ type: 'toast', tone: 'bad', text: m.repo + ' · ' + e.message })).finally(() => webview.postMessage({ type: 'watch:done', key: m.key })); break;
       case 'plugin:list': await postPlugins(); break;
       case 'plugin:repo': post({ type: 'plugins:repo', data: await pluginsRepoState().catch(e => ({ error: e.message })) }); break;
       case 'plugin:publish': await act(api.pluginPublish, A([])); break;
@@ -3893,7 +3948,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   return {
     updateFolders,
     confirmForce,
-    handle, push, snapshot, execute, runFlowCommand, cancel, openTerminal, pseudoterminal, api, initWorkspace, newWorkspace: () => newWorkspace({}, { out: panelOut }),
+    handle, offlinePack, push, snapshot, execute, runFlowCommand, cancel, openTerminal, pseudoterminal, api, initWorkspace, newWorkspace: () => newWorkspace({}, { out: panelOut }),
     onDidChange: changed.event,
     attach: v => views.add(v), detach: v => views.delete(v),
     /** The plugins that are enabled, as the Plugins screen shows them (side bar). */

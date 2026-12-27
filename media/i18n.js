@@ -3,7 +3,7 @@
 const corralI18n = (() => {
   const en = {
     'group.start': 'Start', 'group.fleet': 'Fleet', 'group.config': 'Configuration', 'group.repo': 'Repository', 'group.tools': 'Tools',
-    'nav.home': 'Home', 'nav.fleet': 'Repositories', 'nav.conformity': 'Conformity', 'nav.env': 'Environment', 'nav.vault': 'Vault', 'nav.files': 'Project files',
+    'nav.home': 'Home', 'nav.watch': 'Watch', 'nav.mobile': 'Phone', 'desc.watch': 'The pipelines and the pull requests of the whole fleet, and what to do about them.', 'desc.mobile': 'This Corral on a phone: pair one, allow it with the computer off, remove it.', 'nav.fleet': 'Repositories', 'nav.conformity': 'Conformity', 'nav.env': 'Environment', 'nav.vault': 'Vault', 'nav.files': 'Project files',
     'nav.source': 'Changes', 'nav.branches': 'Branches', 'nav.prs': 'Pull requests', 'nav.issues': 'Issues', 'nav.ci': 'Pipelines', 'nav.releases': 'Releases', 'nav.docs': 'Documents', 'nav.flows': 'Flows', 'nav.security': 'Security', 'nav.projects': 'Repository tools',
     'nav.style': 'Style', 'desc.style': 'The look of Corral for the organization, from its assets pack.', 'nav.assistant': 'Assistant', 'nav.plugins': 'Plugins', 'desc.assistant': 'Ask, or hand over a task: the assistant acts with the commands of Corral.', 'desc.plugins': 'What adds to Corral: the plugins of the library (corral.plugins) and those of the starter folder.', 'nav.outputs': 'Outputs', 'nav.terminal': 'Terminal', 'nav.commands': 'Commands', 'nav.scripts': 'Scripts', 'nav.history': 'History', 'nav.settings': 'Integrations',
     'desc.home': 'Where the workspace stands, and the next step.',
@@ -52,7 +52,7 @@ const corralI18n = (() => {
   };
   const fr = {
     'group.start': 'Démarrer', 'group.fleet': 'Flotte', 'group.config': 'Configuration', 'group.repo': 'Dépôt', 'group.tools': 'Outils',
-    'nav.home': 'Accueil', 'nav.fleet': 'Dépôts', 'nav.conformity': 'Conformité', 'nav.env': 'Environnement', 'nav.vault': 'Coffre', 'nav.files': 'Fichiers du projet',
+    'nav.home': 'Accueil', 'nav.watch': 'Surveillance', 'nav.mobile': 'Téléphone', 'desc.watch': 'Les pipelines et les pull requests de toute la flotte, et ce qu’il faut y faire.', 'desc.mobile': 'Ce Corral sur un téléphone : le relier, l’autoriser ordinateur éteint, le retirer.', 'nav.fleet': 'Dépôts', 'nav.conformity': 'Conformité', 'nav.env': 'Environnement', 'nav.vault': 'Coffre', 'nav.files': 'Fichiers du projet',
     'nav.source': 'Modifications', 'nav.branches': 'Branches', 'nav.prs': 'Pull requests', 'nav.issues': 'Tickets', 'nav.ci': 'Pipelines', 'nav.releases': 'Versions', 'nav.docs': 'Documents', 'nav.flows': 'Parcours', 'nav.security': 'Sécurité', 'nav.projects': 'Outils du dépôt',
     'nav.style': 'Style', 'desc.style': 'L’apparence de Corral pour l’organisation, tirée de son pack d’assets.', 'nav.assistant': 'Assistant', 'nav.plugins': 'Plugins', 'desc.assistant': 'Une question ou une tâche : l’assistant agit avec les commandes de Corral.', 'desc.plugins': 'Ce qui enrichit Corral : les plugins de la bibliothèque (corral.plugins) et ceux du dossier de départ.', 'nav.outputs': 'Sorties', 'nav.terminal': 'Terminal', 'nav.commands': 'Commandes', 'nav.scripts': 'Scripts', 'nav.history': 'Historique', 'nav.settings': 'Intégrations',
     'desc.home': 'Où en est l’espace de travail, et la prochaine étape.',

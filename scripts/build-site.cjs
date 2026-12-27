@@ -8,7 +8,7 @@ const { buildSitePlan } = require('../core/docs-site.cjs');
 
 // The English pages are the guides of the extension (docs/), written in English: one text for both. The other documents
 // go through documentation/i18n/en.json.
-const ENGLISH = Object.fromEntries(Object.entries({ '002': 'demarrage', '003': 'concepts', '004': 'flotte', '005': 'depot', '006': 'conformite', '007': 'documents', '008': 'environnement', '009': 'coffre', '010': 'forges', '011': 'securite', '012': 'scripts', '013': 'terminal', '014': 'migration', '015': 'faq', '016': 'notes-de-version', '017': 'plugins', '018': 'assistant', '019': 'reglages' }).map(([n, f]) => ['CRL-' + n, 'docs/' + f + '.md']));
+const ENGLISH = Object.fromEntries(Object.entries({ '002': 'demarrage', '003': 'concepts', '004': 'flotte', '005': 'depot', '006': 'conformite', '007': 'documents', '008': 'environnement', '009': 'coffre', '010': 'forges', '011': 'securite', '012': 'scripts', '013': 'terminal', '014': 'migration', '015': 'faq', '016': 'notes-de-version', '017': 'plugins', '018': 'assistant', '019': 'reglages', '020': 'telephone' }).map(([n, f]) => ['CRL-' + n, 'docs/' + f + '.md']));
 
 (async () => {
   const root = path.resolve(__dirname, '..');

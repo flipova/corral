@@ -6,6 +6,8 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 3.4.1
 
+- **Corral on the phone**: every screen, every plugin and every question on a phone, paired by QR code and allowed in VS Code; with the computer off, the phone acts on the forge by itself and keeps the rest for its return. `docs/telephone.md`.
+- **Watch**: the pipelines and the pull requests of the whole fleet on one screen; run again, cancel, merge.
 - **Delete repositories**: the folder of this computer, the repository on the forge, or both, on GitHub, GitLab, Gitea and Forgejo. What would be lost is shown, the name is typed again, the history is archived first (`corral repos delete`).
 - **`gather: true`** in `ci/ci.yml`: with a few runners of your own, the integrity, the checks and the security steps follow one another in one job, on the same machine, instead of four jobs that each go back to the end of the queue of every repository. Measured on two runners: a pipeline with 178 seconds of work took 639, the rest was the queue (medians of 43).
 - **Runners: activity and queue** (*CI runners* 1.13): which repository and which pipeline each runner has, since when, and the jobs that wait for one, in order, with the reason. The log of a runner in a container hangs a sign with the repository and the pipeline of its job. Update the runners once to have it.

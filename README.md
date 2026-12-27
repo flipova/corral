@@ -170,6 +170,7 @@ The guides ship with the extension, in the `docs/` folder. The **Corral: Documen
 - `docs/demarrage.md`: Getting started
 - `docs/reglages.md`: Settings checklist (computer, starter folder, forge, VS Code)
 - `docs/concepts.md`: Concepts (workspace, starter and repository files, outputs)
+- `docs/telephone.md`: Corral on the phone
 - `docs/plugins.md`: Plugins (system, API, work environments)
 - `docs/assistant.md`: Assistant and skills
 - `docs/forges.md`: The forges (GitHub, GitLab, Gitea, Forgejo)

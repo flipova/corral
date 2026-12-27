@@ -28,8 +28,10 @@ test('Corral launcher opens one editor in the active group and reopens after dis
       }
     }
   };
-  const load=Module._load;
+  // core/ui.cjs holds the vscode it was loaded with: a new one for this test, the former back after it
+  const load=Module._load, ui=require.resolve('../core/ui.cjs'), former=require.cache[ui];
   try {
+    delete require.cache[ui];
     Module._load=function(id,...args){return id==='vscode'?vscode:load.call(this,id,...args);};
     require('../extension.cjs').activate({subscriptions,extensionUri:'ext',workspaceState:{get:(k,d)=>d,update:async()=>undefined},globalState:{get:(k,d)=>d,update:async()=>undefined}});
     assert.ok(launcher.visible);
@@ -45,7 +47,7 @@ test('Corral launcher opens one editor in the active group and reopens after dis
     open();
     assert.equal(editors.length,2);
   } finally {
-    Module._load=load;
+    Module._load=load; if(former) require.cache[ui]=former; else delete require.cache[ui];
     for(const item of subscriptions) item?.dispose?.();
   }
 });
