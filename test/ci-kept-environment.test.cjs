@@ -24,7 +24,7 @@ function scripts(text) {
 const NPM = `#!/usr/bin/env node
 const fs=require('fs');const a=process.argv.slice(2);const log=l=>fs.appendFileSync(process.env.FAKE_LOG,l+'\\n');
 const put=(n,v)=>{fs.mkdirSync('node_modules/'+n,{recursive:true});fs.writeFileSync('node_modules/'+n+'/package.json',JSON.stringify({name:n,version:v}))};
-if(a[0]==='view'){const t=JSON.parse(process.env.FAKE_TAGS||'{}')[a[1]];if(!t){console.error('npm error code E403');process.exit(1)}console.log(JSON.stringify(t));process.exit(0)}
+if(a[0]==='view'){const t=JSON.parse(process.env.FAKE_TAGS||'{}')[a[1]];if(!t){console.error('npm error code E403');process.exit(1)}console.log(JSON.stringify(process.env.FAKE_NPM12?[t]:t));process.exit(0)}
 log(a.filter(x=>!x.startsWith('--no-')).join(' '));
 if(a[0]==='run')process.exit(0);
 const p=JSON.parse(fs.readFileSync('package.json'));const lock=JSON.parse(fs.readFileSync('package-lock.json'));
@@ -123,6 +123,7 @@ test('npm-update-scoped: each release channel takes its versions, a package can 
     assert.equal(at({ GITHUB_BASE_REF: 'dev', UPD_BRANCHES: 'dev=beta' }), '1.6.0-beta.1');
     assert.equal(at({ ...tag('1.0.0-rc.1'), UPD_CHANNEL: 'latest' }), '1.4.0');
     assert.equal(at({ UPD_TAG: '1.2.3' }), '1.2.3');
+    assert.equal(at({ FAKE_NPM12: '1' }), '1.4.0', 'npm 12 answers with a list of one');
     assert.equal(at({ UPD_KEEP: 'true' }), '1.0.0');
   } finally { p.done(); }
 });

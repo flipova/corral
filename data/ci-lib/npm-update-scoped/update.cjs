@@ -85,7 +85,7 @@ function pick(want, channel, tags) {
 }
 const tagsOf = (name) => new Promise((resolve) => execFile('npm', ['view', name, 'dist-tags', '--json'], { encoding: 'utf8', timeout: 60000 }, (e, out, err) => {
   if (e) return resolve({ refused: /E401|E403|403 Forbidden|401 Unauthorized/.test(err + out) ? 'token' : 'registry' });
-  try { return resolve({ tags: JSON.parse(out) || {} }); } catch { return resolve({ refused: 'registry' }); }
+  try { return resolve({ tags: [].concat(JSON.parse(out))[0] || {} }); } catch { return resolve({ refused: 'registry' }); }
 }));
 /** The installed version of a package. */
 const installed = (n) => { try { return JSON.parse(fs.readFileSync(`node_modules/${n}/package.json`, 'utf8')).version; } catch { return ''; } };
