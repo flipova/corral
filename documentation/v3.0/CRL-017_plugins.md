@@ -35,6 +35,7 @@ Le manifeste déclare ce dont le plugin a besoin ; Corral les montre avant l'act
 | `connectors` | utiliser les connecteurs de la flotte |
 | `vault` | lire des valeurs du coffre (demandé à l'utilisateur à chaque fois, avec la liste des clés) |
 | `secrets` | garder ses propres secrets dans VS Code |
+| `terminals` | lire les terminaux ouverts dans VS Code et y taper ; depuis un téléphone, après un accord donné sur l'ordinateur, une fois par téléphone |
 
 Chaque commande tourne dans **son propre processus**, avec une limite de temps : un plugin qui plante ou boucle n'arrête pas VS Code. Un plugin reste du code Node exécuté sur l'ordinateur : n'activez que des plugins de confiance.
 <!-- corral:section:end id="s04" -->

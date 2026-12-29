@@ -135,7 +135,7 @@ const SCHEMAS = {
         F('version', 'string', '', 'Version allowed; another version asks again.', 'Version autorisée ; une autre version redemande.'),
         F('origin', 'string', '', 'Where it was installed from (the catalog, a folder, a repository).', 'D’où il a été installé (le catalogue, un dossier, un dépôt).'),
         F('integrity', 'string', '', 'Fingerprint of its files when it was allowed: a change asks again.', 'Empreinte de ses fichiers quand il a été autorisé : un changement redemande.'),
-        F('permissions', 'list', [], 'Permissions granted.', 'Permissions accordées.', { options: ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets'] }),
+        F('permissions', 'list', [], 'Permissions granted.', 'Permissions accordées.', { options: ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets', 'accounts', 'organization', 'terminals'] }),
       ] }) }),
     ],
   },
@@ -169,7 +169,7 @@ const SCHEMAS = {
       F('author', 'string', '', 'Who maintains it.', 'Qui le maintient.'),
       F('main', 'string', 'index.cjs', 'Its code: a .cjs or .js file of the plugin.', 'Son code : un fichier .cjs ou .js du plugin.', { required: true, pattern: '^[\\w./-]+\\.c?js$' }),
       F('engines', 'object', { corral: '>=3.0.0' }, 'Versions of Corral it runs on.', 'Versions de Corral sur lesquelles il tourne.', { fields: [F('corral', 'string', '>=3.0.0', 'Range: >=3.0.0, ^3.1.0, 3.x.', 'Plage : >=3.0.0, ^3.1.0, 3.x.')] }),
-      F('permissions', 'list', [], 'What it may use; Corral asks before granting.', 'Ce qu’il peut utiliser ; Corral demande avant d’accorder.', { options: ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets'] }),
+      F('permissions', 'list', [], 'What it may use; Corral asks before granting.', 'Ce qu’il peut utiliser ; Corral demande avant d’accorder.', { options: ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets', 'accounts', 'organization', 'terminals'] }),
       F('contributes', 'object', { commands: [] }, 'Its commands and where they appear.', 'Ses commandes et où elles apparaissent.', { required: true, fields: [
         F('commands', 'objects', [], 'The commands of the plugin (at least one).', 'Les commandes du plugin (au moins une).', { fields: [
           F('id', 'string', '', 'Function exported by main.', 'Fonction exportée par main.', { required: true, pattern: '^[a-z][a-z0-9-]{0,39}$' }),

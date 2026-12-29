@@ -31,7 +31,7 @@ const { localAddresses, routeAddress, inWsl, windowsRule } = require('./lan.cjs'
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const code = () => Array.from(crypto.randomBytes(10), b => ALPHABET[b % 32]).join('');
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff': 'font/woff', '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json' };
-const SCRIPTS = ['icons.js', 'i18n.js', 'graph.js', 'markdown-it.min.js', 'editor.js', 'repo.js', 'corral.js', 'vendor/mermaid.min.js'];
+const SCRIPTS = ['icons.js', 'i18n.js', 'graph.js', 'markdown-it.min.js', 'editor.js', 'pages.js', 'repo.js', 'corral.js', 'vendor/mermaid.min.js'];
 /** The parts of Corral the phone runs by itself. */
 const MODULES = ['core/fleetforge.cjs', 'core/environments.cjs', 'core/vaultplan.cjs', 'core/sealedbox.cjs', 'core/github-rate.cjs', 'core/remote.cjs', 'core/infrastructure.cjs', 'core/project.cjs', 'core/monitor.cjs'];
 

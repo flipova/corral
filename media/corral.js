@@ -1013,6 +1013,18 @@
     for (const id of ['trigger', 'end']) if (pos[id] && !g.pos[id]) pos[id] = [pos[id][0], mid];
     return { pos, W, H, PAD };
   }
+  /** The pages of a plugin (media/pages.js): a tab per document, or per terminal of the computer. */
+  const pages = window.corralPages({ h, ic, T, btn, post, redraw: () => render(), close: () => { S.pages = null; render(); }, badge: id => pluginBadge((S.plugins?.items || []).find(x => x.id === id)?.name || id),
+    async act(pv, a) {
+      let more = {};
+      if (a.fields?.length || a.confirm) { const r = await ask({ title: a.label, text: a.confirm || '', confirm: a.label, danger: !!a.danger, fields: a.fields || [] }); if (!r) return; more = r; }
+      // what is typed is never held back by what was typed just before
+      const key = callKey(a);
+      if (!a.quiet && calling(pv, key)) return;
+      const callId = a.quiet ? undefined : begin(pv, key);
+      post('plugin:call', { id: pv.source, command: a.command, callId, args: { ...(a.args || {}), ...more } });
+      if (callId) render();
+    } });
   // another size of window, another way to lay the pipeline out
   let sized = null;
   addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(() => { if (S.graph?.layout === 'rows' && !S.table) { S.graph.fitted = false; render(); } }, 150); });
@@ -1030,10 +1042,11 @@
    */
   function follows(m) {
     if (!m.update) return false;
-    const v = m.value?.view, now = S.table?.run === m.run ? S.table : S.graph?.run === m.run ? S.graph : null;
+    const v = m.value?.view, now = S.table?.run === m.run ? S.table : S.graph?.run === m.run ? S.graph : S.pages?.run === m.run ? S.pages : null;
     if (!now) return true;
     if (v?.kind === 'table' && now === S.table) S.table = { ...nextTable(now, v, m.id), run: m.run, loading: !!m.partial, line: v.line || '' };
     else if (v?.kind === 'graph' && now === S.graph) S.graph = { ...newGraph(v, m.id), pos: { ...(v.pos || {}) }, zoom: now.zoom, pan: now.pan, fitted: now.fitted, pick: now.pick, run: m.run, loading: !!m.partial };
+    else if (v?.kind === 'pages' && now === S.pages) S.pages = { ...pages.open(v, m.id, now), run: m.run, loading: !!m.partial };
     else if (v) return false;
     else now.loading = !!m.partial;
     render();
@@ -2100,7 +2113,7 @@
     if (S.dock && S.screen !== 'terminal') main.append(h('div', { class: 'dock' }, h('div', { class: 'dock-h' }, ic('terminal'), h('span', null, t('dock.title')), h('span', { class: 'grow' }), btn('', () => term.clear(), { icon: 'trash', kind: 'quiet', small: true, title: t('term.clear') }), btn('', () => { S.dock = false; keep(); render(); }, { icon: 'x', kind: 'quiet', small: true, title: t('close') })), term.el));
     // a window of its own for one view of a plugin: only that view, no navigation
     if (S.solo) {
-      root.replaceChildren(S.table ? tableView(S.table) : S.graph ? graphView(S.graph) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
+      root.replaceChildren(S.table ? tableView(S.table) : S.graph ? graphView(S.graph) : S.pages ? pages.view(S.pages) : h('div', { class: 'empty' }, h('span', { class: 'spin' }), h('h3', null, S.solo.title)), toastBox);
       root.querySelector('.gv')?.classList.add('solo');
       if (S.pending?.size) root.append(pendingCards());
       const tb = root.querySelector('.tv-body'); if (tb && tvScroll) tb.scrollTop = tvScroll;
@@ -2111,6 +2124,7 @@
     if (S.palette) root.append(palette());
     if (S.graph) root.append(graphView(S.graph));
     if (S.table) root.append(tableView(S.table));
+    if (S.pages) root.append(pages.view(S.pages));
     if (S.pending?.size) root.append(pendingCards());
     if (S.tour) { root.append(tourCard()); const id = S.tour.plugin.id; queueMicrotask(() => { const el = document.querySelector('[data-plugin="' + id + '"]'); if (el) el.classList.add('tour-glow'); }); }
     queueMicrotask(() => { const c = document.querySelector('.shell-body'); if (c) c.scrollTop = scroll; const tb = document.querySelector('.tv-body'); if (tb && tvScroll) tb.scrollTop = tvScroll; repo?.afterRender?.(); });
@@ -2136,7 +2150,7 @@
       case 'mobile:command': S.mobileCommand = m; S.mobileBusy = false; if (S.screen === 'mobile') render(); break;
       case 'sync:state': S.sync = m; if (!m.running) S.syncAct = ''; if (S.screen === 'mobile') renderKeepFocus(); break;
       case 'mobile:state': { S.mobile = m; S.mobileBusy = false; const way = m.live ? m.live.via : S.mobileDraft?.via || m.via || 'tailscale'; if (S.screen === 'mobile' && !PHONE() && !m.setup && (way === 'tailscale' || (way === 'cloudflare' && !m.live)) && Date.now() - (S.mobileLook || 0) > 10000) { S.mobileLook = Date.now(); post('mobile:look', { way }); } if (S.screen === 'mobile') renderKeepFocus(); break; }
-      case 'mobile:link': case 'mobile:queue': if (m.state === 'on' && S.watch) S.watch.at = 0; if (S.screen === 'mobile') render(); break;
+      case 'mobile:link': case 'mobile:queue': if (m.type === 'mobile:link' && m.state === 'on' && S.pages) pages.watch(S.pages); if (m.state === 'on' && S.watch) S.watch.at = 0; if (S.screen === 'mobile') render(); break;
       case 'watch:machine': if (S.watch) S.watch.machine = m.machine; break;
       case 'watch:row': { const w = S.watch ||= { rows: new Map(), acting: new Set() }; w.rows.set(m.row.repo, m.row); if (S.screen === 'watch') renderKeepFocus(); break; }
       case 'watch:done': S.watch?.acting.delete(m.key); if (S.screen === 'watch') render(); break;
@@ -2150,6 +2164,7 @@
         const v = m.value?.view;
         if (v?.kind === 'graph') S.graph = { ...newGraph(v, m.id), run: m.run, loading: !!m.partial };
         else if (v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set(), run: m.run, loading: !!m.partial };
+        else if (v?.kind === 'pages') S.pages = { ...pages.open(v, m.id, S.pages), run: m.run, loading: !!m.partial };
         document.title = m.title;
         render();
         break;
@@ -2184,6 +2199,7 @@
         break;
       }
       case 'starter:git': S.starterGit = m.data; render(); break;
+      case 'plugin:terminals': case 'plugin:terminal': if (pages.receive(S.pages, m)) render(); break;
       case 'plugin:done': if (S.pending?.delete(m.id + ':' + m.command)) render(); break;
       case 'plugin:progress': {
         const pend = S.pending?.get(m.id + ':' + m.command); if (pend) { pend.line = m.text; updatePending(); }
@@ -2205,6 +2221,11 @@
           const took = Math.round((Date.now() - done.started) / 1000);
           if (!v && !m.error) toast(done.title + T(': done', ' : terminé') + (took > 2 ? ' (' + took + ' s)' : ''), 'ok');
           S.pending.delete(m.id + ':' + m.command);
+        }
+        if (m.quiet && S.pages?.source === m.id && S.pages.calls?.has(m.callId)) {
+          const now = S.pages; settle(now, m);
+          if (!m.error && v?.kind === 'pages') S.pages = { ...pages.open(v, m.id, now), hash: now.hash, loading: !!m.partial };
+          render(); break;
         }
         if (m.quiet) {
           const g = S.graph;
@@ -2235,7 +2256,7 @@
           break;
         }
         S.pluginResult = m;
-        if (v?.kind === 'graph') { S.table = null; S.graph = { ...newGraph(v, m.id), run: m.run, loading: !!m.partial }; render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set(), run: m.run, loading: !!m.partial }; render(); } else if (S.screen === 'plugins') render();
+        if (v?.kind === 'graph') { S.table = null; S.graph = { ...newGraph(v, m.id), run: m.run, loading: !!m.partial }; render(); } else if (v?.kind === 'table') { S.table = { ...v, source: m.id, sel: new Set(), run: m.run, loading: !!m.partial }; render(); } else if (v?.kind === 'pages') { S.pages = { ...pages.open(v, m.id, S.pages), run: m.run, loading: !!m.partial }; render(); } else if (S.screen === 'plugins') render();
         break;
       }
       case 'ai:state': S.ai = m; if (m.view) S.aiView = m.view; S.aiRunning = !!m.running; if (S.screen === 'assistant') renderKeepFocus(); break;

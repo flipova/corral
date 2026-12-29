@@ -58,6 +58,14 @@ VS Code has to be open with the workspace: Corral runs in it. One window at a ti
 - **On a small screen**, the main button stays and the others are behind `⋯`; a long explanation shows three lines, a touch opens it.
 - What only has a meaning on the computer (a VS Code terminal, a window, a folder in the file manager) opens there, and the phone says so.
 
+### The terminals of the computer
+
+The *Terminals* plugin (screen **Plugins**, **Enable**) shows the terminals open in VS Code, a tab each: what they write as it comes, a line to type, Ctrl+C, arrows, Tab and Escape while a program runs, a new terminal in a repository.
+
+The first time, VS Code asks on the computer whether this phone may use them: it can then run any command, as you. Do it while you are next to the computer. The agreement ends when the phone is removed, or with **Phones** in the view of the plugin, on the computer.
+
+Corral sees what is written from the moment the plugin is enabled, in a shell VS Code integrates with (PowerShell, bash, zsh, fish). For the rest (`cmd.exe`, a full-screen program, what was there before), **Screen** copies what the terminal shows.
+
 ## With the computer off
 
 Only for a phone allowed to: **Allow, computer off as well** when pairing, or the button of the screen **Phone**. It then keeps, encrypted, the forge tokens of the fleet, and talks to the forges itself.
@@ -124,6 +132,7 @@ What is replaced is kept: the last 20 states of each repository in `refs/corral/
 
 - A phone enters with a code (10 characters, 5 minutes, 5 tries, once) **and** an answer given in VS Code. It gets a token of its own; the computer keeps its SHA-256 only.
 - Nothing is served in plain http outside this computer.
+- The terminals of VS Code are closed to a phone until the computer agrees, once per phone.
 - A phone cannot let another one in, nor give itself more rights: that is done on the computer.
 - A value of the vault shows only on the screen that asked for it. A linked phone never keeps the vault, its passphrase or its values.
 - With the computer off, a plugin runs in a worker without network or storage; it only reaches the forge through Corral, for the repositories of the fleet.

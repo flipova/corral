@@ -28,6 +28,7 @@ process.on('message', async msg => {
     const corral = {
       plugin: msg.plugin,
       version: require('../package.json').version,
+      language: msg.language === 'fr' ? 'fr' : 'en',
       os: { platform: process.platform, arch: process.arch, release: os.release() },
       out: (text, tone) => call('out', { text: String(text), tone }),
       show: view => call('show', { view: JSON.parse(JSON.stringify(view)) }),
@@ -41,6 +42,8 @@ process.on('message', async msg => {
       fetchJson: url => call('fetchJson', { url }),
       readFile: file => call('readFile', { file }),
       list: dir => call('list', { dir }),
+      page: file => call('readPage', { file }),
+      terminals: { list: () => call('terminalList'), text: id => call('terminalText', { id }), screen: id => call('terminalScreen', { id }), type: (id, text, options) => call('terminalType', { id, text, enter: options?.enter }), key: (id, key) => call('terminalKey', { id, key }), create: options => call('terminalCreate', { ...(options || {}) }), show: id => call('terminalShow', { id }), close: id => call('terminalClose', { id }), phones: () => call('terminalPhones'), forget: () => call('terminalForget') },
       code: { usage: (keys, options) => call('codeUsage', { keys, repos: options?.repos }) },
       ci: repo => call('ciContract', { repo }),
       ciRender: (repo, model) => call('ciRender', { repo, model }),

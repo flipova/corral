@@ -442,6 +442,30 @@ async function blocks(repoDir, rel) {
 
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
+/** The images of the folder that a text shows, as data (at most 2 MB each, 12 MB in all), and nothing from outside `root`. */
+async function imagesIn(text, folder, root) {
+  const images = {};
+  let left = 12 * 1024 * 1024;
+  for (const m of text.matchAll(/!\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+    const src = m[1] || m[2];
+    if (Object.hasOwn(images, src) || /^(?:[a-z]+:|\/\/|#)/i.test(src)) continue;
+    let at; try { at = path.resolve(folder, decodeURI(src.replace(/[?#].*$/, ''))); } catch { continue; }
+    const type = IMAGE_TYPES[path.extname(at).toLowerCase()], rel = path.relative(root, at);
+    if (!type || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const st = await fs.stat(at).catch(() => null);
+    if (st?.isFile() && st.size <= Math.min(left, 2 * 1024 * 1024)) { left -= st.size; images[src] = 'data:' + type + ';base64,' + (await fs.readFile(at)).toString('base64'); }
+  }
+  return images;
+}
+/** A Markdown file of the workspace, to be read as a page: { text, images, modified }. */
+async function readPage(root, file) {
+  if (!/\.(?:md|markdown)$/i.test(file)) throw Error('A Markdown file is expected.');
+  const st = await fs.stat(file);
+  if (st.size > 2 * 1024 * 1024) throw Error('This file is too large to be shown as a page.');
+  const text = (await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  return { text, images: await imagesIn(text, path.dirname(file), root), modified: st.mtime.toISOString() };
+}
+
 /**
  * A document for the editor: { file, revision, blocks: [{ id, kind, type, title, level, locked, audience, caption, ref, body }],
  * images: { relative path → data URI } } (the images it shows, read from its folder, at most 2 MB each).
@@ -550,4 +574,4 @@ async function removeDocument(repoDir, rel, backupDir) {
   return { backup: to };
 }
 
-module.exports = { packCandidates, findPack, packStatus, scaffoldPack, listDocuments, nextRef, refFor, refsFor, TEMPLATE_CODES, nextVersionOf, recordChanges, createDocument, readFields, fillZones, refreshAuto, newVersion, insertSchema, blocks, readSource, saveBlocks, addBlock, dropBlock, addImage, removeDocument, docPath, revisionOf, labelsFromIndex, VERSION_RE, REF_RE };
+module.exports = { packCandidates, findPack, packStatus, scaffoldPack, listDocuments, nextRef, refFor, refsFor, TEMPLATE_CODES, nextVersionOf, recordChanges, createDocument, readFields, fillZones, refreshAuto, newVersion, insertSchema, blocks, readSource, readPage, saveBlocks, addBlock, dropBlock, addImage, removeDocument, docPath, revisionOf, labelsFromIndex, VERSION_RE, REF_RE };
