@@ -32,7 +32,10 @@ function render({ targets = [{ ecosystem: 'npm', directory: '/' }], scope = '', 
       '    open-pull-requests-limit: ' + limit,
       '    cooldown:', '      default-days: ' + cooldown,
       '    commit-message:', '      prefix: "build"', '      include: "scope"',
-      '    groups:', '      minor-and-patch:', '        update-types: ["minor", "patch"]');
+      '    groups:',
+      // vitest and its plugins only work at the same version: a major of one alone breaks the tests
+      ...(npm ? ['      vitest:', '        patterns: ["vitest", "@vitest/*"]'] : []),
+      '      minor-and-patch:', '        update-types: ["minor", "patch"]');
     if (npm && registries.length) lines.push('    registries: [' + registries.map(r => r[0]).join(', ') + ']');
   }
   return lines.join('\n') + '\n';

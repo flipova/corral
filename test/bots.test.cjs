@@ -61,3 +61,9 @@ test('dependabot.yml groups updates and declares the private registries', () => 
   assert.doesNotMatch(plain, /registries/);
   require('node:assert').ok(require('node:child_process').execFileSync('python3', ['-c', 'import yaml,sys;yaml.safe_load(sys.stdin)'], { input: text }) !== null);
 });
+
+test('vitest and its plugins come in one pull request, before the minor-and-patch group', () => {
+  const text = require('../core/dependabot.cjs').render();
+  const at = text.indexOf('patterns: ["vitest", "@vitest/*"]');
+  assert.ok(at > 0 && at < text.indexOf('minor-and-patch:'));
+});
