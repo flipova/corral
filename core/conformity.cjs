@@ -10,6 +10,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { exists, readText } = require('./starter.cjs');
 
+const WORKFLOWS = ['.github/workflows', '.gitea/workflows', '.forgejo/workflows'];
 const ENV_RULES = ['.env', '.env.*', '!.env.example'];
 const RENOVATE = ['renovate.json', 'renovate.json5', '.renovaterc', '.renovaterc.json', '.github/renovate.json', '.gitlab/renovate.json', '.gitea/renovate.json', '.forgejo/renovate.json'];
 const CODEOWNERS = ['CODEOWNERS', 'docs/CODEOWNERS', '.github/CODEOWNERS', '.gitlab/CODEOWNERS', '.gitea/CODEOWNERS', '.forgejo/CODEOWNERS'];
@@ -64,7 +65,7 @@ async function check(dir, git) {
   add('license', await exists(path.join(dir, 'LICENSE')) || await exists(path.join(dir, 'LICENSE.md')) || await exists(path.join(dir, 'LICENSE.txt')));
   const ignore = (await readText(path.join(dir, '.gitignore'))) || '';
   const lines = ignore.split(/\r?\n/).map(l => l.trim());
-  const missing = ENV_RULES.filter(r => !lines.includes(r));
+  const missing = missingRules(lines);
   add('gitignore', missing.length === 0, missing.join(' '));
   const tracked = await trackedEnvFiles(await git.tracked().catch(() => []));
   add('env-tracked', tracked.length === 0, tracked.join(', '));
@@ -86,7 +87,8 @@ async function check(dir, git) {
   }
   add('pipeline', !!pipeline && !syncDetail, syncDetail || pipeline || L.pipelines[0]);
   const legacy = await legacyWorkflows(dir);
-  add('legacy-ci', legacy.length === 0, legacy.join(', '));
+  const gone = await missingCompanions(dir);
+  add('legacy-ci', legacy.length === 0 && gone.length === 0, [...legacy, ...gone.map(n => n + ' (in ci/ci.yml, missing: restore it from git)')].join(', '));
   const hook = (await readText(path.join(dir, '.git', 'hooks', 'pre-commit'))) || '';
   add('guard', hook.includes(GUARD_MARK));
   const s = await git.status().catch(() => null);
@@ -95,19 +97,33 @@ async function check(dir, git) {
 }
 
 /**
- * The workflows besides the pipeline generated from ci/ci.yml (no `# corral-pipeline` header): the former Corral's
- * (`# corral:block` sections), a hand-written one, an older release workflow. A repository has one workflow,
- * release.yml: a second one runs beside it on the same events and its failures look like the pipeline's.
+ * The workflows besides the pipeline generated from ci/ci.yml (no `# corral-pipeline` header) that the contract does not
+ * name: the former Corral's (`# corral:block` sections), an older release workflow, a forgotten one. It runs beside the
+ * pipeline on the same events and its failures look like the pipeline's. What no step can do (a schedule, a build on
+ * demand) keeps its own file, named with its reason in `companions` of ci/ci.yml.
  */
-async function legacyWorkflows(dir) {
-  const out = [];
-  for (const where of ['.github/workflows', '.gitea/workflows', '.forgejo/workflows']) {
+async function legacyWorkflows(dir, declared) {
+  const out = [], names = declared || Object.keys(await companions(dir));
+  for (const where of WORKFLOWS) {
     for (const n of await fs.readdir(path.join(dir, where)).catch(() => [])) {
-      if (!/\.ya?ml$/.test(n)) continue;
+      if (!/\.ya?ml$/.test(n) || names.includes(n)) continue;
       const text = (await readText(path.join(dir, where, n))) || '';
       if (!/^# corral-pipeline/m.test(text)) out.push(where + '/' + n);
     }
   }
+  return out;
+}
+/** The workflows the contract keeps beside the pipeline: { file: why }; none when it cannot be read. */
+async function companions(dir) {
+  const text = await readText(path.join(dir, 'ci', 'ci.yml'));
+  if (!text || !/^companions:/m.test(text)) return {};
+  const { parseContract } = await import('../services/ci-contract.mjs');
+  try { return parseContract(text, { loose: true }).companions || {}; } catch { return {}; }
+}
+/** The ones it names and that are not there: deleted by mistake, they are in the history of git. */
+async function missingCompanions(dir) {
+  const out = [];
+  for (const n of Object.keys(await companions(dir))) if (!await anyOf(dir, WORKFLOWS.map(w => w + '/' + n))) out.push(n);
   return out;
 }
 
@@ -130,23 +146,38 @@ async function ecosystems(dir) {
   return found;
 }
 
+/** The rules to add to a .gitignore: git takes the last one that matches, so the exception comes after `.env.*`. */
+function missingRules(lines) {
+  const add = ENV_RULES.filter(r => !lines.includes(r)), keep = '!.env.example';
+  if (!add.includes(keep) && (add.includes('.env.*') || lines.lastIndexOf(keep) < lines.lastIndexOf('.env.*'))) add.push(keep);
+  return add;
+}
+/** The licence the project declares (package.json), before the one of corral.env for the repositories that say nothing. */
+async function licenseOf(dir, fallback) {
+  const said = JSON.parse((await readText(path.join(dir, 'package.json'))) || 'null')?.license;
+  return typeof said === 'string' && !/^(UNLICENSED|SEE LICENSE)/i.test(said) ? said : fallback;
+}
+const PLACEHOLDER = /^(your company name|votre (société|entreprise)|company|)$/i;
+
 /** The proposed content for a missing file. `ctx`: { repo, env (corral.env values), vaultDoc (ENVIRONMENT.md text) }. */
 async function propose(dir, id, ctx) {
   const year = new Date().getFullYear();
-  const holder = ctx.env.CORRAL_LICENSE_HOLDER || ctx.holder || ctx.env.CORRAL_ORG || ctx.repo;
+  const holder = ctx.env.CORRAL_LICENSE_HOLDER || (PLACEHOLDER.test(String(ctx.holder || '').trim()) ? '' : ctx.holder) || ctx.env.CORRAL_ORG || ctx.repo;
   switch (id) {
     case 'readme':
       return { file: 'README.md', text: '# ' + ctx.repo + '\n\n' + (ctx.description || 'Describe what this repository does.') + '\n\n## Getting started\n\n```sh\ncorral vault run --env dev --repo ' + ctx.repo + ' -- npm start\n```\n\nThe environment of this repository is described in [ENVIRONMENT.md](ENVIRONMENT.md).\n' };
     case 'license': {
-      const kind = (ctx.env.CORRAL_LICENSE || 'proprietary').trim();
-      if (kind === 'MIT')
+      const kind = (await licenseOf(dir, ctx.env.CORRAL_LICENSE || 'proprietary').catch(() => 'proprietary')).trim();
+      // another licence is a text of its own: the project writes it
+      if (!/^(MIT|proprietary)$/i.test(kind)) return null;
+      if (/^MIT$/i.test(kind))
         return { file: 'LICENSE', text: 'MIT License\n\nCopyright (c) ' + year + ' ' + holder + '\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n' };
       return { file: 'LICENSE', text: 'Copyright (c) ' + year + ' ' + holder + '. All rights reserved.\n\nThis software and its documentation are proprietary. No part of it may be copied,\nmodified, distributed or used without the prior written permission of the holder.\n' };
     }
     case 'gitignore': {
       const current = (await readText(path.join(dir, '.gitignore'))) || '';
       const lines = current.split(/\r?\n/).map(l => l.trim());
-      const add = ENV_RULES.filter(r => !lines.includes(r));
+      const add = missingRules(lines);
       return { file: '.gitignore', text: current.replace(/\s*$/, '') + (current.trim() ? '\n\n' : '') + '# environment files: the values live in the Corral vault\n' + add.join('\n') + '\n', append: true };
     }
     case 'environment':
@@ -181,4 +212,4 @@ async function propose(dir, id, ctx) {
   }
 }
 
-module.exports = { CHECKS, ENV_RULES, GUARD_MARK, LAYOUT, RENOVATE, CODEOWNERS, check, score, propose, ecosystems, trackedEnvFiles, legacyWorkflows };
+module.exports = { CHECKS, ENV_RULES, GUARD_MARK, LAYOUT, RENOVATE, CODEOWNERS, check, score, propose, ecosystems, trackedEnvFiles, legacyWorkflows, companions };

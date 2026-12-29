@@ -765,7 +765,9 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     starter.assertName(repo);
     if (!model || !Array.isArray(model.stages) || !model.stages.length) return { text: '', problems: ['model: { stages: [...] }'] };
     const ci = await import('./services/ci-contract.mjs');
-    const top = model.top || {};
+    const top = { ...(model.top || {}) };
+    // an editor that does not know them does not lose them
+    if (!top.companions) top.companions = await conformity.companions(repoDir(repo));
     let text;
     try { text = ci.writeContract({}, { ...top, stages: model.stages, version: 3 }); } catch (e) { return { text: '', problems: [e.message] }; }
     try { ci.parseContract(text); return { text, problems: [] }; } catch (e) { return { text, problems: (e.problems || [e.message]).map(String) }; }
@@ -2257,7 +2259,11 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         if (check?.fix === 'clone') { skipped.push(repo + t(': clone it first', ' : clonez-le d’abord')); continue; }
         if (check?.fix === 'untrack') { skipped.push(t('tracked .env files: import them into the vault, then git rm --cached', 'fichiers .env suivis : importez-les dans le coffre, puis git rm --cached')); continue; }
         if (check?.fix === 'remove') {
-          for (const rel of await conformity.legacyWorkflows(dir)) { await fs.rm(path.join(dir, ...rel.split('/')), { force: true }); written.push(rel + t(' (removed)', ' (supprimé)')); }
+          const extra = await conformity.legacyWorkflows(dir);
+          if (!extra.length) continue;
+          // a scheduled backup is not an old pipeline: nothing is deleted before the files are named
+          if (!await confirm(repo + t(': delete these workflows?', ' : supprimer ces workflows ?'), extra.join('\n') + t('\n\nThey run beside the pipeline and ci/ci.yml does not name them. To keep one (a schedule, a build on demand), cancel and add it to ci/ci.yml:\n\ncompanions:\n  backup.yml: why it is not a step of the pipeline', '\n\nIls tournent à côté du pipeline et ci/ci.yml ne les nomme pas. Pour en garder un (une tâche planifiée, un build à la demande), annulez et ajoutez-le à ci/ci.yml :\n\ncompanions:\n  backup.yml: pourquoi ce n’est pas une étape du pipeline'), t('Delete', 'Supprimer'))) { skipped.push(extra.join(', ') + t(' (kept)', ' (gardé)')); continue; }
+          for (const rel of extra) { await fs.rm(path.join(dir, ...rel.split('/')), { force: true }); written.push(rel + t(' (removed)', ' (supprimé)')); }
           continue;
         }
         if (id === 'contract') {
