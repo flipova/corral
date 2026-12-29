@@ -13,7 +13,7 @@
  *   run        each command runs in its own Node process (crash, endless loop or heavy work never freeze VS Code),
  *              with a time limit; it talks to Corral only through the API it is given (see plugin-runner.cjs)
  *   permissions declared in the manifest, shown before approval, checked by the API on every call:
- *              process (run programs, open a terminal), network (fetch), files (read and write in the starter and the
+ *              process (run programs, open a terminal), terminals (read the ones that are open, type in them), network (fetch), files (read and write in the starter and the
  *              repositories), corral (run corral commands). A plugin is still Node code: approve only plugins you trust.
  *
  * Manifest:
@@ -36,7 +36,7 @@ function defaultLibrary() {
   return list.find(d => d && fsSync.existsSync(d)) || null;
 }
 const LOCK = 'corral.plugins.json';
-const PERMISSIONS = ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets', 'accounts', 'organization'];
+const PERMISSIONS = ['process', 'network', 'files', 'corral', 'connectors', 'vault', 'forge', 'secrets', 'accounts', 'organization', 'terminals'];
 /** Where a plugin may add buttons in the screens of Corral; the screen gives the command its context as arguments. */
 const SLOTS = {
   'vault.publish': 'Vault, next to Publish (arguments: repo, env)',
@@ -278,12 +278,12 @@ async function installFolder(starter, from) {
  * { [method]: async (params) => value } (out, fleet, env, pick, input, confirm, exec, terminal, fetchJson, readFile,
  * writeFile, run, storageGet, storageSet). Permissions are checked here, before the host is called.
  */
-function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token } = {}) {
+function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token, language = 'en' } = {}) {
   if (plugin.state !== 'enabled') return Promise.reject(Error('The plugin ' + plugin.id + ' is not enabled (or its files changed: approve it again).'));
   const decl = plugin.manifest.contributes.commands.find(c => c.id === command);
   if (!decl) return Promise.reject(Error('Unknown command of ' + plugin.id + ': ' + command));
   const granted = new Set(plugin.manifest.permissions || []);
-  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', codeUsage: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultEnvironments: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', vaultTargets: 'vault', vaultPlace: 'vault', vaultKeep: 'vault', vaultExpect: 'vault', vaultDescribe: 'vault', vaultCompare: 'vault', vaultUpdate: 'vault', secretGet: 'secrets', secretSet: 'secrets', forgeInfo: 'forge', forgeKeys: 'forge', forgePublish: 'forge', forgeRemove: 'forge', forgeCheck: 'forge', forgeApply: 'forge', forgeCall: 'forge', accountList: 'accounts', accountAdd: 'accounts', accountSelect: 'accounts', accountRotate: 'accounts', accountRemove: 'accounts', accountCheck: 'accounts', accountGit: 'accounts', organizationOverview: 'organization', organizationTeam: 'organization', organizationChange: 'organization' };
+  const NEEDS = { exec: 'process', terminal: 'process', fetchJson: 'network', fetchRaw: 'network', readFile: 'files', list: 'files', codeUsage: 'files', ciContract: 'files', ciRender: 'files', ciWrite: 'files', ciUpgrade: 'files', writeFile: 'files', run: 'corral', ecosystem: 'files', releaseInfo: 'files', connector: 'connectors', vaultResolve: 'vault', vaultPlan: 'vault', vaultKeys: 'vault', vaultEnvironments: 'vault', vaultInventory: 'vault', vaultDeclare: 'vault', vaultFill: 'vault', vaultTargets: 'vault', vaultPlace: 'vault', vaultKeep: 'vault', vaultExpect: 'vault', vaultDescribe: 'vault', vaultCompare: 'vault', vaultUpdate: 'vault', secretGet: 'secrets', secretSet: 'secrets', forgeInfo: 'forge', forgeKeys: 'forge', forgePublish: 'forge', forgeRemove: 'forge', forgeCheck: 'forge', forgeApply: 'forge', forgeCall: 'forge', accountList: 'accounts', accountAdd: 'accounts', accountSelect: 'accounts', accountRotate: 'accounts', accountRemove: 'accounts', accountCheck: 'accounts', accountGit: 'accounts', organizationOverview: 'organization', organizationTeam: 'organization', organizationChange: 'organization', terminalList: 'terminals', terminalText: 'terminals', terminalScreen: 'terminals', terminalType: 'terminals', terminalKey: 'terminals', terminalCreate: 'terminals', terminalShow: 'terminals', terminalClose: 'terminals', terminalPhones: 'terminals', terminalForget: 'terminals', readPage: 'files' };
   return new Promise((resolve, reject) => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CORRAL_PLUGIN: plugin.id };
     delete env.NODE_TEST_CONTEXT; // a plugin is never a test file, even when Corral runs under node --test
@@ -308,7 +308,7 @@ function runCommand(plugin, command, args, host, { timeout = 10 * 60000, token }
         reply(null, await fn(msg.params || {}));
       } catch (e) { reply(e.message || String(e)); }
     });
-    child.send({ type: 'run', main: path.join(plugin.dir, plugin.manifest.main), command, args: args || {}, plugin: { id: plugin.id, version: plugin.manifest.version, dir: plugin.dir } });
+    child.send({ type: 'run', main: path.join(plugin.dir, plugin.manifest.main), command, args: args || {}, plugin: { id: plugin.id, version: plugin.manifest.version, dir: plugin.dir }, language });
   });
 }
 

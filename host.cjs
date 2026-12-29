@@ -735,6 +735,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (!library && !libraryTried) { libraryTried = true; library = await fetchLibrary({ quiet: true }).then(d => path.join(d, 'plugins')).catch(() => null); }
     const autoUpdate = String(settings().CORRAL_PLUGINS_AUTO_UPDATE).toLowerCase() !== 'false';
     const list = await plugins.discover({ starter: where?.starter || null, corralVersion: CORRAL_VERSION, library, autoUpdate });
+    terminals.record(list.some(p => p.state === 'enabled' && p.manifest.permissions?.includes('terminals')));
     // the new versions taken by themselves are written to corral.plugins.json, once, and said
     const updated = list.filter(p => p.updated);
     if (updated.length && where?.starter) {
@@ -851,6 +852,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return {fw,matching,skipped,requested:requested.length};
   }
 
+  const terminals = require('./core/terminals.cjs').createTerminals({ vscode, state: context.globalState, t });
   /** What a plugin may ask Corral (each call is checked against the permissions the plugin declared). */
   let viewRuns = 0;
   function pluginHost(plugin, out, show) {
@@ -869,8 +871,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     };
     return {
       out: ({ text, tone }) => out(String(text).slice(0, 4000), ['ok', 'info', 'warn', 'bad', 'dim'].includes(tone) ? tone : ''),
-      // a view shown while the command still works on it: { kind: 'table' | 'graph', ... }; its final answer replaces it
-      show: async ({ view }) => { if (!show || !['table', 'graph'].includes(view?.kind)) return false; await show(view); return true; },
+      // a view shown while the command still works on it: { kind: 'table' | 'graph' | 'pages', ... }; its final answer replaces it
+      show: async ({ view }) => { if (!show || !['table', 'graph', 'pages'].includes(view?.kind)) return false; await show(view); return true; },
       fleet: pluginFleet,
       env: ({ key }) => (envfile.isSecret(key) ? null : settings()[key] ?? process.env[key] ?? null),
       pick: async ({ items, options }) => { const list = (Array.isArray(items) ? items : []).slice(0, 500).map(x => (typeof x === 'string' ? { label: x, id: x } : { label: String(x.label || x.id), description: x.description ? String(x.description) : undefined, id: x.id ?? x.label })); const r = await vscode.window.showQuickPick(list, { title: name + (options?.title ? ' · ' + options.title : ''), canPickMany: !!options?.many, ignoreFocusOut: true }); return r ? JSON.parse(JSON.stringify(r)) : null; },
@@ -935,6 +937,19 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         return { written: true, problems: [] };
       },
       readFile: async ({ file }) => { const f = inWorkspace(file); const st = await fs.stat(f); if (st.size > 2 * 1024 * 1024) throw Error('readFile: file too large'); return fs.readFile(f, 'utf8'); },
+      // a Markdown file as a page: its text, the images of its folder, when it was written
+      readPage: async ({ file }) => documents.readPage(where.workspace, inWorkspace(file)),
+      // the terminals of VS Code (core/terminals.cjs): from a phone, only once the computer agreed
+      terminalList: async () => { await terminals.allowed(name); return terminals.list(); },
+      terminalText: async ({ id }) => { await terminals.allowed(name); return terminals.text(id); },
+      terminalScreen: async ({ id }) => { await terminals.allowed(name); return terminals.screen(id); },
+      terminalType: async ({ id, text, enter }) => { await terminals.allowed(name); return terminals.type(id, text ?? '', enter); },
+      terminalKey: async ({ id, key }) => { await terminals.allowed(name); return terminals.key(id, String(key)); },
+      terminalCreate: async ({ name: title, cwd }) => { await terminals.allowed(name); return terminals.create({ name: title, cwd: cwd ? inWorkspace(cwd) : where?.workspace }); },
+      terminalShow: async ({ id }) => { await terminals.allowed(name); return terminals.show(id); },
+      terminalClose: async ({ id }) => { await terminals.allowed(name); return terminals.close(id); },
+      terminalPhones: async () => terminals.phones(),
+      terminalForget: async () => terminals.forget(),
       list: async ({ dir }) => (await fs.readdir(inWorkspace(dir), { withFileTypes: true })).map(e => e.name + (e.isDirectory() ? '/' : '')).map(n => n.replace(/\/$/, '')),
       writeFile: async ({ file, text }) => { const f = inWorkspace(file); if (!await confirm(name + t(' wants to write ', ' veut écrire ') + path.relative(where.workspace, f), String(text).slice(0, 600), t('Write', 'Écrire'))) return false; await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, String(text)); return true; },
       codeUsage: async ({ keys, repos }) => codeUsage((Array.isArray(keys) ? keys : []).map(String).slice(0, 3000), Array.isArray(repos) ? repos.map(String) : repos && typeof repos === 'object' ? Object.fromEntries(Object.entries(repos).map(([r, l]) => [r, [].concat(l).map(String)])) : null),
@@ -1236,7 +1251,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     return { actions, id: p.id, name: l.name || p.manifest?.name || p.id, version: p.manifest?.version || '', description: l.description || p.manifest?.description || '', author: p.manifest?.author || '', origin: p.origin, state: p.state, why: p.why || '', problems: p.problems, permissions: p.manifest?.permissions || [], commands, source: p.locked?.source || null, dir: p.dir };
   };
   async function postPlugins() { post({ type: 'plugins', items: (await pluginList()).map(pluginView), lock: !!where }); }
-  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), forge: t('use the forge of the fleet: names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs', 'utiliser la forge de la flotte : noms des secrets et variables de la CI, publication depuis le coffre et suppression (demandé à chaque fois), exécutions de la CI'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code'), accounts: t('manage authenticated work accounts and local Git identity (confirmed)', 'gérer les comptes de travail authentifiés et l’identité Git locale (confirmation)'), organization: t('read organization members and work; change memberships after confirmation', 'lire les membres et travaux de l’organisation ; modifier les adhésions après confirmation') });
+  const PERMISSION_TEXT = () => ({ process: t('run programs and open terminals', 'lancer des programmes et ouvrir des terminaux'), network: t('reach the network', 'accéder au réseau'), files: t('read and write files of the workspace', 'lire et écrire des fichiers de l’espace de travail'), corral: t('run corral commands', 'lancer des commandes corral'), connectors: t('use the connectors of the fleet', 'utiliser les connecteurs de la flotte'), vault: t('read values of the vault (asked each time)', 'lire des valeurs du coffre (demandé à chaque fois)'), forge: t('use the forge of the fleet: names of the CI secrets and variables, publishing from the vault and deleting (asked each time), CI runs', 'utiliser la forge de la flotte : noms des secrets et variables de la CI, publication depuis le coffre et suppression (demandé à chaque fois), exécutions de la CI'), secrets: t('keep its own secrets in VS Code', 'garder ses propres secrets dans VS Code'), accounts: t('manage authenticated work accounts and local Git identity (confirmed)', 'gérer les comptes de travail authentifiés et l’identité Git locale (confirmation)'), terminals: t('read the terminals open in VS Code, and type in them (from a phone: agreed on the computer first)', 'lire les terminaux ouverts dans VS Code, et y taper (depuis un téléphone : accord donné d’abord sur l’ordinateur)'), organization: t('read organization members and work; change memberships after confirmation', 'lire les membres et travaux de l’organisation ; modifier les adhésions après confirmation') });
 
   // ---- the public repository of the plugins (corral.plugins) -----------------------------------------------------------
   /** A repository of the forge, looked up by name when the forge is connected (exists: null when it cannot be checked). */
@@ -2482,7 +2497,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       // once, and what follows lands in the same view (`run`), as long as nobody acted in it.
       const run = 'r' + (++viewRuns);
       let shown = 0, windowTitle = '';
-      const windowed = v => v && (v.kind === 'table' || v.kind === 'graph') && openPluginView && (vscode.remote() || cfg().get('pluginWindows') !== false);
+      const windowed = v => v && ['table', 'graph', 'pages'].includes(v.kind) && openPluginView && (vscode.remote() || cfg().get('pluginWindows') !== false);
       const open = async (value, partial) => {
         const v = value.view, update = shown++ > 0;
         if (!windowed(v)) return post({ type: 'plugin:result', id, command, value, run, partial, update });
@@ -2496,7 +2511,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       };
       let value;
       try {
-        value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }, v => open({ view: v }, true)), { token: ctx.token });
+        value = await plugins.runCommand(p, command, args, pluginHost(p, (x, tone) => { ctx.out(x, tone); post({ type: 'plugin:progress', id, command, text: String(x).slice(0, 200), tone: tone || '' }); }, v => open({ view: v }, true)), { token: ctx.token, language: lang() });
       } catch (e) {
         // what was shown stays, no longer waiting
         if (shown) await open({ view: null }, false).catch(() => undefined);
@@ -3777,6 +3792,17 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       }
       case 'skill:new': await act(api.skillNew, A([], { ...(m.repo ? { repo: m.repo } : {}), ...(m.place ? { place: m.place } : {}) })); break;
       case 'skill:open': { const list = await skills.discover(await skillRoots(), cfg().get('skillFolders') || []); const sk = list.find(x => x.file === m.file); if (sk) void vscode.window.showTextDocument(vscode.Uri.file(sk.file)); break; }
+      // a view of a plugin follows a terminal: what it writes comes by itself (terminal null: it no longer looks)
+      case 'plugin:watch': {
+        if (m.terminal === null) { terminals.watch(webview, '', null); break; }
+        const p = await findPlugin(m.id);
+        if (p.state !== 'enabled' || !p.manifest.permissions?.includes('terminals')) throw Error(t('This plugin may not use the terminals.', 'Ce plugin ne peut pas utiliser les terminaux.'));
+        await terminals.allowed(p.manifest.name);
+        terminals.watch(webview, p.id, m.terminal);
+        break;
+      }
+      // a file named by a page of a plugin (a link, or the page itself): opened in the editor, or on the phone
+      case 'plugin:file': { const f = inWorkspace(m.file); if (!(await fs.stat(f).catch(() => null))?.isFile()) throw Error(t('No such file: ', 'Fichier introuvable : ') + path.relative(where.workspace, f)); await vscode.window.showTextDocument(vscode.Uri.file(f), { preview: false }); break; }
       case 'plugin:enable': await act(api.pluginEnable, A(m.id)); break;
       case 'plugin:disable': await act(api.pluginDisable, A(m.id)); break;
       case 'plugin:remove': await act(api.pluginRemove, A(m.id)); break;
@@ -3789,7 +3815,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         const args = Object.fromEntries(Object.entries(m.args && typeof m.args === 'object' ? m.args : {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
         // the answer goes to the view that asked (its own window, or the panel), not to every view of the same plugin
         const reply = x => webview.postMessage(x).then(undefined, () => undefined);
-        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); }, async v => { reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: { view: v }, quiet: true, partial: true }); })); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true });
+        try { const value = await plugins.runCommand(p, String(m.command), args, pluginHost(p, (x, tone) => { if (tone === 'bad' || tone === 'warn') say(x, tone); reply({ type: 'plugin:progress', id: p.id, command: m.command, text: String(x).slice(0, 200), tone: tone || '' }); }, async v => { reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value: { view: v }, quiet: true, partial: true }); }), { language: lang() }); reply({ type: 'plugin:result', id: p.id, command: m.command, callId: m.callId, value, quiet: true });
           if (value?.refreshFleet === true || typeof value?.refresh === 'string') {
             // The action's view is already answered. Refresh the host independently and only notify real fleet paths.
             try {
@@ -4277,7 +4303,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     },
     /** The forges of the fleet: which one a host is, its token, publishing to its CI (core/fleetforge.cjs). */
     fleet: forge,
-    dispose() { watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },
+    dispose() { terminals.dispose(); watch.dispose(); starterWatch.dispose(); folders.dispose(); changed.dispose(); if (session) clearTimeout(session.timer); session = null; },
   };
 }
 

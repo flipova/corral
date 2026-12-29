@@ -4,6 +4,12 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
+## 4.2.0
+
+- **The terminals of the computer on the phone** (*Terminals* plugin): one tab per terminal open in VS Code, to read, type and stop. The computer agrees first, once per phone.
+- **The documents of a project as pages** (*Project pages* plugin): the Markdown files at its root, a tab each.
+- For plugins: the view `pages`, `corral.page(file)`, `corral.terminals` (permission `terminals`), `corral.language`.
+
 ## Since 4.1.3
 
 - **The template of the vault decides where each key goes** (`place`, `from`, `repos`, `keep` in `corral.vault-template.json`), for Publish and for *Vault and forge* 5.0, which no longer guesses from the pipelines nor the code. One repository at a time, **Bring to the template** puts its forge in order, **Rebuild everything** starts it again from the vault, and the exceptions are a list. A template that gives no place changes nothing.

@@ -53,7 +53,10 @@
                 "connectors",
                 "vault",
                 "forge",
-                "secrets"
+                "secrets",
+                "accounts",
+                "organization",
+                "terminals"
               ]
             }
           }

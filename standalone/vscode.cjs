@@ -37,7 +37,7 @@ function createVscode({ home, defaults = {}, version = '' }) {
   const settings = read('settings.json', {});
   const memento = file => { const data = read(file, {}); return { get: (k, d) => (Object.hasOwn(data, k) ? data[k] : d), keys: () => Object.keys(data), update: async (k, v) => { if (v === undefined) delete data[k]; else data[k] = v; write(file, data); }, setKeysForSync() {} }; };
   const secrets = createSecrets(home);
-  const events = { config: new EventEmitter(), folders: new EventEmitter(), saved: new EventEmitter(), closed: new EventEmitter() };
+  const events = { config: new EventEmitter(), folders: new EventEmitter(), saved: new EventEmitter(), closed: new EventEmitter(), opened: new EventEmitter(), written: new EventEmitter() };
   /** Set by the start: speaks to every page open. */
   const page = { tell() {} };
 
@@ -52,7 +52,7 @@ function createVscode({ home, defaults = {}, version = '' }) {
     // `script` gives the program a terminal of its own: it asks its questions and shows its progress
     const child = pty ? spawn(pty, ['-qefc', quoted, '/dev/null'], { cwd: o.cwd?.fsPath || o.cwd || workspace(), env: { ...process.env, TERM: 'xterm', COLUMNS: '200', LINES: '30', ...o.env }, detached: true }) : spawn(shell, args, { cwd: o.cwd?.fsPath || o.cwd || workspace(), env: { ...process.env, TERM: 'dumb', ...o.env }, detached: true });
     const t = { id, name: String(o.name || path.basename(shell)), text: '', on: true, exitStatus: undefined };
-    const data = d => { const s = d.toString('utf8'); t.text = (t.text + s).slice(-200000); page.tell({ type: 'mobile:term', id, data: s }); };
+    const data = d => { const s = d.toString('utf8'); t.text = (t.text + s).slice(-200000); page.tell({ type: 'mobile:term', id, data: s }); events.written.fire(t); };
     child.stdout.on('data', data); child.stderr.on('data', data); child.stdin.on('error', () => {});
     const end = code => { if (!t.on) return; t.on = false; t.exitStatus = { code }; page.tell({ type: 'mobile:term', id, end: code ?? 1 }); events.closed.fire(t); };
     child.on('error', e => { data(e.message + '\n'); end(127); }); child.on('close', end);
@@ -62,7 +62,7 @@ function createVscode({ home, defaults = {}, version = '' }) {
       interrupt: () => { if (pty) t.sendText('\x03', false); else try { process.kill(-child.pid, 'SIGINT'); } catch { /* ended */ } },
       dispose: () => { try { process.kill(-child.pid, 'SIGHUP'); } catch { /* ended */ } terminals.delete(id); page.tell({ type: 'mobile:terms', list: list() }); },
     });
-    terminals.set(id, t);
+    terminals.set(id, t); events.opened.fire(t);
     for (const old of [...terminals.values()].filter(x => !x.on).slice(0, -5)) terminals.delete(old.id);
     return t;
   }
@@ -135,7 +135,7 @@ function createVscode({ home, defaults = {}, version = '' }) {
     },
     window: {
       showInformationMessage: say('info'), showWarningMessage: say('warn'), showErrorMessage: say('bad'), showQuickPick: never, showInputBox: never, showOpenDialog: never, showSaveDialog: never, showTextDocument: never,
-      withProgress: async (_o, task) => task({ report() {} }, new CancellationTokenSource().token), createTerminal, onDidCloseTerminal: events.closed.event, tabGroups: { all: [] },
+      withProgress: async (_o, task) => task({ report() {} }, new CancellationTokenSource().token), createTerminal, get terminals() { return [...terminals.values()].filter(x => x.on); }, onDidOpenTerminal: events.opened.event, onDidCloseTerminal: events.closed.event, onDidWriteTerminal: events.written.event, tabGroups: { all: [] },
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }), registerTreeDataProvider: nothing, registerTerminalProfileProvider: nothing, createWebviewPanel: () => { throw Error('No window here.'); },
     },
   };

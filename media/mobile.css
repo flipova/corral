@@ -98,6 +98,7 @@ body.phone { display: flex; flex-direction: column; height: 100dvh; overscroll-b
   .phone .gv-head { flex-wrap: wrap; } .phone .tv-search { width: auto; flex: 1 1 120px; height: 40px; } .phone .tv-filter { height: 40px; max-width: 100%; flex: 1 1 120px; min-width: 0; }
   .phone .gv-head { gap: 4px 8px; padding: 6px 12px; } .phone .gv-head > strong { flex: 1 1 calc(100% - 100px); }
   .phone :is(.gv-head, .tv-workspace-tools) > .btn.refresh { min-width: 40px; justify-content: center; } .phone :is(.gv-head, .tv-workspace-tools) > .btn.refresh > span:not(.spin) { display: none; } .phone .gv-head > .plugin-badge { display: none; } .phone .gv-head > .btn:last-child { order: 1; } .phone .gv-head > .grow { display: none; } .phone .gv-head > :is(.faint, .btn, .input) { order: 2; } .phone .gv-head > .btn:last-child { order: 1; }
+  .phone .pg-tabs button { min-height: 44px; } .phone .pg-key { min-height: 40px; min-width: 44px; } .phone .pg-line { height: 44px; font-size: 16px; } .phone .pg-type .btn { min-height: 44px; } .phone .pg-live { padding: 8px 12px 10px; }
   .phone .tv-workspace-tools { padding: 8px 12px; } .phone .tv-workspace-tools .tv-search { max-width: none; min-width: 0; }
   .phone .tv-table:not(.tv-diff) td.tv-check + td { padding-left: 32px !important; }
   /* a card: what it is on the first line, its icons in the corner, the rest two by two */

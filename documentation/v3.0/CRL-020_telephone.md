@@ -60,6 +60,14 @@ VS Code doit être ouvert avec l'espace de travail : Corral tourne dedans. Une s
 - **Surveillance**, aussi sur l'ordinateur : les pipelines et les pull requests ouvertes de toute la flotte. Relancer, annuler, fusionner (le commit affiché, ou rien), et l'état de l'ordinateur. L'écran se relit toutes les deux minutes tant qu'il est ouvert.
 - **Sur un petit écran**, le bouton principal reste et les autres sont derrière `⋯` ; une longue explication montre trois lignes, un toucher l'ouvre.
 - Ce qui n'a de sens que sur l'ordinateur (un terminal de VS Code, une fenêtre, un dossier dans l'explorateur) s'y ouvre, et le téléphone le dit.
+
+### Les terminaux de l'ordinateur
+
+Le plugin *Terminaux* (écran **Plugins**, **Activer**) montre les terminaux ouverts dans VS Code, un onglet chacun : ce qu'ils écrivent au fur et à mesure, une ligne pour taper, Ctrl+C, flèches, Tab et Échap pendant qu'un programme tourne, un nouveau terminal dans un dépôt.
+
+La première fois, VS Code demande sur l'ordinateur si ce téléphone peut les utiliser : il pourra alors lancer n'importe quelle commande, comme vous. Faites-le à côté de l'ordinateur. L'accord prend fin quand le téléphone est retiré, ou avec **Téléphones** dans la vue du plugin, sur l'ordinateur.
+
+Corral voit ce qui s'écrit à partir de l'activation du plugin, dans un shell que VS Code intègre (PowerShell, bash, zsh, fish). Pour le reste (`cmd.exe`, un programme plein écran, ce qui était là avant), **Écran** copie ce que montre le terminal.
 <!-- corral:section:end id="s03" -->
 
 <!-- corral:section:start id="s04" type="section" title="Ordinateur éteint" order="4" after="s03" -->
