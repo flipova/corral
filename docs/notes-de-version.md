@@ -4,6 +4,11 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
+## Since 4.2.0
+
+- **The conformity no longer deletes a workflow without asking.** `companions` in `ci/ci.yml` names the workflows that live beside the pipeline (a schedule, a build on demand) and why; they are kept, and one that is missing is said.
+- `.gitignore`: `.env.example` stays followed when `.env.*` is added after it. `LICENSE`: the licence of `package.json`, and never a name left to fill.
+
 ## 4.2.0
 
 - **The terminals of the computer on the phone** (*Terminals* plugin): one tab per terminal open in VS Code, to read, type and stop. The computer agrees first, once per phone.
