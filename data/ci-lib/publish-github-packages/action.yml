@@ -104,6 +104,8 @@ runs:
         if [ -n "$NPM_TOKEN" ]; then
           echo "::add-mask::$NPM_TOKEN"
           echo "//${host}:_authToken=$NPM_TOKEN" > "$rc"
+          # a project .npmrc with _authToken=${NODE_AUTH_TOKEN} wins over this file, and the install left its own token there
+          export NODE_AUTH_TOKEN="$NPM_TOKEN"
         fi
         for dir in $PKG_DIRS; do
           name=$(node -p "require('./$dir/package.json').name")

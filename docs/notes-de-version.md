@@ -4,6 +4,10 @@
 
 The versions between two sections below only hold fixes; the [releases on GitHub](https://github.com/flipova/corral/releases) list each one.
 
+## Since 4.3.0
+
+- **Publishing a package** (`publish-github-packages`, `npm-publish-private`) uses the token of the delivery even when the `.npmrc` of the project reads `NODE_AUTH_TOKEN`, where the install leaves a read-only one.
+
 ## Since 4.2.0
 
 - **The conformity no longer deletes a workflow without asking.** `companions` in `ci/ci.yml` names the workflows that live beside the pipeline (a schedule, a build on demand) and why; they are kept, and one that is missing is said.
