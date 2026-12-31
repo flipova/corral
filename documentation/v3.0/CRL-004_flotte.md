@@ -100,7 +100,14 @@ Quand l'espace de travail est ouvert, Corral change ses dossiers un par un, en a
 
 Les cases n'apparaissent qu'après **Sélectionner** (un second clic les cache et vide la sélection). Deux filtres se combinent avec la recherche : la portée (**Flotte**, **Activés**, **Clonés**) et l'état (**Tous**, **À cloner**, **Modifiés**, **En retard**, **Désactivés**). **Sélectionner ce qui est affiché** coche exactement ce qui passe ces filtres, par exemple tous les dépôts clonés et modifiés.
 
-Cochez des dépôts (un clic sur la ligne suffit) : une barre propose **Activer**, **Désactiver**, **Cloner**, **Fetch**, **Pull**, **Vérifier** (conformité), **Ajouter à VS Code**, **Nettoyer les branches** (les branches fusionnées, locales et sur la forge ; une branche non fusionnée reste et est signalée), **Retirer de repos.txt** (une seule confirmation, une seule écriture de `repos.txt`) et **Supprimer…**. Les actions longues passent d'un dépôt à l'autre ; un échec n'arrête pas les suivants. En commande : `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <dépôt>…`.
+Cochez des dépôts (un clic sur la ligne suffit) : une barre propose **Activer**, **Désactiver**, **Cloner**, **Fetch**, **Pull**, **Vérifier** (conformité), **Ajouter à VS Code**, **Écraser…** (ci-dessous), **Nettoyer les branches** (les branches fusionnées, locales et sur la forge ; une branche non fusionnée reste et est signalée), **Retirer de repos.txt** (une seule confirmation, une seule écriture de `repos.txt`) et **Supprimer…**. Les actions longues passent d'un dépôt à l'autre ; un échec n'arrête pas les suivants. En commande : `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune|overwrite> <dépôt>…`.
+
+**Tout écraser…** (barre d'outils), **Écraser…** (sélection) ou `corral repos overwrite [nom]… [--with origin|local]` mettent un côté à la place de l'autre sur chaque dépôt qui diffère d'origin, par exemple après la réécriture d'un historique :
+
+- **le local par origin** : chaque branche locale devient celle d'origin ; ses commits restent dans `corral-backup/<branche>`, les fichiers en cours dans une remise ;
+- **origin par le local** : origin reçoit chaque branche locale (force-with-lease : refusé si quelqu'un a poussé entre-temps) ; la pointe remplacée reste dans `corral-backup/origin-<branche>`. Les branches par défaut sont laissées telles quelles sauf demande (`--default-branch`), et une branche protégée refuse.
+
+Corral lit tout d'abord et dit, pour chaque dépôt, combien de commits partent et combien d'entre eux portent un changement absent de l'autre côté (aucun après une réécriture). Une seule confirmation ; pour écraser origin, un mot est aussi à taper.
 <!-- corral:section:end id="s05" -->
 
 <!-- corral:section:start id="s06" type="section" title="Le fichier d'espace de travail suit la flotte" order="6" after="s05" -->

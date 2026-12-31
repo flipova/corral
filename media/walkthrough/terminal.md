@@ -1,8 +1,8 @@
-# Le terminal corral
+# The corral terminal
 
-Toutes les actions des écrans existent aussi en commandes : `corral status`, `corral repos add api`, `corral vault resolve --repo api --env prod`, `corral conform --repo api --fix`…
+Every action of the screens is also a command: `corral status`, `corral repos add api`, `corral vault resolve --repo api --env prod`, `corral conform --repo api --fix`…
 
-- Dans le panneau : écran **Terminal**, ou le dock en bas de chaque écran (Ctrl+`).
-- Dans VS Code : profil de terminal **Corral** (Ctrl+Alt+T).
+- In the panel: the **Terminal** screen, or the dock at the bottom of each screen (Ctrl+`).
+- In VS Code: the **Corral** terminal profile (Ctrl+Alt+T).
 
-Tab complète, les flèches parcourent l'historique, Ctrl+C annule. Tapez `help` pour la liste.
+Tab completes, the arrows go through the history, Ctrl+C cancels. Type `help` for the list.

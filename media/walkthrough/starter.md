@@ -1,11 +1,11 @@
-# Le dossier de départ
+# The starter folder
 
-Corral part d'un dossier qui contient **repos.txt** : un nom de dépôt par ligne, `# nom` pour le désactiver. À côté vivent **corral.env** (la configuration) et **corral.vault** (les secrets chiffrés), qui ne quittent jamais l'ordinateur. Les clones se placent dans le dossier parent.
+Corral starts from a folder that holds **repos.txt**: one repository name per line, `# name` to disable it. Next to it live **corral.env** (the configuration) and **corral.vault** (the encrypted secrets), which never leave the computer. The clones go into the parent folder.
 
-| Vous avez | Faites |
+| You have | Do |
 |---|---|
-| Rien encore, ni ici ni sur une forge | **Partir de zéro** : dossier, forge, organisation, puis Corral crée tout |
-| Un dépôt de départ sur une forge | **J'ai un dépôt de départ**, puis son URL |
-| Le dossier sur cet ordinateur | ouvrez-le, ou son parent |
+| Nothing yet, neither here nor on a forge | **Start from scratch**: folder, forge, organization, then Corral creates everything |
+| A starter repository on a forge | **I have a starter repository**, then its URL |
+| The folder on this computer | open it, or its parent |
 
-Le réglage `corral.starter` force un chemin.
+The setting `corral.starter` forces a path.

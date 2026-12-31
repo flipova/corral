@@ -1,10 +1,10 @@
-# Le coffre
+# The vault
 
-**corral.vault** contient l'env et les secrets de chaque dépôt, chiffrés en AES-256-GCM (clé dérivée par scrypt). Le format est celui de la CLI : les deux lisent le même fichier.
+**corral.vault** holds the env and the secrets of each repository, encrypted with AES-256-GCM (key derived with scrypt). The format is the one of the CLI: both read the same file.
 
-- Portée **partagée** et portée **par dépôt** (le dépôt l'emporte).
-- Une valeur par environnement : dev, staging, prod.
-- Phrase de passe demandée une fois, gardée en mémoire, verrouillage automatique (réglage `corral.vault.lockMinutes`).
-- Publication vers les secrets et variables de CI de la forge (GitHub, GitLab, Gitea, Forgejo), `ENVIRONMENT.md` généré, lancement d'une commande avec l'env injecté.
+- **Shared** scope and **per repository** scope (the repository wins).
+- One value per environment: dev, staging, prod.
+- Passphrase asked once, kept in memory, locked automatically (setting `corral.vault.lockMinutes`).
+- Publishing to the CI secrets and variables of the forge (GitHub, GitLab, Gitea, Forgejo), a generated `ENVIRONMENT.md`, a command run with the env injected.
 
-Les valeurs ne passent jamais par la ligne de commande ni par les journaux.
+Values never go through the command line nor the logs.

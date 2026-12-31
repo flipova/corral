@@ -28,3 +28,4 @@ Piloter toute une flotte de dépôts depuis VS Code, sur GitHub, GitLab, Gitea o
 - [Plugins](./CRL-017.md): `CRL-017`
 - [Assistant](./CRL-018.md): `CRL-018`
 - [Réglages à faire](./CRL-019.md): `CRL-019`
+- [Corral sur le téléphone](./CRL-020.md): `CRL-020`

@@ -27,7 +27,8 @@ const sidebars: SidebarsConfig = {
         "CRL-016",
         "CRL-017",
         "CRL-018",
-        "CRL-019"
+        "CRL-019",
+        "CRL-020"
       ]
     }
   ],

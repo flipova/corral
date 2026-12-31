@@ -47,4 +47,15 @@ test('forced both ways: what goes away is listed, kept aside, never on the defau
   // never on the default branch
   sh(b, 'switch', '-q', 'main');
   await assert.rejects(() => g.overwriteRemote(b), /default branch/);
+
+  // a rewritten history: commits on both sides, no change that the other lacks; then the default branch, when asked for
+  sh(b, 'switch', '-q', '-c', 'feat/y'); await fs.writeFile(path.join(b, 'y.txt'), 'y'); sh(b, 'add', '.'); sh(b, 'commit', '-qm', 'with a link'); sh(b, 'push', '-q', '-u', 'origin', 'feat/y');
+  sh(b, 'commit', '-q', '--amend', '-m', 'without'); sh(b, 'push', '-q', '--force', 'origin', 'feat/y'); sh(b, 'reset', '-q', '--hard', 'HEAD@{1}');
+  let q = await g.forcePreview(b);
+  assert.deepEqual([q.ahead, q.behind, q.onlyHere, q.onlyThere], [1, 1, 0, 0]);
+  await fs.writeFile(path.join(b, 'z.txt'), 'z'); sh(b, 'add', '.'); sh(b, 'commit', '-qm', 'real'); q = await g.forcePreview(b);
+  assert.deepEqual([q.ahead, q.onlyHere], [2, 1]);
+  sh(b, 'switch', '-q', 'main'); await fs.writeFile(path.join(b, 'm.txt'), 'm'); sh(b, 'add', '.'); sh(b, 'commit', '-qm', 'main here');
+  assert.equal((await g.overwriteRemote(b, { defaultBranch: true })).backup, 'corral-backup/origin-main');
+  assert.equal(sh(remote, 'log', '-1', '--format=%s', 'main').trim(), 'main here');
 });

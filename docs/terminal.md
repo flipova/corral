@@ -31,7 +31,8 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | Command | Role | Screen |
 |---|---|---|
 | `corral repos list` | Same as `corral status`. | fleet |
-| `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | One action on several repositories at once. | fleet |
+| `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune\|overwrite> <name>…` | One action on several repositories at once. | fleet |
+| `corral repos overwrite [name]… [--with origin\|local] [--default-branch]` | One side replaces the other, on the named repositories or on every enabled clone that differs: --with origin (the local branch becomes origin’s) or --with local (origin gets the local branch, force-with-lease). Shown first, confirmed once, the replaced side kept in corral-backup/. The default branch of origin is only replaced with --default-branch. | fleet |
 | `corral repos add <name> [--no-clone]` | Add a repository to repos.txt, then clone it or import the existing local folder (review first). | fleet |
 | `corral repos rm <name>` | Remove a repository from repos.txt (the folder stays). | fleet |
 | `corral repos delete [name \| host/org/name]… [--local \| --remote] [--no-archive]` | Delete repositories: the folder (to the trash), the repository on the forge, or both. The history is archived first, and the name is typed again. Each one where it lives: GitHub, GitLab, Gitea, Forgejo, several at once. Without a name: tick them. | fleet |

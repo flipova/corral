@@ -32,7 +32,8 @@ Le même interpréteur `corral` sert dans l'écran **Terminal**, dans le dock en
 | Commande | Rôle | Écran |
 |---|---|---|
 | `corral repos list` | Comme `corral status`. | fleet |
-| `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
+| `corral repos bulk <on\|off\|remove\|clone\|fetch\|pull\|check\|folder\|prune\|overwrite> <name>…` | Une action sur plusieurs dépôts à la fois. | fleet |
+| `corral repos overwrite [name]… [--with origin\|local] [--default-branch]` | Un côté remplace l’autre, sur les dépôts nommés ou sur chaque clone activé qui diffère : --with origin (la branche locale devient celle d’origin) ou --with local (origin reçoit la branche locale, force-with-lease). Montré d’abord, confirmé une fois, le côté remplacé gardé dans corral-backup/. La branche par défaut d’origin n’est remplacée qu’avec --default-branch. | fleet |
 | `corral repos add <name> [--no-clone]` | Ajouter un dépôt à repos.txt, puis le cloner ou importer le dossier local (aperçu d’abord). | fleet |
 | `corral repos rm <name>` | Retirer un dépôt de repos.txt (le dossier reste). | fleet |
 | `corral repos delete [name \| host/org/name]… [--local \| --remote] [--no-archive]` | Supprimer des dépôts : le dossier (vers la corbeille), le dépôt sur la forge, ou les deux. L’historique est archivé d’abord, et le nom est retapé. Chacun là où il vit : GitHub, GitLab, Gitea, Forgejo, plusieurs à la fois. Sans nom : les cocher. | fleet |

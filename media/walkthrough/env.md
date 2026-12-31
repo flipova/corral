@@ -1,7 +1,7 @@
 # corral.env
 
-Ce que cet espace de travail règle différemment, au format `CLÉ=valeur`. Souvent deux lignes, ou aucune : l'organisation et l'hôte viennent du remote git du dossier de départ.
+What this workspace sets differently, as `KEY=value`. Often two lines, or none: the organization and the host come from the git remote of the starter folder.
 
-L'écran **Environnement** montre chaque clé, sa source et une aide. Les clés sensibles se saisissent masquées et ne sont jamais réaffichées.
+The **Environment** screen shows each key, its source and a hint. Sensitive keys are typed hidden and never shown again.
 
-Sans remote git, renseignez `CORRAL_ORG` (l'organisation, le groupe ou l'utilisateur sur la forge). La liste de tout ce qu'il y a à régler, ici, sur la forge et dans VS Code : **Corral : Documentation**, *Réglages à faire*.
+Without a git remote, fill in `CORRAL_ORG` (the organization, group or user on the forge). Everything there is to set, here, on the forge and in VS Code: **Corral: Documentation**, *Settings to make*.

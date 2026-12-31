@@ -1,5 +1,5 @@
-# Conformité
+# Conformity
 
-Chaque dépôt est comparé à la base Corral : README, LICENSE, `.env` ignorés et non suivis, ENVIRONMENT.md, Dependabot, CODEOWNERS, contrat CI, pipeline, garde-fou pre-commit, état à jour.
+Each repository is compared with the Corral baseline: README, LICENSE, `.env` files ignored and untracked, ENVIRONMENT.md, Dependabot, CODEOWNERS, CI contract, pipeline, pre-commit guard, up to date.
 
-La matrice montre la flotte d'un coup d'œil. **Écrire les fichiers manquants** ouvre un aperçu de chaque fichier proposé : rien n'est écrit sans votre accord, et rien n'est commité.
+The matrix shows the fleet at a glance. **Write the missing files** opens a preview of each proposed file: nothing is written without your agreement, and nothing is committed.

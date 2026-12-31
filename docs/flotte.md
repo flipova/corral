@@ -98,7 +98,14 @@ When the workspace is open, Corral changes its folders one by one, waiting for V
 
 The boxes appear only after **Select** (a second click hides them and clears the selection). Two filters combine with the search: the scope (**Fleet**, **Enabled**, **Cloned**) and the state (**All**, **To clone**, **Changed**, **Behind**, **Disabled**). **Select what is shown** ticks exactly what passes these filters, for example every cloned and changed repository.
 
-Tick repositories (a click on the line is enough): a bar offers **Enable**, **Disable**, **Clone**, **Fetch**, **Pull**, **Check** (conformity), **Add to VS Code**, **Clean up branches** (merged branches, local and on the forge; an unmerged branch stays and is reported), **Remove from repos.txt** (one confirmation, one write of `repos.txt`) and **Delete…**. Long actions go from one repository to the next; a failure does not stop the next ones. As a command: `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune> <repository>…`.
+Tick repositories (a click on the line is enough): a bar offers **Enable**, **Disable**, **Clone**, **Fetch**, **Pull**, **Check** (conformity), **Add to VS Code**, **Overwrite…** (below), **Clean up branches** (merged branches, local and on the forge; an unmerged branch stays and is reported), **Remove from repos.txt** (one confirmation, one write of `repos.txt`) and **Delete…**. Long actions go from one repository to the next; a failure does not stop the next ones. As a command: `corral repos bulk <on|off|remove|clone|fetch|pull|check|folder|prune|overwrite> <repository>…`.
+
+**Overwrite all…** (toolbar), **Overwrite…** (selection) or `corral repos overwrite [name]… [--with origin|local]` put one side in place of the other on every repository that differs from origin, for example after a history was rewritten:
+
+- **the local with origin**: each local branch becomes origin's; its commits stay in `corral-backup/<branch>`, the files in progress in a stash;
+- **origin with the local**: origin gets each local branch (force-with-lease: refused if someone pushed meanwhile); the replaced tip stays in `corral-backup/origin-<branch>`. Default branches are left alone unless you ask for them (`--default-branch`), and a protected branch refuses.
+
+Corral reads everything first and says, for each repository, how many commits go away and how many of them hold a change the other side does not have (none after a rewritten history). One confirmation for all; to overwrite origin, a word is typed as well.
 
 ## The workspace file follows the fleet
 

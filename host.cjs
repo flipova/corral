@@ -1708,6 +1708,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         out((changed ? { on: t('Enabled: ', 'Activés : '), off: t('Disabled: ', 'Désactivés : '), remove: t('Removed: ', 'Retirés : ') }[action] + names.join(', ') : t('Nothing to change.', 'Rien à changer.')), 'ok');
         return void await push();
       }
+      if (action === 'overwrite') return api.reposOverwrite({ _: names, flags: {} }, ctx);
       if (action === 'bots') return api.depsTidy({ _: names, flags: {}, rest: [] }, ctx);
       // prune: merged branches only (local, marked after a merge on the forge, and on the forge); one confirmation for all
       if (action === 'prune') {
@@ -1737,6 +1738,74 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         try { await one(n); } catch (e) { failed++; out(n + ' : ' + e.message, 'bad'); }
       }
       out(names.length - failed + '/' + names.length + t(' done', ' faits'), failed ? 'warn' : 'ok');
+      await push();
+    },
+    /**
+     * One side replaces the other on several repositories: read first (nothing is done to those already the same), one
+     * confirmation that says for each what goes away, the replaced side kept in corral-backup/. The default branch of
+     * origin is left alone unless it is asked for, and its replacement is typed.
+     */
+    async reposOverwrite(a, ctx) {
+      const { out, token } = ctx, asked = [...new Set(a._)];
+      const list = asked.length ? asked.map(n => findRepo(n) || { name: n }) : fleet.filter(r => r.enabled && r.cloned);
+      let side = String(a.flags.with || '');
+      if (side && !['origin', 'local'].includes(side)) throw Error('--with origin | local');
+      const seen = [];
+      for (const r of list) {
+        if (token?.isCancellationRequested) return;
+        if (!r.cloned) { out(r.name + t(': not cloned', ' : pas cloné'), 'warn'); continue; }
+        try {
+          const p = await engine().forcePreview(r.dir);
+          if (!p.published && side !== 'local') out(r.name + ' · ' + p.branch + t(': not on origin', ' : absente d’origin'), 'warn');
+          if (p.ahead || p.behind || p.files || !p.published) seen.push({ ...p, name: r.name, dir: r.dir });
+        } catch (e) { out(r.name + ' : ' + e.message, 'warn'); }
+      }
+      if (!seen.length) return out(t('Every repository is already the same as origin.', 'Chaque dépôt est déjà identique à origin.'), 'ok');
+      if (!side) {
+        const pick = await vscode.window.showQuickPick([
+          { label: t('Overwrite the local with origin', 'Écraser le local par origin'), detail: t('Each local branch becomes origin’s; local commits and changes are kept aside.', 'Chaque branche locale devient celle d’origin ; commits et modifications locaux sont gardés de côté.'), side: 'origin' },
+          { label: t('Overwrite origin with the local', 'Écraser origin par le local'), detail: t('origin gets each local branch, for everyone (force-with-lease).', 'origin reçoit chaque branche locale, pour tout le monde (force-with-lease).'), side: 'local' },
+        ], { title: seen.length + t(' repositories differ from origin', ' dépôts diffèrent d’origin'), ignoreFocusOut: true });
+        if (!pick) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+        side = pick.side;
+      }
+      const local = side === 'local'; let main = !!a.flags['default-branch'];
+      let todo = seen.filter(p => (local ? p.ahead || p.behind || !p.published : p.published));
+      const defaults = todo.filter(p => p.isDefault);
+      if (local && defaults.length && !main) {
+        const pick = await vscode.window.showQuickPick([
+          { label: t('Leave the default branches alone', 'Laisser les branches par défaut'), detail: defaults.map(p => p.name).join(', '), main: false },
+          { label: t('Replace them too', 'Les remplacer aussi'), detail: t('Their shared history is replaced for everyone; a protected branch refuses.', 'Leur historique partagé est remplacé pour tout le monde ; une branche protégée refuse.'), main: true },
+        ], { title: defaults.length + t(' repositories are on their default branch', ' dépôts sont sur leur branche par défaut'), ignoreFocusOut: true });
+        if (!pick) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+        main = pick.main;
+      }
+      if (local && !main) todo = todo.filter(p => !p.isDefault);
+      if (!todo.length) return out(t('Nothing to overwrite.', 'Rien à écraser.'), 'dim');
+      const line = p => {
+        const gone = local ? p.behind : p.ahead, real = local ? p.onlyThere : p.onlyHere;
+        return p.name + ' · ' + p.branch + ' : ' + [gone ? gone + t(' commit(s) replaced', ' commit(s) remplacé(s)') + (real ? t(', ', ', dont ') + real + t(' with changes the other side lacks', ' avec des changements absents de l’autre côté') : t(', all their changes are on the other side', ', tous leurs changements sont de l’autre côté')) : '',
+          !local && p.files ? p.files + t(' changed file(s) to a stash', ' fichier(s) modifié(s) dans une remise') : '', (local ? p.ahead : p.behind) ? (local ? p.ahead : p.behind) + t(' commit(s) arrive', ' commit(s) arrivent') : ''].filter(Boolean).join(' ; ');
+      };
+      for (const p of todo) out(line(p), (local ? p.onlyThere : p.onlyHere || p.files) ? 'warn' : 'dim');
+      const title = (local ? t('Overwrite origin with the local on ', 'Écraser origin par le local sur ') : t('Overwrite the local with origin on ', 'Écraser le local par origin sur ')) + todo.length + t(' repositories?', ' dépôts ?');
+      if (!await confirm(title, todo.map(line).join('\n') + '\n\n' + t('Kept: the replaced side of each, in its branch corral-backup/…', 'Gardé : le côté remplacé de chacun, dans sa branche corral-backup/…'), local ? t('Overwrite origin', 'Écraser origin') : t('Overwrite the local', 'Écraser le local'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      if (local) {
+        const word = t('overwrite', 'écraser');
+        const typed = await vscode.window.showInputBox({ title, prompt: t('Type to confirm: ', 'Tapez pour confirmer : ') + word, ignoreFocusOut: true });
+        if (String(typed || '').trim() !== word) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      }
+      let done = 0;
+      for (const p of todo) {
+        if (token?.isCancellationRequested) break;
+        try {
+          await authorize?.(p.dir, local ? (p.isDefault ? 'hotfix' : 'publish') : 'sync', [p.branch], (local ? 'Overwrite origin/' : 'Overwrite the local ') + p.branch);
+          const r = local ? await engine().overwriteRemote(p.dir, { defaultBranch: main }) : await engine().overwriteLocal(p.dir);
+          done++; out('✓ ' + p.name + (r.backup ? t(': kept in ', ' : gardé dans ') + r.backup : '') + (r.stashed ? t(' and a stash', ' et une remise') : ''), 'ok');
+        } catch (e) { out('✗ ' + p.name + ' : ' + e.message, 'bad'); }
+      }
+      await record?.((local ? 'Overwrote origin with the local on ' : 'Overwrote the local with origin on ') + done + ' repositories');
+      out(done + '/' + todo.length + t(' done', ' faits'), done < todo.length ? 'warn' : 'ok');
       await push();
     },
     async reposOn(a, { out }) { out((await writeRepos(x => starter.edit.toggle(x, a._[0], true))) ? t('Enabled: ', 'Activé : ') + a._[0] : t('Nothing to change.', 'Rien à changer.'), 'ok'); await push(); },
@@ -3378,6 +3447,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'fleet:toggle': await act(m.enabled ? api.reposOn : api.reposOff, A(m.name)); break;
       case 'fleet:move': await act(m.step < 0 ? api.reposUp : api.reposDown, A(m.name)); break;
       case 'fleet:clone': await act(api.clone, A(m.name)); break;
+      case 'fleet:overwrite': await act(api.reposOverwrite); break;
       case 'fleet:cloneAll': await act(api.bootstrap); break;
       case 'fleet:edit': await act(api.reposEdit); break;
       case 'fleet:workspace': await act(api.workspaceFile); break;

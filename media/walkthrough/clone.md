@@ -1,9 +1,9 @@
-# Cloner la flotte
+# Clone the fleet
 
-L'écran **Dépôts** montre chaque ligne de repos.txt : cloné ou non, branche, modifications, retard et avance.
+The **Repositories** screen shows each line of repos.txt: cloned or not, branch, changes, how far behind and ahead.
 
-- **Cloner ce qui manque** clone tous les dépôts actifs absents.
-- **Fetch / Pull partout** met la flotte à jour (avance rapide uniquement, jamais de fusion implicite).
-- Ajouter, retirer, activer, désactiver, réordonner : repos.txt est réécrit proprement, commentaires conservés.
-- **Créer sur la forge** crée le dépôt distant (GitHub, GitLab, Gitea, Forgejo) puis l'ajoute à repos.txt.
-- **Depuis la forge** liste les dépôts de l'espace de noms qui manquent à repos.txt.
+- **Clone what is missing** clones every enabled repository that is not there.
+- **Fetch / Pull everywhere** updates the fleet (fast-forward only, never an implicit merge).
+- Add, remove, enable, disable, reorder: repos.txt is written again cleanly, comments kept.
+- **Create on the forge** creates the remote repository (GitHub, GitLab, Gitea, Forgejo), then adds it to repos.txt.
+- **From the forge** lists the repositories of the namespace that repos.txt lacks.

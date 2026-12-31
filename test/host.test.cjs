@@ -125,3 +125,45 @@ test('fleet clone action adopts a listed local folder and refreshes the fleet', 
   assert.equal(msgs.filter(m => m.type === 'fleet').at(-1).repos.find(r => r.name === 'acme.api').cloned, true);
   assert.ok(!msgs.some(m => m.type === 'toast' && m.tone === 'bad'));
 });
+
+test('overwrite on the fleet: read first, one confirmation, the replaced side kept, default branches of origin only when asked', async t => {
+  const { ws, st, host: _h, view } = await workspace(t);
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
+  const sh = (dir, ...a) => execFileSync('git', a, { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const last = (dir, ref = 'HEAD') => sh(dir, 'log', '-1', '--format=%s', ref);
+  await fs.rm(path.join(ws, 'acme.api'), { recursive: true });
+  for (const n of ['acme.api', 'acme.web', 'acme.same']) {
+    const bare = path.join(ws, n + '.git'), dir = path.join(ws, n);
+    sh(ws, 'init', '-q', '--bare', '-b', 'main', bare); sh(ws, 'clone', '-q', bare, dir); sh(dir, 'config', 'user.name', 'T'); sh(dir, 'config', 'user.email', 't@t');
+    sh(dir, 'switch', '-qc', 'main'); await fs.writeFile(path.join(dir, 'f'), '1'); sh(dir, 'add', '.'); sh(dir, 'commit', '-qm', 'old'); sh(dir, 'push', '-qu', 'origin', 'main');
+    // the history is rewritten on origin: the same content, another message
+    if (n !== 'acme.same') { sh(dir, 'commit', '-q', '--amend', '-m', 'new'); sh(dir, 'push', '-qf', 'origin', 'main'); sh(dir, 'reset', '-q', '--hard', 'HEAD@{1}'); }
+  }
+  await fs.writeFile(path.join(st, 'repos.txt'), 'acme.api\nacme.web\nacme.same\n');
+  const { createGit } = require('../core/git.cjs');
+  const host = createHost(context, { engine: () => createGit(), ghPath: () => 'gh', gitPath: () => 'git', onSelectRepo: async () => {}, openPanel: async () => {}, record: async () => {}, authorize: async () => {} });
+  const { showWarningMessage, showQuickPick, showInputBox } = vscode.window; t.after(() => Object.assign(vscode.window, { showWarningMessage, showQuickPick, showInputBox }));
+  let detail = '', agree = false, picks = [], typed = '';
+  vscode.window.showWarningMessage = async (_m, o, ...b) => { detail = o.detail; return agree ? b[0] : undefined; };
+  vscode.window.showQuickPick = async items => items.find(picks.shift());
+  vscode.window.showInputBox = async o => (typed = o.prompt.split(': ').pop());
+  await host.handle(view, { type: 'fleet:refresh' });
+
+  picks = [x => x.side === 'origin'];
+  await host.handle(view, { type: 'fleet:overwrite' });
+  assert.match(detail, /acme\.api · main/); assert.match(detail, /acme\.web/); assert.doesNotMatch(detail, /acme\.same/);
+  assert.match(detail, /all their changes are on the other side|tous leurs changements/);
+  assert.equal(last(path.join(ws, 'acme.api')), 'old', 'refused: nothing moves');
+
+  agree = true; picks = [x => x.side === 'origin'];
+  await host.handle(view, { type: 'fleet:bulk', action: 'overwrite', names: ['acme.api'] });
+  assert.equal(last(path.join(ws, 'acme.api')), 'new'); assert.equal(last(path.join(ws, 'acme.api'), 'corral-backup/main'), 'old');
+  assert.equal(last(path.join(ws, 'acme.web')), 'old', 'only the selection');
+
+  picks = [x => x.side === 'local', x => !x.main];
+  await host.handle(view, { type: 'fleet:overwrite' });
+  assert.equal(last(path.join(ws, 'acme.web.git'), 'main'), 'new', 'the default branch is left alone');
+  picks = [x => x.side === 'local', x => x.main];
+  await host.handle(view, { type: 'fleet:overwrite' });
+  assert.ok(typed); assert.equal(last(path.join(ws, 'acme.web.git'), 'main'), 'old'); assert.equal(last(path.join(ws, 'acme.web'), 'corral-backup/origin-main'), 'new');
+});

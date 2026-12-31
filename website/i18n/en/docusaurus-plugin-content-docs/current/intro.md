@@ -28,3 +28,4 @@ Run a whole fleet of repositories from VS Code, on GitHub, GitLab, Gitea or Forg
 - [Plugins](./CRL-017.md): `CRL-017`
 - [Assistant](./CRL-018.md): `CRL-018`
 - [Settings checklist](./CRL-019.md): `CRL-019`
+- [Corral on the phone](./CRL-020.md): `CRL-020`

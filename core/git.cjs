@@ -129,6 +129,13 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
   function exclusive(dir, task) {
     return queue.run(dir, task);
   }
+  /** How far both sides are, and how many commits bring a change the other side lacks: a rewritten history has none. */
+  async function sides(dir, remote) {
+    const count = (...a) => g(dir, 'rev-list', '--count', ...a).then(Number, () => 0);
+    const [ahead, behind, onlyHere, onlyThere] = [await count(remote + '..HEAD'), await count('HEAD..' + remote),
+      await count('--cherry-pick', '--right-only', '--no-merges', remote + '...HEAD'), await count('--cherry-pick', '--left-only', '--no-merges', remote + '...HEAD')];
+    return { ahead, behind, onlyHere, onlyThere };
+  }
   return {
     remoteProjects: async (dir, owner) => {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(owner)) throw new Error('Invalid GitHub owner.');
@@ -278,7 +285,8 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
       const has = await g(dir, 'show-ref', '--verify', '--quiet', remote).then(() => true, () => false);
       const log = range => g(dir, 'log', '--format=%h %s', '-n', '20', range).then(t => t.split('\n').filter(Boolean), () => []);
       return { branch: s.branch, published: has, isDefault: s.branch === await defaultBranch(dir).catch(() => 'main'), files: s.files.length,
-        localOnly: has ? await log(remote + '..HEAD') : [], remoteOnly: has ? await log('HEAD..' + remote) : [] };
+        localOnly: has ? await log(remote + '..HEAD') : [], remoteOnly: has ? await log('HEAD..' + remote) : [],
+        ...(has ? await sides(dir, remote) : { ahead: 0, behind: 0, onlyHere: 0, onlyThere: 0 }) };
     }),
     /**
      * The local branch becomes origin's (git reset --hard). Kept first: the current commit in the branch
@@ -298,11 +306,12 @@ function createGit({ git = 'git', gh = 'gh', run = command } = {}) {
     }),
     /**
      * origin's branch becomes the local one (push --force-with-lease against the tip just fetched: refused if someone
-     * pushed meanwhile). Never on the default branch. The tip replaced is kept locally in corral-backup/origin-<branch>.
+     * pushed meanwhile). Never on the default branch, unless `defaultBranch` says it was asked for. The tip replaced is
+     * kept locally in corral-backup/origin-<branch>.
      */
-    overwriteRemote: dir => exclusive(dir, async () => {
+    overwriteRemote: (dir, { defaultBranch: allowed = false } = {}) => exclusive(dir, async () => {
       const s = await status(dir); guard(s);
-      if (['main', 'master'].includes(s.branch) || s.branch === await defaultBranch(dir).catch(() => 'main')) throw new Error('Never forced on the default branch: its history is shared. Work on a branch, then a pull request.');
+      if (!allowed && (['main', 'master'].includes(s.branch) || s.branch === await defaultBranch(dir).catch(() => 'main'))) throw new Error('Never forced on the default branch: its history is shared. Work on a branch, then a pull request.');
       await g(dir, 'fetch', '--prune', '--force', 'origin');
       const remote = 'refs/remotes/origin/' + s.branch;
       const tip = await g(dir, 'rev-parse', '--verify', '--quiet', remote).catch(() => '');
