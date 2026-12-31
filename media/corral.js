@@ -729,19 +729,20 @@
     const all = S.vaultScope === '*';
     const entries = all ? inv.flatMap(x => x.keys.map(k => ({ ...k, scope: x.scope }))) : (inv.find(x => x.scope === S.vaultScope)?.keys || []).map(k => ({ ...k, scope: S.vaultScope }));
     const scopeName = sc => (sc === 'shared' ? t('vault.shared') : sc);
+    const removeIn = (k, e) => btn('', () => { delete S.revealed[k.scope + '|' + k.key + '|' + e]; post('vault:unset', { scope: k.scope, key: k.key, env: e }); }, { icon: 'trash', kind: 'quiet', small: true, title: T('Delete in ', 'Supprimer en ') + e + T(' only', ' seulement') });
     const cell = (k, e) => {
       const has = k.envs.includes(e);
       const id = k.scope + '|' + k.key + '|' + e;
       const shown = S.revealed[id];
       if (!has && (k.pending || []).includes(e)) return h('td', { class: 'v-env todo', 'data-label': e },
         h('div', { class: 'v-val' }, h('button', { class: 'tag action warn', onclick: () => post('vault:set', { scope: k.scope, key: k.key, env: e, plain: !k.secret }), title: k.note || T('Fill in', 'Remplir') }, T('to fill', 'à remplir')),
-          k.url ? h('span', { class: 'v-tools' }, btn('', () => post('open:url', { url: k.url }), { icon: 'external', kind: 'quiet', small: true, title: (k.note ? k.note + ' · ' : '') + T('Where to find it', 'Où la trouver') })) : null));
+          h('span', { class: 'v-tools' }, k.url ? btn('', () => post('open:url', { url: k.url }), { icon: 'external', kind: 'quiet', small: true, title: (k.note ? k.note + ' · ' : '') + T('Where to find it', 'Où la trouver') }) : null, removeIn(k, e))));
       if (!has) return h('td', { class: 'v-env none', 'data-label': e }, h('span', { class: 'faint' }, '·'));
       return h('td', { class: 'v-env', 'data-label': e },
         h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, shown !== undefined ? shown : '••••••'),
           h('span', { class: 'v-tools' },
             btn('', () => (shown !== undefined ? (delete S.revealed[id], render()) : post('vault:reveal', { scope: k.scope, key: k.key, env: e })), { icon: shown !== undefined ? 'eyeOff' : 'eye', kind: 'quiet', small: true, title: shown !== undefined ? t('vault.hide') : t('vault.reveal') }),
-            btn('', () => post('vault:copy', { scope: k.scope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }))));
+            btn('', () => post('vault:copy', { scope: k.scope, key: k.key, env: e }), { icon: 'copy', kind: 'quiet', small: true, title: t('vault.copy') }), removeIn(k, e))));
     };
     const keys = entries.length ? h('div', { class: 'v-wrap' }, h('table', { class: 'v-table' + (ENVS().length > 4 ? ' v-many' : '') },
       h('thead', null, h('tr', null, h('th', null, T('Key', 'Clé')), all ? h('th', null, T('Scope', 'Portée')) : null, h('th', null, T('Kind', 'Nature')), ...ENVS().map(e => h('th', null, e)), h('th', { class: 'v-act' }, ''))),
@@ -750,7 +751,7 @@
         all ? h('td', { 'data-label': T('Scope', 'Portée') }, h('button', { class: 'tag action', onclick: () => { S.vaultScope = k.scope; S.resolved = null; render(); } }, scopeName(k.scope))) : null,
         h('td', { 'data-label': T('Kind', 'Nature') }, h('button', { class: 'tag action', onclick: () => post('vault:secret', { scope: k.scope, key: k.key, secret: !k.secret }), title: T('Change', 'Changer') }, k.secret ? t('vault.secretOn') : t('vault.secretOff'))),
         ...ENVS().map(e => cell(k, e)),
-        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => editVaultKey(k), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: t('vault.delete') }))))))))
+        h('td', { class: 'v-act' }, h('div', { class: 'r-act' }, btn('', () => editVaultKey(k), { icon: 'edit', kind: 'quiet', small: true, title: t('vault.edit') }), btn('', () => post('vault:unset', { scope: k.scope, key: k.key }), { icon: 'trash', kind: 'quiet', small: true, title: T('Delete the whole key, in every environment', 'Supprimer toute la clé, dans tous les environnements') }))))))))
       : h('p', { class: 'muted', style: 'padding:14px;margin:0' }, t('vault.empty'));
     const res = S.resolved && S.resolved.repo === S.vaultScope && S.resolved.env === S.vaultEnv ? S.resolved.rows : null;
     return h('div', { class: 'stack' },

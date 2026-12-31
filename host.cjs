@@ -2738,13 +2738,25 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await push(false);
     },
     async vaultUnset(a, { out }) {
-      const scope = scopeOf(a) || 'shared';
+      const scope = scopeOf(a) || 'shared', key = a._[0];
       const payload = await unlock();
-      if (!await confirm(t('Remove ', 'Retirer ') + a._[0] + ' (' + scope + (a.flags.env ? ', ' + a.flags.env : t(', every environment', ', tous les environnements')) + ') ?', t('A backup of the vault is kept in .corral/out/backups/vault.', 'Une sauvegarde du coffre est gardée dans .corral/out/backups/vault.'), t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
-      const r = vaultfile.unsetEntry(payload, scope, a._[0], a.flags.env && a.flags.env !== 'all' ? a.flags.env : null);
-      if (!r.changed) return out(a._[0] + t(' is not in ', ' n’est pas dans ') + scope, 'warn');
+      const envs = a.flags.env && a.flags.env !== 'all' ? String(a.flags.env).split(',').map(x => x.trim()).filter(Boolean) : null;
+      const r = vaultfile.unsetEntry(payload, scope, key, envs);
+      if (!r.changed) return out(key + t(' is not in ', ' n’est pas dans ') + scope + (envs ? ' (' + envs.join(', ') + ')' : ''), 'warn');
+      const where = envs ? r.removed.join(', ') : t('every environment', 'tous les environnements');
+      const left = vaultfile.inventory(r.payload).find(s => s.scope === scope)?.keys.find(k => k.key === key);
+      // the value of the shared scope comes back where the repository loses its own: said before, it changes what is run
+      const shared = scope === 'shared' ? [] : (envs ? r.removed : environments.ids()).filter(e => vaultfile.get(r.payload, 'shared', key, e) !== undefined);
+      const detail = [
+        r.gone ? (envs ? t('This is its last environment: the key itself goes.', 'C’est son dernier environnement : la clé elle-même disparaît.') : t('The key goes entirely, with its values in every environment.', 'La clé disparaît entièrement, avec ses valeurs dans tous les environnements.'))
+          : [left?.envs.length ? t('Kept in: ', 'Gardée en : ') + left.envs.join(', ') : '', left?.pending?.length ? t('Still to fill in: ', 'Toujours à remplir en : ') + left.pending.join(', ') : ''].filter(Boolean).join('\n'),
+        shared.length ? t('The shared value then applies in: ', 'La valeur partagée s’applique alors en : ') + shared.join(', ') : '',
+        t('The vault only: what is already published on the forge stays there. A backup of the vault is kept in .corral/out/backups/vault.', 'Dans le coffre seulement : ce qui est déjà publié sur la forge y reste. Une sauvegarde du coffre est gardée dans .corral/out/backups/vault.'),
+      ].filter(Boolean).join('\n\n');
+      if (!await confirm(t('Remove ', 'Retirer ') + key + ' (' + scope + ', ' + where + t(')?', ') ?'), detail, t('Remove', 'Retirer'))) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
       await saveVault(r.payload);
-      out(t('Removed: ', 'Retiré : ') + a._[0], 'ok');
+      out(t('Removed: ', 'Retiré : ') + key + ' · ' + scope + ' · ' + where, 'ok');
+      await record?.('Vault: removed ' + key + ' from ' + scope + ' (' + (envs ? r.removed.join(', ') : 'every environment') + ')');
       await push(false);
     },
     async vaultGet(a, { out }) {

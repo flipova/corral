@@ -114,3 +114,12 @@ test('a key kept for the organization goes there on a paid plan, and its reposit
   const said = await b.say('vault publish --repo api --env qa');
   assert.deepEqual([...b.held].sort(), ['organization:INSTALL_TOKEN', 'qa:DEPLOY_TOKEN'], said + '\n' + b.calls.join('\n'));
 });
+
+test('a key deleted in one environment keeps the others, and says what is left; the whole key only when asked', async t => {
+  const b = await bench(t), file = path.join(b.st, 'corral.vault'), read = () => vaultfile.read(file, process.env.CORRAL_VAULT_KEY);
+  let payload = vaultfile.setEntry(await read(), 'api', 'ONE', ['staging', 'prod'], 'v', true); payload = vaultfile.setEntry(payload, 'shared', 'ONE', ['staging'], 's', true); await vaultfile.write(file, process.env.CORRAL_VAULT_KEY, payload); await b.refresh();
+  b.asked.length = 0; await b.say('vault unset ONE --repo api --env staging');
+  assert.match(b.asked[0].join(' '), /ONE \(api, staging\)/); assert.match(b.asked[0].join(' '), /prod[\s\S]*staging/, 'what is left, then the shared value that applies'); assert.deepEqual((await read()).repos.api.ONE, { secret: true, prod: 'v' });
+  b.asked.length = 0; await b.say('vault unset ONE --repo api --env staging'); assert.equal(b.asked.length, 0, 'nothing there: nothing asked');
+  await b.say('vault unset ONE --repo api --env prod'); assert.equal((await read()).repos.api?.ONE, undefined); assert.equal((await read()).shared.ONE.staging, 's', 'the shared key is another one');
+});

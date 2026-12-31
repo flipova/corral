@@ -109,6 +109,12 @@ test('corral.vault: entries, resolution, inventory without values', async () => 
   assert.deepEqual(q.repos.r.X, { secret: true, dev: 'd', staging: 'v', prod: 'v' });
   q = vaultfile.unsetEntry(q, 'r', 'X', 'dev').payload;
   assert.deepEqual(q.repos.r.X, { secret: true, staging: 'v', prod: 'v' });
+  // one environment at a time: the others stay, filled or to fill; the key goes with the last one
+  const w = { v: 2, shared: {}, repos: { r: { K: { secret: true, note: 'n', prod: 'p', pending: ['staging'] } } } };
+  let u = vaultfile.unsetEntry(w, 'r', 'K', ['prod']); assert.deepEqual([u.removed, u.gone, u.payload.repos.r.K], [['prod'], false, { secret: true, note: 'n', pending: ['staging'] }]);
+  assert.equal(vaultfile.unsetEntry(w, 'r', 'K', 'dev').changed, false);
+  u = vaultfile.unsetEntry(u.payload, 'r', 'K', 'staging'); assert.deepEqual([u.gone, u.payload.repos], [true, {}]);
+  u = vaultfile.unsetEntry(q, 'r', 'X', ['staging', 'prod']); assert.deepEqual([u.removed, u.gone], [['staging', 'prod'], true]); assert.throws(() => vaultfile.unsetEntry(q, 'r', 'X', 'nope'));
   q = vaultfile.unsetEntry(q, 'r', 'X', null).payload;
   assert.deepEqual(q.repos, {});
   assert.throws(() => vaultfile.setEntry(p, 'shared', 'K', ['qa'], 'v'));
