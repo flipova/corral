@@ -368,7 +368,7 @@ textarea.input { height: auto; padding: 7px 9px; resize: vertical; width: 100%; 
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .32); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 900; }
 .dialog { position: relative; width: min(620px, 92vw); padding: 8px; display: flex; flex-direction: column; gap: 6px; max-height: 76vh; }
-.dialog.form { padding: 0; gap: 0; }
+.dialog.form { padding: 0; gap: 0; overflow-wrap: anywhere; }
 /* A wide form: each control with its explanation beside it. */
 .dialog.wide { width: min(980px, 94vw); max-height: 86vh; }
 .dialog.wide .field { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 16px; row-gap: 4px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }

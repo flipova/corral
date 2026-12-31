@@ -105,7 +105,10 @@ Sur GitHub, une clé du coffre qu'aucun workflow ne nomme n'est pas envoyée, et
 
 `keep`, en haut du fichier, liste les **exceptions** : des noms (`CORRAL_RUNS_ON`, `*_VERSION`) posés sur la forge, jamais envoyés ni supprimés.
 
-**Coffre et forge** (plugin *vault-drift* 5.0 ; écran Coffre, à côté de Publier, ou accueil) montre un dépôt à la fois, choisi dans une liste : une ligne par clé, son état à chaque place.
+**Coffre et forge** (plugin *vault-drift* 6.0, qui comprend désormais *Modèle de coffre* ; écran Coffre, à côté de Publier, ou accueil) s'ouvre sur tous les dépôts : ce qui manque au coffre, par environnement. Un dépôt ouvert a une ligne par clé : sa valeur dans le coffre, son état à chaque place de la forge. Le flow de release fait la même lecture : ce qui est en place ici n'est jamais demandé avant une release ; un coffre resté fermé l'arrête, et n'est jamais pris pour un coffre vide.
+
+- **Complete the template** (compléter le modèle) lit `ENVIRONMENT.md` et `ci/ci.yml`, ajoute les clés qu'ils demandent, leur donne une place et les déclare dans le coffre, à remplir.
+- **Fill** (remplir) prend une valeur saisie, ou copie celle de la même clé ailleurs ; **Copy into the selection** le fait pour plusieurs lignes. **Can stay empty** ne demande plus une clé.
 
 - **Bring to the template** envoie ce qui manque ou diffère, renvoie les secrets (une forge ne permet pas de les comparer), puis supprime ce qui est mal placé ou absent du modèle. Une seule confirmation nomme tout, et dit quelles valeurs n'existent nulle part ailleurs.
 - **Rebuild everything** supprime tout sauf les exceptions, puis renvoie tout depuis le coffre. Le nom du dépôt se tape d'abord.

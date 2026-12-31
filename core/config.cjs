@@ -79,7 +79,7 @@ async function inspect(kind,data) {
   return issues;
 }
 /** Files written by plugins of the library (corral.<name>.json → plugin id), for those that do not say it themselves. */
-const PLUGIN_FILES = { 'vault-template': 'vault-template', 'vault-rotation': 'vault-rotate' };
+const PLUGIN_FILES = { 'vault-template': 'vault-drift', 'vault-rotation': 'vault-rotate' };
 function pluginOf(kind, data) {
   const id = typeof data?.$plugin === 'string' && /^[a-z][a-z0-9-]{1,39}$/.test(data.$plugin) ? data.$plugin : PLUGIN_FILES[kind];
   return id || null;

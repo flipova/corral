@@ -3187,7 +3187,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
   /** Changes the template: what is not touched keeps its order; the result is checked before it is written. */
   async function editTemplate(change) {
     return withFileLock(templateFile(), async () => {
-      const text = await starter.readText(templateFile()), t = text ? JSON.parse(text) : { $plugin: 'vault-template', $comment: 'The keys each repository needs, per environment, and where each one goes, without any value.', shared: {}, repos: {} };
+      const text = await starter.readText(templateFile()), t = text ? JSON.parse(text) : { $plugin: 'vault-drift', $comment: 'The keys each repository needs, per environment, and where each one goes, without any value.', shared: {}, repos: {} };
       t.shared ||= {}; t.repos ||= {};
       const r = await change(t); if (r === false) return false;
       const next = JSON.stringify(t, null, 2) + '\n'; vaulttemplate.read(next);

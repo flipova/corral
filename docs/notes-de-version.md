@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 4.3.0
 
+- ***Vault and forge* 6.0** takes in *Vault template*: one plugin for the template, the vault and the forge. The release flow (2.3) makes the same reading: it no longer asks for keys that are already there.
 - **Publishing a package** (`publish-github-packages`, `npm-publish-private`) uses the token of the delivery even when the `.npmrc` of the project reads `NODE_AUTH_TOKEN`, where the install leaves a read-only one.
 
 ## Since 4.2.0
