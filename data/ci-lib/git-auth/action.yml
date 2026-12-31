@@ -26,7 +26,7 @@ runs:
           exit 1
         fi
         if [ -z "$GIT_AUTH_TOKEN" ]; then
-          echo "::error title=git-auth::no token: the private repositories this project depends on cannot be read (npm would fall back to ssh and fail with \"Permission denied (publickey)\"). Create a fine-grained token with Contents: read on those repositories, store it as the repository secret ORG_READ_TOKEN (corral vault publish --repo ${GITHUB_REPOSITORY##*/} --only ORG_READ_TOKEN), and pass it as the token input of the access step in ci/ci.yml."
+          echo "::error title=git-auth::no token: the private repositories this project depends on cannot be read (npm would fall back to ssh and fail with \"Permission denied (publickey)\"). Create a fine-grained token with Contents: read on those repositories, store it as the repository secret ORG_READ_TOKEN (corral vault publish --repo <repo> --only ORG_READ_TOKEN), and pass it as the token input of the access step in ci/ci.yml."
           exit 1
         fi
         echo "::add-mask::$GIT_AUTH_TOKEN"
