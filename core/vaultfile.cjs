@@ -232,20 +232,29 @@ function updateEntries(payload, list) {
   return { payload: next, updated, same };
 }
 
-/** Removes KEY in one environment, or entirely (env null). */
-function unsetEntry(payload, scope, key, env) {
+/**
+ * Removes KEY in one or several environments, or entirely (envs null). The other environments keep their value, or stay
+ * to fill; the key goes with the last of them. Returns { payload, changed, removed: [environments], gone: the key itself }.
+ */
+function unsetEntry(payload, scope, key, envs) {
   const next = structuredClone(normalize(payload));
-  const b = bucket(next, scope, false);
-  if (!b?.[key]) return { payload: next, changed: false };
-  if (env) {
-    assertEnv(env);
-    const entry = b[key];
+  const b = bucket(next, scope, false), entry = b?.[key];
+  if (!entry) return { payload: next, changed: false, removed: [], gone: false };
+  const removed = [];
+  if (envs?.length) {
+    const list = [...new Set([].concat(envs))]; list.forEach(assertEnv);
     if (typeof entry.value === 'string') { for (const e of environments.ids()) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
-    delete entry[env];
-    if (!Object.keys(entry).some(e => !RESERVED.has(e) && typeof entry[e] === 'string')) delete b[key];
-  } else delete b[key];
-  if (scope !== 'shared' && b && !Object.keys(b).length) delete next.repos[scope];
-  return { payload: next, changed: true };
+    for (const e of list) {
+      if (typeof entry[e] !== 'string' && !entry.pending?.includes(e)) continue;
+      delete entry[e]; removed.push(e);
+      if (entry.pending) { entry.pending = entry.pending.filter(x => x !== e); if (!entry.pending.length) delete entry.pending; }
+    }
+    if (!removed.length) return { payload: next, changed: false, removed, gone: false };
+  }
+  const gone = !envs?.length || !entry.pending?.length && !Object.keys(entry).some(e => !RESERVED.has(e) && typeof entry[e] === 'string');
+  if (gone) delete b[key];
+  if (scope !== 'shared' && !Object.keys(b).length) delete next.repos[scope];
+  return { payload: next, changed: true, removed, gone };
 }
 
 function setSecret(payload, scope, key, secret) {
