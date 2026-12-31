@@ -135,6 +135,8 @@ test('npm-update-scoped: nothing is installed for what is up to date; a refused 
     p.commit(deps, { '@o/lib': '1.4.0', '@o/api': '2.0.0' }); p.install();
     assert.deepEqual(p.update({ UPD_PATTERN: '^@o/', FAKE_TAGS: TAGS }).npm, []);
     p.commit(deps, { '@o/lib': '1.0.0', '@o/api': '1.0.0' }); p.install();
+    const bot = p.update({ UPD_PATTERN: '^@o/', FAKE_TAGS: TAGS, GITHUB_HEAD_REF: 'dependabot/npm_and_yarn/ws-7.5.16' });
+    assert.deepEqual(bot.npm, [], 'the pull request of an update bot is checked with its own lock'); assert.match(bot.text, /update bot/);
     let r = p.update({ UPD_PATTERN: '^@o/', FAKE_TAGS: TAGS });
     assert.deepEqual(r.npm, ['install --save-prod @o/api@2.0.0 @o/lib@1.4.0'], 'one install for all');
     p.commit(deps, { '@o/lib': '1.0.0', '@o/api': '1.0.0' }); p.install();

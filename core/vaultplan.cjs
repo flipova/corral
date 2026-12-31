@@ -9,7 +9,7 @@
  *  - Gitea and Forgejo have no environments: the value of one is the key with its name after it (NPM_TOKEN__STAGING), which
  *    their pipeline reads first; `scopedKey` and `unscoped` go from one form to the other;
  *  - Dependabot: a separate store, read by Dependabot only (its updates and the checks of its pull requests); a secret
- *    named in .github/dependabot.yml goes there as well.
+ *    named in .github/dependabot.yml goes there as well, and so do the tokens the checks install with.
  * The place of a key comes from who reads it, not from its values nor from the environment being published, so that it
  * stays the same from one publication to the next. A choice of the person comes first (corral.vault-places.json, `pins`).
  * Two values for a place that holds one (staging and production, read by the checks) are a conflict: nothing is sent
@@ -39,6 +39,18 @@ const unscoped = name => { const environment = Object.values(environments.onForg
 const EARLY = /^ {4}(runs-on|if|strategy|concurrency|environment|timeout-minutes|continue-on-error|name):/;
 function placed(lines) { let early = false; return lines.map(text => { if (/^ {4}[\w-]+:/.test(text)) early = EARLY.test(text); return { text, early }; }); }
 
+/** The secrets a workflow installs the dependencies with: the token of ci/lib/git-auth, `packages-token` of the installs. */
+function installKeys(text) {
+  const keys = new Set(); let auth = -1;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const indent = line.search(/\S/);
+    if (/^\s*(?:- )?uses:.*\/git-auth\b/.test(line)) auth = line.indexOf('uses:'); else if (auth >= 0 && indent < auth) auth = -1;
+    if (/^\s*packages-token:/.test(line) || (auth >= 0 && /^\s*token:/.test(line))) for (const m of refsIn(plainRefs(line))) if (m[1] === 'secrets' && m[2] !== 'GITHUB_TOKEN') keys.add(m[2]);
+  }
+  return [...keys];
+}
+
 /** The secrets and variables the workflows read: { name: { kind, inEnvJob, outsideEnvJob } }, and those of dependabot.yml. */
 function refsOf({ workflows = [], dependabot = '' } = {}) {
   const used = {}, ends = Object.values(environments.onForge()).map(environments.suffix), own = new RegExp('\\b(?:secrets|vars)\\.[A-Z][A-Z0-9_]*?(?:' + ends.join('|') + ')\\b');
@@ -60,6 +72,10 @@ function refsOf({ workflows = [], dependabot = '' } = {}) {
       if (j.env && !l.early) u.inEnvJob = true; else u.outsideEnvJob = true;
     }
   }
+  // the checks of a pull request of Dependabot read its store only: what they install with goes there too, never more (a new
+  // version of a dependency runs in these jobs: a key of a delivery has no place there)
+  if (String(dependabot).trim()) for (const text of workflows.filter(x => /^\s{2,}pull_request\b/m.test(String(x || ''))))
+    for (const key of installKeys(text)) if (used[key]) used[key].dependabot = true;
   for (const m of refsIn(dependabot || '')) {
     const u = used[m[2]] ||= { kind: 'secret', inEnvJob: false, outsideEnvJob: false, dependabot: false };
     u.dependabot = true;

@@ -16,7 +16,8 @@
  *   @flipova/backend=rc   @flipova/backend:latest=latest   :alpha=alpha+   @flipova/*:beta=beta+
  *
  * Nothing is installed for a package already at its version: the registry is only asked for its dist-tags. Kept as they are
- * when UPD_KEEP is true or when the last commit message (the title of a pull request) holds [keep versions]. Never
+ * when UPD_KEEP is true or when the last commit message (the title of a pull request) holds [keep versions], and on
+ * the pull request of an update bot. Never
  * blocks: on a refusal package.json and the lock are put back and the installed versions stay.
  */
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
@@ -94,6 +95,8 @@ const kept = (...args) => { if (!env.CORRAL_ENV_STORE || !env.CORRAL_ENV_TOOL) r
 async function main() {
   if (String(env.UPD_KEEP).toLowerCase() === 'true') return log('versions kept (keep: true / CORRAL_KEEP_VERSIONS)');
   if (/\[keep[ -]versions\]/i.test(message())) return log('versions kept ([keep versions])');
+  // a pull request of an update bot is checked with the lock it proposes: nothing else moves with it
+  if (/^(dependabot|renovate)\//.test(env.GITHUB_HEAD_REF || env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || '')) return log('versions kept (pull request of an update bot)');
   let re;
   try { re = new RegExp(env.UPD_PATTERN || '^@flipova/'); } catch { return warn(`pattern is not a regular expression: ${env.UPD_PATTERN}`); }
   const channel = runChannel();

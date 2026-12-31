@@ -35,6 +35,15 @@ test('what chooses the machine of a job is read before its environment: the repo
   assert.deepEqual(places(plan({ rows: rows({ RUNS_ON: '"ubuntu-latest"', TOKEN: 't' }), refs: r, env: 'prod' })), ['RUNS_ON:repository', 'TOKEN:production']);
 });
 
+test('Dependabot gets what its checks install with, even when dependabot.yml names no registry, and nothing of the deliveries', () => {
+  const wf = "on:\n  pull_request:\njobs:\n  verify:\n    steps:\n      - name: access\n        uses: ./ci/lib/git-auth\n        with:\n          token: \"${{ secrets.READ }}\"\n      - uses: ./ci/lib/node-install\n        with:\n          packages-token: \"${{ secrets.PACKAGES || github.token }}\"\n      - uses: ./ci/lib/other\n        with:\n          token: ${{ secrets.OTHER }}\n  deliver:\n    environment: production\n    steps:\n      - uses: ./ci/lib/cloudflare\n        with:\n          api-token: ${{ secrets.DEPLOY }}\n", bots = 'version: 2\nupdates:\n  - package-ecosystem: npm\n';
+  const to = r => Object.keys(r).filter(k => r[k].dependabot).sort();
+  assert.deepEqual(to(refsOf({ workflows: [wf], dependabot: bots })), ['PACKAGES', 'READ']);
+  assert.deepEqual(to(refsOf({ workflows: [wf] })), [], 'no Dependabot here');
+  assert.deepEqual(to(refsOf({ workflows: [wf.replace('pull_request:', 'push:')], dependabot: bots })), [], 'no check on a pull request');
+  assert.deepEqual(plan({ rows: rows({ READ: 'a', PACKAGES: 'b', OTHER: 'c', DEPLOY: 'd' }), refs: refsOf({ workflows: [wf], dependabot: bots }), env: 'prod' }).entries.filter(e => e.dependabot).map(e => e.key).sort(), ['PACKAGES', 'READ']);
+});
+
 test('a value of development never takes the place of the others; a choice comes first; GitLab goes by the values', () => {
   const p = plan({ rows: rows({ INSTALL_TOKEN: 'dev', DEPLOY_TOKEN: 'dev' }), others: { staging: rows({ INSTALL_TOKEN: 'a' }), prod: rows({ INSTALL_TOKEN: 'a', DEPLOY_TOKEN: 'x' }) }, refs, env: 'dev' });
   assert.deepEqual(p.entries, []); assert.deepEqual(p.held.map(h => h.key), ['INSTALL_TOKEN', 'DEPLOY_TOKEN']);
