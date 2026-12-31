@@ -22,11 +22,11 @@ runs:
       run: |
         set -euo pipefail
         if [ -z "$GIT_AUTH_TOKEN" ] && [ "${GITHUB_ACTOR:-}" = "dependabot[bot]" ]; then
-          echo "::error title=git-auth::this pull request was opened by Dependabot, which reads Dependabot secrets only, not the repository secrets. Store the token there too: corral vault publish github --env prod --only ORG_READ_TOKEN --repo-secret --dependabot --repo <repo>"
+          echo "::error title=git-auth::this pull request was opened by Dependabot, which reads Dependabot secrets only, not the repository secrets. Send it the read tokens too: corral vault publish --repo ${GITHUB_REPOSITORY##*/} --env prod --only ORG_READ_TOKEN,CORRAL_PACKAGES_TOKEN (they go to Dependabot when .github/dependabot.yml names them: corral deps bots writes it), then run this job again"
           exit 1
         fi
         if [ -z "$GIT_AUTH_TOKEN" ]; then
-          echo "::error title=git-auth::no token: the private repositories this project depends on cannot be read (npm would fall back to ssh and fail with \"Permission denied (publickey)\"). Create a fine-grained token with Contents: read on those repositories, store it as the repository secret ORG_READ_TOKEN (corral vault publish github --only ORG_READ_TOKEN --repo-secret), and pass it as the token input of the access step in ci/ci.yml."
+          echo "::error title=git-auth::no token: the private repositories this project depends on cannot be read (npm would fall back to ssh and fail with \"Permission denied (publickey)\"). Create a fine-grained token with Contents: read on those repositories, store it as the repository secret ORG_READ_TOKEN (corral vault publish --repo ${GITHUB_REPOSITORY##*/} --only ORG_READ_TOKEN), and pass it as the token input of the access step in ci/ci.yml."
           exit 1
         fi
         echo "::add-mask::$GIT_AUTH_TOKEN"
