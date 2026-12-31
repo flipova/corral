@@ -28,6 +28,7 @@ process.on('message', async msg => {
     const corral = {
       plugin: msg.plugin,
       version: require('../package.json').version,
+      features: ['graph-live'], // what a view may count on: `state` on a node, `next` on a graph, partial looks from a form
       language: msg.language === 'fr' ? 'fr' : 'en',
       os: { platform: process.platform, arch: process.arch, release: os.release() },
       out: (text, tone) => call('out', { text: String(text), tone }),
