@@ -84,7 +84,7 @@ GitLab nomme ses variables comme celles du shell : impossible de dire qui en lit
 - Une valeur de `dev` ne remplace jamais celle de staging ou de prod dans le dépôt.
 - **Organisation** (le groupe sur GitLab) : jamais décidée par Corral, choisie par vous, dans *Coffre et forge* (changer sa place) ou dans Publier. Le choix vaut pour tous les dépôts, pour une clé de la portée **partagée** ; un dépôt qui a sa propre valeur la garde. Sur GitHub, chaque dépôt qui publie la clé est ajouté aux dépôts choisis ; sur GitLab, Gitea et Forgejo, tous les dépôts du groupe ou de l'organisation la lisent.
 - **Pas encore de plan payant ?** GitHub ne donne les clés de l'organisation à un dépôt privé que sur un plan payant. Choisissez-la quand même : la clé reste au dépôt, la ligne dit pourquoi, et la première publication après le changement de plan la déplace. Seul un propriétaire de l'organisation peut lire le plan.
-- **Dependabot** (GitHub) : en plus, les secrets que nomme `.github/dependabot.yml`, car Dependabot ne lit pas ceux d'Actions.
+- **Dependabot** (GitHub) : en plus, les secrets que nomme `.github/dependabot.yml` et les jetons avec lesquels les vérifications installent les dépendances, jamais une clé de livraison, car Dependabot ne lit pas ceux d'Actions.
 
 La liste de Publier est rangée par place et donne la raison de chacune. Une clé lue par le pipeline mais absente du coffre est signalée (`corral vault set <CLÉ>`).
 
