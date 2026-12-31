@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 4.3.0
 
+- **A graph follows what runs**: a plugin can mark each card (green check, running, waiting, failed) and have its view brought up to date by itself while it is open (`state`, `next`). A graph opened from a form now keeps receiving what the command goes on to show; it stayed on its first look.
 - **A key can be left undefined on purpose, per environment** (the dash of its cell, or `corral vault undefined KEY --env prod`): nobody asks for it any more, neither *Vault and forge* nor a release. For plugins: `corral.vault.undefine(entries, { on })`, and `none` in `corral.vault.inventory()`.
 - **A key of the vault can be deleted in one environment only**: the bin of its cell. The bin at the end of the line still deletes the whole key. `corral vault unset KEY --env staging,prod` takes several.
 - ***Vault and forge* 6.0** takes in *Vault template*: one plugin for the template, the vault and the forge. The release flow (2.3) makes the same reading: it no longer asks for keys that are already there.

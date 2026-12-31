@@ -497,6 +497,12 @@ input.pick { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); 
 .gv-node.dim { opacity: .45; }
 .gv-node.skip rect { stroke-dasharray: 4 3; fill: var(--panel); }
 .gv-node.skip .gv-label { fill: var(--muted); }
+/* the state of a card: what a view that follows a run says at a glance */
+.gv-state circle { fill: var(--muted); stroke: var(--bg); stroke-width: 2; }
+.gv-state path { fill: none; stroke: var(--bg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gv-state.ok circle { fill: var(--ok); } .gv-state.run circle { fill: var(--accent); } .gv-state.wait circle { fill: var(--warn); } .gv-state.bad circle { fill: var(--bad); }
+.gv-state.run path { transform-box: view-box; transform-origin: 0 0; animation: spin 1.2s linear infinite; }
+.gv-node.is-ok rect { stroke: var(--ok); } .gv-node.is-run rect { stroke: var(--accent); } .gv-node.is-wait rect { stroke: var(--warn); stroke-width: 2; } .gv-node.is-bad rect { stroke: var(--bad); }
 .gv-node.trigger rect, .gv-node.end rect { fill: var(--panel); }
 .gv-label { fill: var(--fg); font-size: 12px; font-family: var(--mono); }
 .gv-sub { fill: var(--muted); font-size: 10.5px; font-family: var(--font); }
@@ -553,7 +559,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .gv-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border-color: transparent; }
 .gv-jump:hover, .gv-item:hover { background: var(--hover); border-color: var(--line-strong); }
 @media (max-width: 700px) { .gv-body { flex-direction: column; } .gv-side { width: 100%; max-height: 45%; border-left: 0; border-top: 1px solid var(--line); } }
-@media (prefers-reduced-motion: reduce) { .gv-node, .gv-group, .gv-link { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gv-state.run path { animation: none; } .gv-node, .gv-group, .gv-link { transition: none; } }
 .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .mode-card .panel-b { padding: 16px; }
 .mode-points { margin: 0; padding-left: 18px; color: var(--muted); display: grid; gap: 3px; font-size: 12.5px; }

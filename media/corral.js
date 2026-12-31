@@ -1058,6 +1058,25 @@
     render();
     return true;
   }
+  /**
+   * A graph that follows something (`next`: { command, args, in }): its plugin is called again after `in` seconds and
+   * its answer takes the place of the view, as long as the view is open. While another call of the view runs, it waits;
+   * a call that failed (no network) is tried again. One timer per view shown.
+   */
+  function follow() {
+    const n = S.graph?.next;
+    if (!n?.command || n.armed) return;
+    n.armed = true;
+    const wait = Math.min(600, Math.max(2, Number(n.in) || 10)) * 1000;
+    setTimeout(() => {
+      const g = S.graph;
+      n.armed = false;
+      if (g?.next !== n) return; // closed, or replaced by a newer look
+      if (g.calls?.size) return follow();
+      const callId = begin(g, callKey(n));
+      post('plugin:call', { id: g.source, command: n.command, callId, args: { repo: g.repo, ...(n.args || {}) } });
+    }, wait);
+  }
   function settle(v, m) { if (m.partial) return; if (m.callId && v.calls) v.calls.delete(m.callId); v.busy = !!v.calls?.size; }
   function graphCall(g, command, args = {}) {
     if (!g.editor) return;
@@ -1244,17 +1263,23 @@
       links = wireList();
       wires.replaceChildren(...links.map(w => el('g', { class: 'gv-link', 'data-wire': w.id }, el('path', { d: w.d, class: 'gv-wire', 'marker-end': 'url(#gv-arrow)' }), el('path', { d: w.d, class: 'gv-hit' }), el('title', {}, nameOf(w.from) + ' → ' + nameOf(w.to)))));
     };
+    const NODE_STATES = { ok: T('done', 'terminé'), run: T('running', 'en cours'), wait: T('waiting', 'en attente'), bad: T('failed', 'échec') };
+    /** The state of a card, on its corner: a green check, a turning arc, two bars, a cross (never the colour alone). */
+    const stateBadge = (st, w) => (NODE_STATES[st] ? el('g', { class: 'gv-state ' + st, transform: `translate(${w - 4},4)`, role: 'img', 'aria-label': NODE_STATES[st] },
+      el('circle', { r: 9 }),
+      el('path', { d: { ok: 'M-4,0.5 L-1.2,3.4 L4.2,-3', run: 'M0,-4.5 A4.5,4.5 0 1 1 -4.5,0', wait: 'M-2,-3.4 V3.4 M2,-3.4 V3.4', bad: 'M-3,-3 L3,3 M3,-3 L-3,3' }[st] })) : null);
     const nodeEls = {};
     for (const n of cards) {
       const round = n.kind === 'trigger' || n.kind === 'end';
       const label0 = say(String(n.label)); const label = label0.length > 20 ? label0.slice(0, 19) + '…' : label0;
       const sub = n.sub ? (n.sub.length > 22 ? n.sub.slice(0, 21) + '…' : n.sub) : '';
-      const ge = el('g', { class: 'gv-node ' + (n.kind || 'step'), transform: `translate(${P[n.id][0]},${P[n.id][1]})`, 'data-id': n.id },
+      const ge = el('g', { class: 'gv-node ' + (n.kind || 'step') + (NODE_STATES[n.state] ? ' is-' + n.state : ''), transform: `translate(${P[n.id][0]},${P[n.id][1]})`, 'data-id': n.id },
         el('rect', { width: W, height: H, rx: round ? H / 2 : 6 }),
         n.kind === 'step' || n.kind === 'skip' ? el('circle', { class: 'gv-stage ' + (n.stage || 'verify'), cx: 14, cy: H / 2, r: 4 }) : null,
         el('text', { x: round ? W / 2 : n.fold ? 12 : 26, y: sub ? 17 : H / 2 + 4, 'text-anchor': round ? 'middle' : 'start', class: 'gv-label' }, label),
         sub ? el('text', { x: n.fold ? 12 : 26, y: 31, class: 'gv-sub' }, sub) : null,
         n.at?.own === 'lane' ? el('text', { x: W - 8, y: 14, 'text-anchor': 'end', class: 'gv-sub' }, '◆') : null,
+        stateBadge(n.state, W),
         !flow && n.id !== 'trigger' ? el('circle', { class: 'gv-port', cx: 0, cy: H / 2, r: 4 }) : null,
         !flow && n.id !== 'end' ? el('circle', { class: 'gv-port', cx: W, cy: H / 2, r: 4 }) : null,
         el('title', {}, [label0, n.detail?.what, n.detail?.how].filter((x, i, l) => x && l.indexOf(x) === i).join('\n') || n.label));
@@ -2247,9 +2272,12 @@
               S.table = nextTable(old, v, m.id);
             }
             if (m.error || v?.kind !== 'graph') { render(); break; }
+            // the command goes on: what follows is for the graph that takes the place of the table
+            const goesOn = m.partial ? S.table.calls.get(m.callId) : null;
             S.table = null;
             // back to a graph that is not the one behind (the table was opened by itself, or from another repository)
-            if (g?.source !== m.id || v.repo !== g.repo) { S.graph = newGraph(v, m.id); render(); break; }
+            if (g?.source !== m.id || v.repo !== g.repo) { S.graph = newGraph(v, m.id); if (goesOn) { S.graph.calls = new Map([[m.callId, goesOn]]); S.graph.busy = true; } render(); break; }
+            if (goesOn) { (g.calls ||= new Map()).set(m.callId, goesOn); g.busy = true; }
           } else {
             settle(g, m);
             if (!m.error && v?.kind === 'table') S.table = { ...v, source: m.id, sel: new Set() };
@@ -2271,6 +2299,7 @@
       case 'run:doctor': post('conform:all'); break;
       default: break;
     }
+    if (m.type === 'plugin:result' || m.type === 'solo') follow();
   });
   window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
