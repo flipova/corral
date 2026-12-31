@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "corral.vault-template.json",
-  "description": "The keys each repository needs, per environment, without any value (vault-template plugin); the values are typed in the Vault screen.",
+  "description": "The keys each repository needs, per environment, without any value (Vault and forge plugin); the values are typed in the Vault screen.",
   "type": "object",
   "properties": {
     "$doc": {

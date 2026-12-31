@@ -149,7 +149,7 @@ const SCHEMAS = {
   },
   'vault-template': {
     file: 'corral.vault-template.json', scope: 'starter',
-    en: 'The keys each repository needs, per environment, without any value (vault-template plugin); the values are typed in the Vault screen.', fr: 'Les clés dont chaque dépôt a besoin, par environnement, sans aucune valeur (plugin vault-template) ; les valeurs se saisissent dans l’écran Coffre.',
+    en: 'The keys each repository needs, per environment, without any value (Vault and forge plugin); the values are typed in the Vault screen.', fr: 'Les clés dont chaque dépôt a besoin, par environnement, sans aucune valeur (plugin Coffre et forge) ; les valeurs se saisissent dans l’écran Coffre.',
     fields: [
       F('shared', 'object', {}, 'Keys with one value for the whole organization.', 'Clés à valeur unique pour toute l’organisation.', { type: 'map', keyLabel: 'key', of: V('object', 'A key of the vault.', 'Une clé du coffre.', { fields: KEYSPEC(
         F('repos', 'list', [], 'The repositories that receive it (none listed: all of them).', 'Les dépôts qui la reçoivent (aucun : tous).'),

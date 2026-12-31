@@ -98,7 +98,10 @@ On GitHub, a key of the vault that no workflow names is not sent, and Publish sa
 
 `keep`, at the top of the file, lists the **exceptions**: names (`CORRAL_RUNS_ON`, `*_VERSION`) set on the forge itself, never sent nor deleted.
 
-**Vault and forge** (*vault-drift* plugin 5.0; Vault screen, next to Publish, or home) shows one repository at a time, chosen in a list: one line per key, its state at each place.
+**Vault and forge** (*vault-drift* plugin 6.0, which *Vault template* is now part of; Vault screen, next to Publish, or home) opens on every repository: what the vault lacks, per environment. A repository opened there has one line per key: its value in the vault, its state at each place of the forge. The release flow makes the same reading, so what is in place there is never asked before a release; a vault that stays closed stops it, and is never taken for an empty one.
+
+- **Complete the template** reads `ENVIRONMENT.md` and `ci/ci.yml`, adds the keys they ask for, gives them a place and declares them in the vault, to fill.
+- **Fill** takes a typed value, or copies the one of the same key elsewhere; **Copy into the selection** does it for several lines. **Can stay empty** stops asking for a key.
 
 - **Bring to the template** sends what is missing or different, sends the secrets again (a forge does not let them be compared), then deletes what is out of place or not in the template. One confirmation names everything, and says which values are nowhere else.
 - **Rebuild everything** deletes everything but the exceptions, then sends it again from the vault. The name of the repository is typed first.
