@@ -102,6 +102,7 @@ On GitHub, a key of the vault that no workflow names is not sent, and Publish sa
 
 - **Complete the template** reads `ENVIRONMENT.md` and `ci/ci.yml`, adds the keys they ask for, gives them a place and declares them in the vault, to fill.
 - **Fill** takes a typed value, or copies the one of the same key elsewhere; **Copy into the selection** does it for several lines. **Can stay empty** stops asking for a key.
+- **Undefined on purpose**: a key can have no value in one environment, by choice. The dash of its cell in the Vault screen says so (or `corral vault undefined KEY --env prod`); it is kept in the vault, and neither *Vault and forge*, nor Publish, nor a release asks for it any more. A copy the forge still has there is then out of place. A value given later takes the mark away.
 
 - **Bring to the template** sends what is missing or different, sends the secrets again (a forge does not let them be compared), then deletes what is out of place or not in the template. One confirmation names everything, and says which values are nowhere else.
 - **Rebuild everything** deletes everything but the exceptions, then sends it again from the vault. The name of the repository is typed first.

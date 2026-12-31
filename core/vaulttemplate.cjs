@@ -66,28 +66,31 @@ function keptBy(t, key) {
 /**
  * The places of one key: [{ level, environment, env, value, state }]. values: { env: value }, those the vault has. state
  * is '' when there is a value to put there; otherwise `empty` (the vault has none), or `choose` (one place, several values
- * and no `from`).
+ * and no `from`). none: the environments left undefined on purpose in the vault; a place that waits for one of them is no
+ * place at all, so nothing is asked there, and a copy the forge still has is out of place.
  */
-function placesOf(e, values, { org = false } = {}) {
+function placesOf(e, values, { org = false, none = [] } = {}) {
   const forge = environments.onForge(), out = [], mine = Object.keys(forge).filter(x => e.envs.includes(x) && values[x] !== undefined);
   let place = e.place, one = { state: '' };
+  const off = x => none.includes(x) && values[x] === undefined, wanted = Object.keys(forge).filter(x => e.envs.includes(x));
   if (place === 'organization' && !org) place = 'repository';
   if (!PLACES.includes(place) || place === 'vault') return out;
   if (e.from) one = values[e.from] === undefined ? { state: 'empty', env: e.from } : { env: e.from, value: values[e.from], state: '' };
   else if (new Set(mine.map(x => values[x])).size > 1) one = { state: 'choose', env: '' };
   else one = mine.length ? { env: mine.at(-1), value: values[mine.at(-1)], state: '' } : { state: 'empty', env: '' };
-  if (place !== 'environment') out.push({ level: place === 'organization' ? 'organization' : 'repository', environment: '', ...one });
-  if (['environment', 'both'].includes(place)) for (const env of Object.keys(forge)) if (e.envs.includes(env)) out.push({ level: 'environment', environment: forge[env], env, value: values[env], state: values[env] === undefined ? 'empty' : '' });
-  if (e.dependabot && e.secret) out.push({ level: 'dependabot', environment: '', ...one });
+  const nowhere = one.state === 'empty' && (e.from ? off(e.from) : wanted.length > 0 && wanted.every(off));
+  if (place !== 'environment' && !nowhere) out.push({ level: place === 'organization' ? 'organization' : 'repository', environment: '', ...one });
+  if (['environment', 'both'].includes(place)) for (const env of Object.keys(forge)) if (e.envs.includes(env) && !off(env)) out.push({ level: 'environment', environment: forge[env], env, value: values[env], state: values[env] === undefined ? 'empty' : '' });
+  if (e.dependabot && e.secret && !nowhere) out.push({ level: 'dependabot', environment: '', ...one });
   return out;
 }
 const valuesOf = (key, byEnv) => Object.fromEntries(Object.entries(byEnv).map(([env, rows]) => [env, rows.find(r => r.key === key)?.value]).filter(([, v]) => v !== undefined && v !== ''));
 
 /** What publishing `env` sends, in the shape of vaultplan.plan: this is what Publish follows. rows: { env: resolved entries }. */
-function plan({ template, repo, rows, env, org = false }) {
+function plan({ template, repo, rows, env, org = false, none = {} }) {
   const entries = [], missing = [], conflicts = [], held = [];
   for (const e of expected(template, repo)) {
-    const values = valuesOf(e.key, rows), places = placesOf(e, values, { org }), kind = e.secret ? 'secret' : 'variable';
+    const values = valuesOf(e.key, rows), places = placesOf(e, values, { org, none: none[e.key] }), kind = e.secret ? 'secret' : 'variable';
     const base = { key: e.key, secret: e.secret, origin: e.scope === 'shared' ? 'shared' : 'repo', referenced: true, why: 'the template' };
     const dep = places.find(p => p.level === 'dependabot' && !p.state), one = places.find(p => ['repository', 'organization'].includes(p.level));
     for (const p of places.filter(x => x.level !== 'dependabot')) {
@@ -109,13 +112,13 @@ const at = x => [x.level, x.environment || ''].join(':');
  *   updated }] }. The states of a cell: ok, different (a variable), missing, empty (no value in the vault; `there` when the forge
  * has one), choose, extra (not at a place of this key, or a key the template does not name), kept (an exception).
  */
-function review({ template, repo, rows, found = [], org = false }) {
+function review({ template, repo, rows, found = [], org = false, none = {} }) {
   const out = [], seen = new Set();
   const id = f => [f.key, f.kind, at(f)].join('|');
   const inVault = key => Object.values(rows).some(list => list.some(r => r.key === key && r.value !== undefined && r.value !== ''));
   for (const e of expected(template, repo)) {
     const kind = e.secret ? 'secret' : 'variable', cells = [];
-    for (const p of placesOf(e, valuesOf(e.key, rows), { org })) {
+    for (const p of placesOf(e, valuesOf(e.key, rows), { org, none: none[e.key] })) {
       const here = found.find(f => f.key === e.key && f.kind === (p.level === 'dependabot' ? 'secret' : kind) && at(f) === at(p));
       if (here) seen.add(id(here));
       const state = p.state === 'choose' ? 'choose' : p.state === 'empty' ? 'empty' : !here ? 'missing' : kind === 'variable' && String(here.value ?? '') !== String(p.value) ? 'different' : 'ok';

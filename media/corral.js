@@ -730,14 +730,17 @@
     const entries = all ? inv.flatMap(x => x.keys.map(k => ({ ...k, scope: x.scope }))) : (inv.find(x => x.scope === S.vaultScope)?.keys || []).map(k => ({ ...k, scope: S.vaultScope }));
     const scopeName = sc => (sc === 'shared' ? t('vault.shared') : sc);
     const removeIn = (k, e) => btn('', () => { delete S.revealed[k.scope + '|' + k.key + '|' + e]; post('vault:unset', { scope: k.scope, key: k.key, env: e }); }, { icon: 'trash', kind: 'quiet', small: true, title: T('Delete in ', 'Supprimer en ') + e + T(' only', ' seulement') });
+    const mark = (k, e, on) => btn('', () => post('vault:undefined', { scope: k.scope, key: k.key, env: e, on }), { icon: on ? 'minus' : 'refresh', kind: 'quiet', small: true, title: on ? T('Leave undefined in ', 'Laisser indéfinie en ') + e + T(', on purpose: nobody asks for it any more', ', volontairement : plus personne ne la demande') : T('Expect a value again in ', 'Attendre de nouveau une valeur en ') + e });
     const cell = (k, e) => {
       const has = k.envs.includes(e);
       const id = k.scope + '|' + k.key + '|' + e;
       const shown = S.revealed[id];
       if (!has && (k.pending || []).includes(e)) return h('td', { class: 'v-env todo', 'data-label': e },
         h('div', { class: 'v-val' }, h('button', { class: 'tag action warn', onclick: () => post('vault:set', { scope: k.scope, key: k.key, env: e, plain: !k.secret }), title: k.note || T('Fill in', 'Remplir') }, T('to fill', 'à remplir')),
-          h('span', { class: 'v-tools' }, k.url ? btn('', () => post('open:url', { url: k.url }), { icon: 'external', kind: 'quiet', small: true, title: (k.note ? k.note + ' · ' : '') + T('Where to find it', 'Où la trouver') }) : null, removeIn(k, e))));
-      if (!has) return h('td', { class: 'v-env none', 'data-label': e }, h('span', { class: 'faint' }, '·'));
+          h('span', { class: 'v-tools' }, k.url ? btn('', () => post('open:url', { url: k.url }), { icon: 'external', kind: 'quiet', small: true, title: (k.note ? k.note + ' · ' : '') + T('Where to find it', 'Où la trouver') }) : null, mark(k, e, true), removeIn(k, e))));
+      if (!has && (k.none || []).includes(e)) return h('td', { class: 'v-env', 'data-label': e },
+        h('div', { class: 'v-val' }, h('button', { class: 'tag action', onclick: () => post('vault:set', { scope: k.scope, key: k.key, env: e, plain: !k.secret }), title: T('No value, on purpose. Click to give one.', 'Sans valeur, volontairement. Cliquez pour en donner une.') }, T('undefined', 'indéfinie')), h('span', { class: 'v-tools' }, mark(k, e, false))));
+      if (!has) return h('td', { class: 'v-env none', 'data-label': e }, h('div', { class: 'v-val' }, h('span', { class: 'faint v-text' }, '·'), h('span', { class: 'v-tools' }, mark(k, e, true))));
       return h('td', { class: 'v-env', 'data-label': e },
         h('div', { class: 'v-val' }, h('span', { class: 'mono v-text' }, shown !== undefined ? shown : '••••••'),
           h('span', { class: 'v-tools' },

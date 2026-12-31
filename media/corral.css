@@ -600,6 +600,7 @@ ol.guide { margin: 0; padding-left: 20px; display: grid; gap: 3px; color: var(--
 .v-text { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; min-width: 6ch; flex: 1 1 auto; padding-top: 3px; }
 .v-tools { display: inline-flex; gap: 2px; flex: none; }
 .v-env.none { color: var(--faint); }
+@media (hover: hover) { .v-env.none .v-tools { opacity: 0; } .v-table tr:hover .v-env.none .v-tools, .v-env.none .v-tools:focus-within { opacity: 1; } }
 .v-act { width: 1%; white-space: nowrap; text-align: right; }
 .v-table .tag { white-space: nowrap; }
 .v-env { min-width: 128px; }

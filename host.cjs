@@ -1226,6 +1226,18 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
         await push(false);
         return { set: r.set, pending: r.pending, kept: r.kept, copied: r.copied.map(c => ({ scope: c.scope, key: c.key, env: c.env, from: c.from })), missing: r.missing };
       },
+      // no value on purpose: written in the vault, for every screen and plugin; on false, a value is expected again
+      vaultUndefine: async ({ entries, on }) => {
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 500).map(e => ({ scope: String(e.scope || ''), key: String(e.key || ''), env: String(e.env || ''), secret: e.secret === undefined ? undefined : !!e.secret, note: e.note ? String(e.note) : '', url: e.url ? String(e.url) : '' }));
+        const r = vaultfile.markNone(await unlock(), list, on !== false);
+        if (!r.changed.length) return { changed: [], kept: r.kept };
+        const lines = r.changed.map(x => x.scope + ' · ' + x.key + ' · ' + x.env);
+        if (!await confirm(on === false ? t('Expect a value again?', 'Attendre de nouveau une valeur ?') : t('Leave without a value, on purpose?', 'Laisser sans valeur, volontairement ?'), lines.slice(0, 14).join('\n') + (lines.length > 14 ? '\n…' : '') + (on === false ? '' : t('\n\nNobody asks for it any more there: neither Vault and forge, nor a release. Written in the vault; a value given later takes this mark away.', '\n\nPlus personne ne la demande à cet endroit : ni Coffre et forge, ni une release. Écrit dans le coffre ; une valeur donnée plus tard retire cette marque.')), t('Write', 'Écrire'))) return { changed: [], kept: r.kept, refused: true };
+        await saveVault(r.payload);
+        await record?.('Vault: ' + lines.join(', ') + (on === false ? ' expected again' : ' left undefined') + ' (' + plugin.id + ')');
+        await push(false);
+        return { changed: r.changed, kept: r.kept };
+      },
       vaultKeys: async ({ repo }) => { starter.assertName(repo); const payload = await unlock(); const keys = {}; for (const e of environments.ids()) for (const r of vaultfile.resolve(payload, repo, e)) (keys[r.key] ||= { secret: !!r.secret, envs: [] }).envs.push(e); return keys; },
       // the map of the ecosystem (repos.deps.txt checked against repos.txt): nodes, waves, links, forge addresses
       ecosystem: async () => {
@@ -2749,7 +2761,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       const shared = scope === 'shared' ? [] : (envs ? r.removed : environments.ids()).filter(e => vaultfile.get(r.payload, 'shared', key, e) !== undefined);
       const detail = [
         r.gone ? (envs ? t('This is its last environment: the key itself goes.', 'C’est son dernier environnement : la clé elle-même disparaît.') : t('The key goes entirely, with its values in every environment.', 'La clé disparaît entièrement, avec ses valeurs dans tous les environnements.'))
-          : [left?.envs.length ? t('Kept in: ', 'Gardée en : ') + left.envs.join(', ') : '', left?.pending?.length ? t('Still to fill in: ', 'Toujours à remplir en : ') + left.pending.join(', ') : ''].filter(Boolean).join('\n'),
+          : [left?.envs.length ? t('Kept in: ', 'Gardée en : ') + left.envs.join(', ') : '', left?.pending?.length ? t('Still to fill in: ', 'Toujours à remplir en : ') + left.pending.join(', ') : '', left?.none?.length ? t('Undefined on purpose in: ', 'Indéfinie volontairement en : ') + left.none.join(', ') : ''].filter(Boolean).join('\n'),
         shared.length ? t('The shared value then applies in: ', 'La valeur partagée s’applique alors en : ') + shared.join(', ') : '',
         t('The vault only: what is already published on the forge stays there. A backup of the vault is kept in .corral/out/backups/vault.', 'Dans le coffre seulement : ce qui est déjà publié sur la forge y reste. Une sauvegarde du coffre est gardée dans .corral/out/backups/vault.'),
       ].filter(Boolean).join('\n\n');
@@ -2757,6 +2769,20 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       await saveVault(r.payload);
       out(t('Removed: ', 'Retiré : ') + key + ' · ' + scope + ' · ' + where, 'ok');
       await record?.('Vault: removed ' + key + ' from ' + scope + ' (' + (envs ? r.removed.join(', ') : 'every environment') + ')');
+      await push(false);
+    },
+    /** No value on purpose, in one or several environments (--off: expected again). Reversible: nothing to confirm. */
+    async vaultUndefined(a, { out }) {
+      const scope = scopeOf(a) || 'shared', key = a._[0];
+      const envs = await envsOf(a.flags.env, key + ' · ' + scope);
+      if (!envs.length) return out(t('Cancelled.', 'Annulé.'), 'dim');
+      const r = vaultfile.markNone(await unlock(), envs.map(env => ({ scope, key, env })), !a.flags.off);
+      if (r.kept.length) out(key + t(' has a value in ', ' a une valeur en ') + r.kept.map(x => x.env).join(', ') + t(': delete it first', ' : supprimez-la d’abord'), 'warn');
+      if (!r.changed.length) return out(t('Nothing changed.', 'Rien n’a changé.'), 'dim');
+      await saveVault(r.payload);
+      const where = r.changed.map(x => x.env).join(', ');
+      out(key + ' · ' + scope + ' · ' + where + (a.flags.off ? t(': a value is expected again', ' : une valeur est de nouveau attendue') : t(': left undefined, nobody asks for it any more', ' : indéfinie, plus personne ne la demande')), 'ok');
+      await record?.('Vault: ' + key + ' in ' + scope + ' (' + where + ') ' + (a.flags.off ? 'expected again' : 'left undefined'));
       await push(false);
     },
     async vaultGet(a, { out }) {
@@ -3185,7 +3211,8 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     const places = await vaultPlaces(), pins = { ...places.shared, ...places.repos[repo] };
     // the organization is asked to the forge only when a key is meant for it
     const reach = Object.values(pins).some(p => p.place === 'organization') ? await orgReach(repo) : { allowed: false };
-    return { ...vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env, kind, pins, org: reach.allowed }), kind, pins, org: reach, sure: vaultplan.namesAll(workflows) };
+    const p = vaultplan.plan({ rows: vaultfile.resolve(payload, repo, env), others, refs: vaultplan.refsOf({ workflows, dependabot }), env, kind, pins, org: reach.allowed }), none = vaultfile.noneOf(payload, repo);
+    return { ...p, missing: p.missing.filter(m => !none[m.key]?.includes(env)), kind, pins, org: reach, sure: vaultplan.namesAll(workflows) };
   }
   const templateFile = () => path.join(needStarter().starter, vaulttemplate.FILE);
   /** The template of the vault with what it governs of a repository, or null when it gives no place: { template, repo, rows, org, reach, kind }. */
@@ -3194,7 +3221,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
     if (!vaulttemplate.governs(template)) return null;
     const kind = await gitFor(repoDir(repo)).forge().catch(() => 'github');
     const reach = vaulttemplate.expected(template, repo).some(e => e.place === 'organization') ? await orgReach(repo) : { allowed: false };
-    return { template, repo, rows: Object.fromEntries(environments.ids().map(e => [e, vaultfile.resolve(payload, repo, e)])), org: !!reach.allowed, reach, kind };
+    return { template, repo, rows: Object.fromEntries(environments.ids().map(e => [e, vaultfile.resolve(payload, repo, e)])), none: vaultfile.noneOf(payload, repo), org: !!reach.allowed, reach, kind };
   }
   /** Changes the template: what is not touched keeps its order; the result is checked before it is written. */
   async function editTemplate(change) {
@@ -3974,6 +4001,7 @@ function createHost(context, { engine, ghPath, gitPath, onSelectRepo, openPanel,
       case 'vault:lock': await act(api.vaultLock); break;
       case 'vault:init': await act(api.vaultInit); break;
       case 'vault:set': await act(api.vaultSet, A(m.key, { ...(m.scope === 'shared' ? { shared: true } : { repo: m.scope }), env: m.env || 'all', ...(m.plain ? { plain: true } : {}) })); break;
+      case 'vault:undefined': await act(api.vaultUndefined, A(m.key, { env: m.env, ...(m.scope === 'shared' ? { shared: true } : { repo: m.scope }), ...(m.on === false ? { off: true } : {}) })); break;
       case 'vault:unset': await act(api.vaultUnset, A(m.key, { ...(m.scope === 'shared' ? { shared: true } : { repo: m.scope }), ...(m.env ? { env: m.env } : {}) })); break;
       case 'vault:reveal': await act(async () => {
         const value = vaultfile.get(await unlock(), m.scope, m.key, m.env);
