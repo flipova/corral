@@ -55,6 +55,17 @@ runs:
       run: |
         set -euo pipefail
         [ -f supabase/config.toml ] || { echo "::error::supabase/config.toml not found: run this in a repository that has a Supabase project"; exit 1; }
+        # A job cancelled halfway leaves its stack on the runner, and its ports fail every job after it. Removed only on a
+        # runner of Corral with a Docker of its own, where nothing else runs: never the stack of a developer's computer.
+        if [ "${CORRAL_ENV_STORE:-}" = /corral-ci/env ] && [ "$(ls -d /runner/[0-9]* 2>/dev/null | wc -l)" = 1 ]; then
+          port=$(sed -n '/^\[db\]/,/^\[/s/^port *= *\([0-9][0-9]*\).*/\1/p' supabase/config.toml | head -n 1)
+          left=$({ docker ps -aq --filter "publish=${port:-54322}"; docker ps -aq --filter label=com.supabase.cli.project; } | sort -u)
+          if [ -n "$left" ]; then
+            echo "left by an earlier job, removed:"; docker ps -a --format '{{.Names}} ({{.Status}})' --filter label=com.supabase.cli.project
+            # shellcheck disable=SC2086
+            docker rm -f $left >/dev/null || true
+          fi
+        fi
         npx --yes "supabase@$SB_VERSION" start -x "$SB_EXCLUDE"
     - name: Keep the images for the next runs
       if: inputs.cache-images == 'true' && runner.environment == 'github-hosted' && steps.images.outputs.cache-hit != 'true'
