@@ -115,11 +115,34 @@ test('a key kept for the organization goes there on a paid plan, and its reposit
   assert.deepEqual([...b.held].sort(), ['organization:INSTALL_TOKEN', 'qa:DEPLOY_TOKEN'], said + '\n' + b.calls.join('\n'));
 });
 
+test('undefined on purpose, per environment: kept in the vault, asked by nobody, taken away by a value', async t => {
+  const b = await bench(t), file = path.join(b.st, 'corral.vault'), read = () => vaultfile.read(file, process.env.CORRAL_VAULT_KEY), entry = async () => (await read()).repos.api.CODE;
+  await vaultfile.write(file, process.env.CORRAL_VAULT_KEY, vaultfile.declareEntries(vaultfile.setEntry(await read(), 'api', 'CODE', ['staging'], 'v', false), [{ scope: 'api', key: 'CODE', envs: ['prod'] }]).payload); await b.refresh();
+  b.asked.length = 0; await b.say('vault undefined CODE --repo api --env prod,staging'); assert.equal(b.asked.length, 0); assert.deepEqual(await entry(), { secret: false, staging: 'v', none: ['prod'] }, 'a value already there is left');
+  const inv = vaultfile.inventory(await read()).find(s => s.scope === 'api').keys.find(k => k.key === 'CODE'); assert.deepEqual([inv.envs, inv.none, inv.pending], [['staging'], ['prod'], undefined]);
+  assert.equal(vaultfile.declareEntries(await read(), [{ scope: 'api', key: 'CODE', envs: ['prod'] }]).added.length, 0, 'a template does not ask for it again');
+  assert.deepEqual(vaultfile.mergePayload(vaultfile.empty(), await read()).payload.repos.api.CODE.none, ['prod'], 'carried with the vault');
+  await b.say('vault undefined CODE --repo api --env prod --off'); assert.deepEqual((await entry()).pending, ['prod']);
+  await b.say('vault undefined CODE --repo api --env prod'); let p = vaultfile.unsetEntry(await read(), 'api', 'CODE', 'staging'); assert.equal(p.gone, false, 'the mark keeps the key');
+  p = vaultfile.setEntry(p.payload, 'api', 'CODE', ['prod'], 'x'); assert.deepEqual(p.repos.api.CODE, { secret: false, prod: 'x' });
+});
+
+test('undefined on purpose: no place on the forge, nothing missing, and a copy left there is out of place', () => {
+  const vt = require('../core/vaulttemplate.cjs'), template = { shared: {}, keep: null, repos: { api: { CODE: { envs: ['staging', 'prod'], place: 'both', from: 'staging' }, ONE: { envs: ['staging', 'prod'], place: 'repository' } } } };
+  const at = (none, rows = { staging: [], prod: [] }, found = []) => vt.review({ template, repo: 'api', rows, found, none }).map(r => [r.key, ...r.cells.map(c => (c.environment || c.level) + ':' + c.state)]);
+  assert.deepEqual(at({}), [['CODE', 'repository:empty', 'staging:empty', 'production:empty'], ['ONE', 'repository:empty']]);
+  assert.deepEqual(at({ CODE: ['prod'], ONE: ['prod'] }), [['CODE', 'repository:empty', 'staging:empty'], ['ONE', 'repository:empty']], 'staging is still expected');
+  assert.deepEqual(at({ CODE: ['staging', 'prod'], ONE: ['staging', 'prod'] }), [['CODE'], ['ONE']]);
+  assert.deepEqual(at({ CODE: ['prod'], ONE: ['staging', 'prod'] }, { staging: [{ key: 'CODE', value: 'v' }], prod: [] }, [{ key: 'CODE', kind: 'variable', level: 'environment', environment: 'production', value: 'old' }])[0], ['CODE', 'repository:missing', 'staging:missing', 'production:extra']);
+  assert.deepEqual(vt.plan({ template, repo: 'api', rows: { staging: [], prod: [] }, env: 'prod', none: { CODE: ['prod', 'staging'] } }).missing.map(m => m.key), ['ONE']);
+});
+
 test('a key deleted in one environment keeps the others, and says what is left; the whole key only when asked', async t => {
   const b = await bench(t), file = path.join(b.st, 'corral.vault'), read = () => vaultfile.read(file, process.env.CORRAL_VAULT_KEY);
-  let payload = vaultfile.setEntry(await read(), 'api', 'ONE', ['staging', 'prod'], 'v', true); payload = vaultfile.setEntry(payload, 'shared', 'ONE', ['staging'], 's', true); await vaultfile.write(file, process.env.CORRAL_VAULT_KEY, payload); await b.refresh();
+  let payload = vaultfile.setEntry(await read(), 'api', 'ONE', ['staging', 'prod'], 'v', true); payload = vaultfile.setEntry(payload, 'shared', 'ONE', ['staging'], 's', true); payload = vaultfile.setEntry(payload, 'api', 'TWO', ['dev', 'staging', 'prod'], 'v', true); await vaultfile.write(file, process.env.CORRAL_VAULT_KEY, payload); await b.refresh();
   b.asked.length = 0; await b.say('vault unset ONE --repo api --env staging');
   assert.match(b.asked[0].join(' '), /ONE \(api, staging\)/); assert.match(b.asked[0].join(' '), /prod[\s\S]*staging/, 'what is left, then the shared value that applies'); assert.deepEqual((await read()).repos.api.ONE, { secret: true, prod: 'v' });
   b.asked.length = 0; await b.say('vault unset ONE --repo api --env staging'); assert.equal(b.asked.length, 0, 'nothing there: nothing asked');
+  await b.say('vault unset TWO --repo api --env dev,prod'); assert.deepEqual((await read()).repos.api.TWO, { secret: true, staging: 'v' }, 'several at once');
   await b.say('vault unset ONE --repo api --env prod'); assert.equal((await read()).repos.api?.ONE, undefined); assert.equal((await read()).shared.ONE.staging, 's', 'the shared key is another one');
 });

@@ -254,7 +254,8 @@ The same `corral` interpreter works in the **Terminal** screen, in the dock at t
 | `corral vault list` | Same as `corral vault`. | vault |
 | `corral vault init` | Create the vault (the passphrase is asked twice). | vault |
 | `corral vault set <KEY> [--env <env>[,<env>…] \| all] [--repo <name> \| --shared] [--plain]` | Set a key; its value is asked, hidden (never on the command line). Without --env, the environments are asked. | vault |
-| `corral vault unset <KEY> [--env <env>] [--repo <name> \| --shared]` | Remove a key (one environment, several with commas, or all). | vault |
+| `corral vault undefined <KEY> --env <env>[,<env>…] [--repo <name> \| --shared] [--off]` | Leave a key without a value on purpose in an environment: nobody asks for it any more (--off: expected again). | vault |
+| `corral vault unset <KEY> [--env <env>[,<env>…]] [--repo <name> \| --shared]` | Remove a key (one environment, several with commas, or all). | vault |
 | `corral vault get <KEY> [--env <env>] [--repo <name> \| --shared] [--reveal]` | Read one key (masked unless --reveal). | vault |
 | `corral vault resolve [--env <env>] --repo <name>` | What a repository sees in an environment, and where each value comes from. | vault |
 | `corral vault import <file> [--env <env>[,<env>…] \| all] [--repo <name> \| --shared] [--keep]` | Import a .env file into the vault, in one or several environments (asked without --env). --keep: a value already there stays. The Vault screen also chooses key by key. | vault |

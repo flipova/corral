@@ -5,10 +5,11 @@
  *   envelope (JSON)  { v: 1, alg: 'aes-256-gcm', kdf: 'scrypt', salt, iv, tag, data }   (base64 fields)
  *   payload          { v: 2, shared: { KEY: entry }, repos: { <repo>: { KEY: entry } } }
  *   entry            { secret: boolean, dev?: string, staging?: string, prod?: string (core/environments.cjs), value?: string,
- *                      pending?: env[], note?: string, url?: string }
+ *                      pending?: env[], none?: env[], note?: string, url?: string }
  *
  * `pending` lists the environments where the key is expected but has no value yet (declared from a template, see
  * declareEntries): never resolved, never published, shown as "to fill" with `note` and `url` (where to find it).
+ * `none` lists those left without a value on purpose (markNone): never asked for, shown as "undefined".
  *
  * A repository's own entry always wins over a shared one. `value` (an older form) applies to every environment.
  * The passphrase comes from CORRAL_VAULT_KEY, then ~/.corral/key, then the caller (a hidden prompt). Values are never
@@ -23,7 +24,9 @@ const { writeAtomic } = require('./starter.cjs');
 
 const scrypt = promisify(crypto.scrypt);
 const environments = require('./environments.cjs');
-const RESERVED = new Set(['secret', 'value', 'pending', 'note', 'url']);
+const RESERVED = new Set(['secret', 'value', 'pending', 'none', 'note', 'url']);
+/** Takes environments off one of the lists of an entry (pending, none). */
+const dropFrom = (entry, list, envs) => { if (Array.isArray(entry[list])) { entry[list] = entry[list].filter(e => !envs.includes(e)); if (!entry[list].length) delete entry[list]; } };
 const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const BACKUPS = 10;
 
@@ -133,7 +136,7 @@ function setEntry(payload, scope, key, envs, value, secret) {
   const entry = b[key] || { secret: secret ?? true };
   if (typeof entry.value === 'string') { for (const e of environments.ids()) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
   for (const e of envs) entry[e] = value;
-  if (Array.isArray(entry.pending)) { entry.pending = entry.pending.filter(e => !envs.includes(e)); if (!entry.pending.length) delete entry.pending; }
+  dropFrom(entry, 'pending', envs); dropFrom(entry, 'none', envs);
   if (typeof secret === 'boolean') entry.secret = secret;
   b[key] = entry;
   return next;
@@ -141,7 +144,7 @@ function setEntry(payload, scope, key, envs, value, secret) {
 
 /**
  * Declares keys to fill, from a template: for each { scope, key, envs, secret, note, url }, the environments that have
- * no value yet become `pending`. A value already there is never touched; the secret flag is only set on a new entry;
+ * no value yet become `pending`, but those left undefined on purpose (`none`). A value already there is never touched; the secret flag is only set on a new entry;
  * note and url are written when given. Returns { payload, added: [{ scope, key, envs }] }.
  */
 function declareEntries(payload, list) {
@@ -154,7 +157,7 @@ function declareEntries(payload, list) {
     const b = bucket(next, d.scope, true);
     const fresh = !b[d.key];
     const entry = b[d.key] || { secret: d.secret ?? true };
-    const missing = envs.filter(e => valueOf(entry, e) === undefined && !(entry.pending || []).includes(e));
+    const missing = envs.filter(e => valueOf(entry, e) === undefined && !(entry.pending || []).includes(e) && !(entry.none || []).includes(e));
     if (missing.length) { entry.pending = [...new Set([...(entry.pending || []), ...missing])].sort((x, y) => environments.ids().indexOf(x) - environments.ids().indexOf(y)); added.push({ scope: d.scope, key: d.key, envs: missing }); }
     if (typeof d.note === 'string' && d.note) entry.note = d.note.slice(0, 300);
     if (typeof d.url === 'string' && /^https:\/\//.test(d.url)) entry.url = d.url;
@@ -245,16 +248,43 @@ function unsetEntry(payload, scope, key, envs) {
     const list = [...new Set([].concat(envs))]; list.forEach(assertEnv);
     if (typeof entry.value === 'string') { for (const e of environments.ids()) if (entry[e] === undefined) entry[e] = entry.value; delete entry.value; }
     for (const e of list) {
-      if (typeof entry[e] !== 'string' && !entry.pending?.includes(e)) continue;
+      if (typeof entry[e] !== 'string' && !entry.pending?.includes(e) && !entry.none?.includes(e)) continue;
       delete entry[e]; removed.push(e);
-      if (entry.pending) { entry.pending = entry.pending.filter(x => x !== e); if (!entry.pending.length) delete entry.pending; }
+      dropFrom(entry, 'pending', [e]); dropFrom(entry, 'none', [e]);
     }
     if (!removed.length) return { payload: next, changed: false, removed, gone: false };
   }
-  const gone = !envs?.length || !entry.pending?.length && !Object.keys(entry).some(e => !RESERVED.has(e) && typeof entry[e] === 'string');
+  const gone = !envs?.length || !entry.pending?.length && !entry.none?.length && !Object.keys(entry).some(e => !RESERVED.has(e) && typeof entry[e] === 'string');
   if (gone) delete b[key];
   if (scope !== 'shared' && !Object.keys(b).length) delete next.repos[scope];
   return { payload: next, changed: true, removed, gone };
+}
+
+/**
+ * Leaves keys undefined on purpose: { scope, key, env, secret, note, url } each. Nobody asks for a value there any more
+ * (the screens, Publish, the plugins, a release). It says that there is none, so a value already there is left as it is
+ * (`kept`), and a value given later takes the mark away. on false: a value is expected again, to fill.
+ * Returns { payload, changed: [{ scope, key, env }], kept }.
+ */
+function markNone(payload, list, on = true) {
+  const next = structuredClone(normalize(payload)), changed = [], kept = [], order = l => [...new Set(l)].sort((x, y) => environments.ids().indexOf(x) - environments.ids().indexOf(y));
+  for (const d of list || []) {
+    assertKey(d.key); assertEnv(d.env); if (d.scope !== 'shared') assertScope(d.scope);
+    const ref = { scope: d.scope, key: d.key, env: d.env }, had = bucket(next, d.scope, false)?.[d.key], is = !!had?.none?.includes(d.env);
+    if (valueOf(had, d.env) !== undefined) { kept.push(ref); continue; }
+    if (is === on) continue;
+    const entry = had || (bucket(next, d.scope, true)[d.key] = { secret: d.secret ?? true, ...(d.note ? { note: String(d.note).slice(0, 300) } : {}), ...(/^https:\/\//.test(d.url || '') ? { url: d.url } : {}) });
+    dropFrom(entry, on ? 'pending' : 'none', [d.env]);
+    const into = on ? 'none' : 'pending'; entry[into] = order([...(entry[into] || []), d.env]);
+    changed.push(ref);
+  }
+  return { payload: next, changed, kept };
+}
+/** What a repository leaves undefined on purpose, in the shared scope or in its own: { KEY: [environments] }. */
+function noneOf(payload, repo) {
+  const p = normalize(payload), out = {};
+  for (const entries of [p.shared, p.repos[repo]]) for (const [key, entry] of Object.entries(entries || {})) if (entry?.none?.length) out[key] = [...new Set([...(out[key] || []), ...entry.none])];
+  return out;
 }
 
 function setSecret(payload, scope, key, secret) {
@@ -275,6 +305,7 @@ function inventory(payload) {
       key, secret: entry?.secret !== false,
       envs: environments.ids().filter(e => valueOf(entry, e) !== undefined),
       ...(entry?.pending?.length ? { pending: entry.pending.filter(e => environments.ids().includes(e) && valueOf(entry, e) === undefined) } : {}),
+      ...(entry?.none?.length ? { none: entry.none.filter(e => environments.ids().includes(e) && valueOf(entry, e) === undefined) } : {}),
       ...(entry?.note ? { note: entry.note } : {}),
       ...(entry?.url ? { url: entry.url } : {}),
     })),
@@ -340,7 +371,7 @@ function environmentDoc(payload, repo) {
   const rows = new Map();
   for (const [origin, entries] of [['shared', p.shared], ['this repo', p.repos[repo]]])
     for (const [key, entry] of Object.entries(entries || {}))
-      rows.set(key, { origin, envs: environments.ids().filter(e => valueOf(entry, e) !== undefined || (entry.pending || []).includes(e)), secret: entry.secret !== false });
+      rows.set(key, { origin, envs: environments.ids().filter(e => valueOf(entry, e) !== undefined || (entry.pending || []).includes(e) || (entry.none || []).includes(e)), secret: entry.secret !== false });
   const lines = [
     '# Environment', '',
     'The values live in the encrypted Corral vault (`corral.vault`), never in this repository.',
@@ -397,7 +428,10 @@ function mergePayload(base, incoming, mode = 'keep') {
         else kept++;
       }
       if (typeof mine.value === 'string') { for (const e of environments.ids()) if (mine[e] === undefined) mine[e] = mine.value; delete mine.value; }
-      const pend = [...new Set([...(mine.pending || []), ...(entry.pending || [])])].filter(e => environments.ids().includes(e) && valueOf(mine, e) === undefined);
+      const open = list => [...new Set(list)].filter(e => environments.ids().includes(e) && valueOf(mine, e) === undefined);
+      const none = open([...(mine.none || []), ...(entry.none || []).filter(e => mode === 'theirs' || !(mine.pending || []).includes(e))]);
+      if (none.length) mine.none = none; else delete mine.none;
+      const pend = open([...(mine.pending || []), ...(entry.pending || [])]).filter(e => !none.includes(e));
       if (pend.length) mine.pending = pend; else delete mine.pending;
       if (entry.note && !mine.note) mine.note = entry.note;
       if (entry.url && !mine.url) mine.url = entry.url;
@@ -410,5 +444,5 @@ function mergePayload(base, incoming, mode = 'keep') {
 module.exports = {
   TRANSPORT, exportSealed, importSealed, mergePayload,
   get ENVS() { return environments.ids(); }, KEY, seal, unseal, empty, normalize, read, write, backup, keyFile, knownPassphrase, writeKeyFile, removeKeyFile,
-  setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, setSecret, inventory, resolve, get, importDotenv, envsOfFile, exportLines, dotenvLines, environmentDoc, looksSecret,
+  setEntry, declareEntries, fillEntries, compareEntries, updateEntries, unsetEntry, markNone, noneOf, setSecret, inventory, resolve, get, importDotenv, envsOfFile, exportLines, dotenvLines, environmentDoc, looksSecret,
 };
