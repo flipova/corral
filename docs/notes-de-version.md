@@ -6,6 +6,7 @@ The versions between two sections below only hold fixes; the [releases on GitHub
 
 ## Since 4.3.0
 
+- **The PDF of the documentation cuts nothing any more**: the words of a diagram fit their boxes (they were measured in one font and drawn in another), and a long command no longer makes the whole document print smaller. A diagram keeps the colors of the brand and stays on one page.
 - **A graph follows what runs**: a plugin can mark each card (green check, running, waiting, failed) and have its view brought up to date by itself while it is open (`state`, `next`). A graph opened from a form now keeps receiving what the command goes on to show; it stayed on its first look.
 - **A key can be left undefined on purpose, per environment** (the dash of its cell, or `corral vault undefined KEY --env prod`): nobody asks for it any more, neither *Vault and forge* nor a release. For plugins: `corral.vault.undefine(entries, { on })`, and `none` in `corral.vault.inventory()`.
 - **A key of the vault can be deleted in one environment only**: the bin of its cell. The bin at the end of the line still deletes the whole key. `corral vault unset KEY --env staging,prod` takes several.

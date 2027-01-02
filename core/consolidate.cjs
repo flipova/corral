@@ -77,7 +77,11 @@ h1,h2,h3,h4{font-family:var(--heading);color:var(--primary);line-height:1.3;brea
 a{color:var(--primary)}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #d9d9e3;padding:6px 9px;text-align:left;vertical-align:top}
 th{background:color-mix(in srgb,var(--primary) 8%,#fff)}tr:nth-child(even) td{background:color-mix(in srgb,var(--primary) 3%,#fff)}tr{break-inside:avoid}
 pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}pre{background:#f6f6fa;border:1px solid #e3e3ec;border-radius:6px;padding:10px 12px;white-space:pre-wrap}
-pre.mermaid{background:none;border:0;text-align:center;white-space:pre}
+/* a diagram is measured in the font of the body: it is drawn in the same one, or its words are cut at the edge of their box */
+pre.mermaid{background:none;border:0;padding:0;text-align:center;white-space:normal;font:16px/1.5 var(--font)}pre.mermaid:not([data-processed]){white-space:pre}
+pre.mermaid svg{max-width:100%;height:auto}pre.mermaid foreignObject{overflow:visible}pre.mermaid svg *{font-family:var(--font)}
+/* one thing wider than the sheet and the browser prints every page smaller: long words and addresses are broken */
+td,th,p,li{overflow-wrap:break-word}pre,code{overflow-wrap:anywhere}
 blockquote{margin:1em 0;padding:4px 14px;border-left:3px solid var(--primary);color:var(--muted)}figure{margin:1.4em 0;break-inside:avoid}figcaption{color:var(--muted);font-size:.9em}
 img{max-width:100%}
 /* cover */
@@ -104,7 +108,7 @@ header.site{display:flex;align-items:center;gap:12px;border-bottom:1px solid #e3
  @bottom-left{content:${cssString(footer)};font:8.5pt var(--font);color:${b.muted}}
  @bottom-right{content:counter(page) " / " counter(pages);font:8.5pt var(--font);color:${b.muted}}}
 @page:first{@top-left{content:none}@top-right{content:none}@bottom-left{content:none}@bottom-right{content:none}}
-@media print{header.site{display:none}main{max-width:none;padding:0}.cover{min-height:250mm}a{text-decoration:none}}`;
+@media print{header.site{display:none}main{max-width:none;padding:0 1px}.cover{min-height:250mm}a{text-decoration:none}pre.mermaid{break-inside:avoid}pre.mermaid svg{max-height:215mm}}`;
 
 /** The pack's logos (metadata images), copied into assets/: { cover, header, favicon } relative paths. */
 async function copyLogos(pack, assetsDir) {
@@ -156,6 +160,8 @@ async function copyImages(html, folder, repoDir, outDir) {
   return { html: out, files: [...seen.values()] };
 }
 
+// the fonts first, every weight a diagram uses: measured before they arrive, its words would not fit their boxes
+const FONTS_READY = '(document.fonts?Promise.all(["400","600","700"].map(function(w){return document.fonts.load(w+" 16px "+getComputedStyle(document.body).fontFamily).catch(function(){})})):Promise.resolve())';
 const MERMAID = path.join(__dirname, '..', 'media', 'vendor', 'mermaid.min.js');
 
 /**
@@ -236,7 +242,7 @@ async function consolidate({ repoDir, repo, outRoot, pack, audience = 'internal'
   const useMermaid = figures > 0 || /<pre class="mermaid">|<code class="language-mermaid">/.test(body);
   body = body.replace(/<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/g, '<pre class="mermaid">$1</pre>');
   if (useMermaid && await exists(MERMAID)) { await fs.mkdir(path.join(dir, 'assets'), { recursive: true }); await fs.copyFile(MERMAID, path.join(dir, 'assets', 'mermaid.min.js')); }
-  const script = useMermaid ? '<script src="assets/mermaid.min.js"></script><script>if(window.mermaid){mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:"base",themeVariables:{primaryColor:"' + colors.primary + '22",primaryBorderColor:"' + colors.primary + '",lineColor:"' + colors.primary + '",fontFamily:"inherit"}});mermaid.run().finally(function(){document.body.dataset.ready="1"})}else{document.body.dataset.ready="1"}</script>' : '';
+  const script = useMermaid ? '<script src="assets/mermaid.min.js"></script><script>if(window.mermaid){mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:"base",themeVariables:{primaryColor:"' + colors.primary + '22",primaryBorderColor:"' + colors.primary + '",lineColor:"' + colors.primary + '",clusterBkg:"' + colors.primary + '08",clusterBorder:"' + colors.primary + '44",titleColor:"' + colors.primary + '",edgeLabelBackground:"#ffffff",fontFamily:getComputedStyle(document.body).fontFamily,fontSize:"16px"}});' + FONTS_READY + '.then(function(){return mermaid.run()}).finally(function(){document.body.dataset.ready="1"})}else{document.body.dataset.ready="1"}</script>' : '';
   const html = '<!doctype html><html lang="' + (lang === 'fr' ? 'fr' : 'en') + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(heading) + '</title>' + (logos.favicon ? '<link rel="icon" href="' + esc(logos.favicon) + '">' : '') + '<link rel="stylesheet" href="' + name + '.css"></head><body>'
     + '<header class="site">' + (logos.header ? '<img src="' + esc(logos.header) + '" alt="">' : '') + '<strong>' + esc(heading) + '</strong><span>' + esc(ver) + '</span><span class="class">' + esc(label) + '</span></header>'
     + '<main>' + cover + toc + body + control + '</main>' + script + '</body></html>';
