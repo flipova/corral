@@ -44,3 +44,15 @@ test('consolidated documentation goes to .corral/out/docs/<repo>, dressed with t
   assert.equal((await C.brand(null)).primary, '#2F727E');
   await fs.rm(ws, { recursive: true, force: true });
 });
+
+test('a diagram is drawn in the font it was measured in, and nothing is wider than the sheet', async () => {
+  const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'corral-fig-')), repo = path.join(ws, 'api'), folder = path.join(repo, 'documentation', 'v0.1');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, 'API-001_Index_v0.1.md'), '<!-- corral:section:start id="sec-1" type="section" title="Index" level="1" order="1" after="" -->\n# Index\n\n```mermaid\nflowchart LR\n  A["Architecture"] --> B["Modèle de données"]\n```\n<!-- corral:section:end id="sec-1" -->\n');
+  const r = await C.consolidate({ repoDir: repo, repo: 'api', outRoot: path.join(ws, 'out') });
+  const html = await fs.readFile(path.join(r.dir, 'README.html'), 'utf8'), css = await fs.readFile(path.join(r.dir, 'README.css'), 'utf8');
+  // the font is named, never inherited from a <pre>, and is there before anything is measured
+  assert.doesNotMatch(html, /fontFamily:"inherit"/); assert.match(html, /document\.fonts\.load[\s\S]*mermaid\.run\(\)/);
+  assert.match(css, /pre\.mermaid\{[^}]*font:16px\/1\.5 var\(--font\)/); assert.match(css, /pre,code\{overflow-wrap:anywhere\}/);
+  await fs.rm(ws, { recursive: true, force: true });
+});
